@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "deploy/compose/runtime"
 HIDDEN = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 PROJECT = re.compile(r"scc-a4-(?:dev|test-[a-z0-9]{8,20})")
+DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+HTTPS_ORIGIN = re.compile(rf"https://(?:{DNS_LABEL}\.)+{DNS_LABEL}(?::([1-9][0-9]{{0,4}}))?")
 DEFAULT_UI_PORT = 8080
 
 
@@ -78,12 +80,23 @@ def default_ui_port(api_port):
     return 8081 if api_port == DEFAULT_UI_PORT else DEFAULT_UI_PORT
 
 
-def prepare(project, port, ui_port=None):
+def canonical_https_origin(origin):
+    match = HTTPS_ORIGIN.fullmatch(origin) if isinstance(origin, str) else None
+    if not match or int(match[1] or 443) > 65535:
+        raise StackError("Use an HTTPS origin with a lowercase DNS name and optional port")
+    return origin.removesuffix(":443")
+
+
+def prepare(project, port, ui_port=None, *, https_origin=None):
     directory = project_directory(project)
+    if https_origin is not None:
+        https_origin = canonical_https_origin(https_origin)
     if directory.exists():
         state = load_state(project)
         if state["port"] != port or (ui_port is not None and state["ui_port"] != ui_port):
             raise StackError("Existing project uses different API or UI ports")
+        if https_origin is not None and state.get("https_origin") != https_origin:
+            raise StackError("Existing project uses a different HTTPS origin or local mode")
         return state
     if ui_port is None:
         ui_port = default_ui_port(port)
@@ -115,6 +128,8 @@ def prepare(project, port, ui_port=None):
         # Parent is private (0700); mounted files must be readable by nonroot container UIDs.
         path.chmod(0o444)
     state = {**owner, "root": str(ROOT.resolve()), "port": port, "ui_port": ui_port}
+    if https_origin is not None:
+        state["https_origin"] = https_origin
     (directory / "state.json").write_text(json.dumps(state), encoding="utf-8")
     return state
 
@@ -139,6 +154,8 @@ def load_state(project):
         raise StackError("Private owner marker differs")
     # Older A4 runtimes record only the API port. Reuse the same volumes and keys.
     state.setdefault("ui_port", default_ui_port(state["port"]))
+    if "https_origin" in state:
+        state["https_origin"] = canonical_https_origin(state["https_origin"])
     return state
 
 
@@ -173,6 +190,9 @@ class Stack:
             "--file",
             str(ROOT / "compose.yaml"),
         ]
+        if "https_origin" in self.state:
+            self.env["SCC_HTTPS_ORIGIN"] = self.state["https_origin"]
+            self.compose_args += ["--file", str(ROOT / "deploy/compose/vps.yaml")]
 
     def run(self, *arguments, input=None, timeout=120, check=True):
         try:
@@ -324,14 +344,17 @@ def main():
     parser.add_argument("--project", default="scc-a4-dev")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--ui-port", type=int)
+    parser.add_argument("--https-origin", help="Public HTTPS origin for a new VPS project")
     parser.add_argument("--docker")
     parser.add_argument("--context")
     parser.add_argument("--login", default="admin")
     parser.add_argument("--delete-data", action="store_true")
     parser.add_argument("--confirm-project")
     args = parser.parse_args()
+    if args.https_origin is not None and args.command != "prepare":
+        parser.error("--https-origin is only accepted by prepare")
     if args.command == "prepare":
-        prepare(args.project, args.port, args.ui_port)
+        prepare(args.project, args.port, args.ui_port, https_origin=args.https_origin)
         print("Owned private settings prepared; secrets were not printed")
         return
     stack = Stack(args.project, docker=args.docker, context=args.context)

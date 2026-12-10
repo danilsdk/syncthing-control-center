@@ -64,6 +64,42 @@ def test_upgradable_runtime_keeps_its_api_port_and_owner(stack_tools):
     assert stack_tools.prepare(project, 8080) == state
 
 
+def test_vps_origin_is_bound_to_runtime_and_all_compose_commands(stack_tools, monkeypatch):
+    project = "scc-a4-test-12345678"
+    origin = "https://scc.example.org"
+    monkeypatch.setenv("SCC_HTTPS_ORIGIN", "https://other.example.org")
+    monkeypatch.setenv("COMPOSE_FILE", "foreign.yaml")
+    state = stack_tools.prepare(project, 18000, https_origin=origin + ":443")
+    assert state["https_origin"] == origin
+    assert stack_tools.prepare(project, 18000) == state
+    with pytest.raises(stack_tools.StackError, match="different HTTPS origin"):
+        stack_tools.prepare(project, 18000, https_origin="https://other.example.org")
+    stack = stack_tools.Stack(project, docker="docker")
+    assert stack.env["SCC_HTTPS_ORIGIN"] == origin
+    assert "COMPOSE_FILE" not in stack.env
+    assert stack.compose_args[-2:] == ["--file", str(ROOT / "deploy/compose/vps.yaml")]
+
+
+@pytest.mark.parametrize(
+    "origin", ["http://scc.example.org", "https://scc.example.org/user", "https://scc.example.org:65536"]
+)
+def test_invalid_https_origin_cannot_create_runtime(stack_tools, origin):
+    with pytest.raises(stack_tools.StackError, match="HTTPS origin"):
+        stack_tools.prepare("scc-a4-dev", 8000, https_origin=origin)
+    assert not list(stack_tools.RUNTIME.iterdir())
+
+
+def test_existing_local_project_stays_local(stack_tools, monkeypatch):
+    project = "scc-a4-dev"
+    monkeypatch.setenv("SCC_HTTPS_ORIGIN", "https://scc.example.org")
+    stack_tools.prepare(project, 8000)
+    with pytest.raises(stack_tools.StackError, match="local mode"):
+        stack_tools.prepare(project, 8000, https_origin="https://scc.example.org")
+    stack = stack_tools.Stack(project, docker="docker")
+    assert "SCC_HTTPS_ORIGIN" not in stack.env
+    assert stack.compose_args[-2:] == ["--file", str(ROOT / "compose.yaml")]
+
+
 def test_ui_and_api_cannot_share_a_published_port(stack_tools):
     with pytest.raises(stack_tools.StackError):
         stack_tools.prepare("scc-a4-dev", 8000, 8000)
