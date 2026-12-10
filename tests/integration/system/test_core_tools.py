@@ -81,7 +81,8 @@ def test_vps_origin_is_bound_to_runtime_and_all_compose_commands(stack_tools, mo
 
 
 @pytest.mark.parametrize(
-    "origin", ["http://scc.example.org", "https://scc.example.org/user", "https://scc.example.org:65536"]
+    "origin",
+    ["http://scc.example.org", "https://scc.example.org/user", "https://scc.example.org:65536"],
 )
 def test_invalid_https_origin_cannot_create_runtime(stack_tools, origin):
     with pytest.raises(stack_tools.StackError, match="HTTPS origin"):
