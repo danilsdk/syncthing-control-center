@@ -1,0 +1,209 @@
+import base64
+import hashlib
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from uuid import uuid4
+
+import pytest
+from app import demo_files as files
+from app.api.demo_files import demo_router
+from app.config import Settings
+from app.contracts.errors import AppError
+from app.contracts.interfaces import AdapterError, NodeConnection
+from app.main import create_app
+from app.syncthing_adapter.client import HttpSyncthingAdapter
+from fastapi.testclient import TestClient
+
+PART_ID = "0123456789abcdef"
+ORIGIN = "http://127.0.0.1:8080"
+HEADERS = {"Origin": ORIGIN, "X-CSRF-Token": "a" * 32}
+
+
+def part(payload=b"Hello", offset=0, **changes):
+    return files.Part.model_validate(
+        {
+            "name": "Проверка.txt",
+            "id": PART_ID,
+            "size": len(payload),
+            "offset": offset,
+            "data": base64.b64encode(payload[offset : offset + files.CHUNK]).decode(),
+            "sha256": hashlib.sha256(payload).hexdigest(),
+            **changes,
+        }
+    )
+
+
+def test_chunked_upload_read_back_and_collisions(tmp_path):
+    store = files.DemoFiles(tmp_path)
+    data = b"A" * files.CHUNK + b"B"
+    assert store.append(part(data)) == {"saved": None}
+    assert not list(tmp_path.iterdir())
+    with pytest.raises(AppError):
+        store.append(part(data, files.CHUNK, name="different.txt"))
+    saved = store.append(part(data, files.CHUNK))["saved"]
+    assert saved["size"] == len(data)
+    assert (
+        b"".join(base64.b64decode(store.read(saved["id"], i)["data"]) for i in [0, files.CHUNK])
+        == data
+    )
+    with pytest.raises(AppError):
+        store.append(part())
+    assert (tmp_path / saved["filename"]).read_bytes() == data
+    store.append(part(id="a" * 16))
+    assert len(store.catalog()) == 2
+
+
+def test_close_before_publish_and_clean_up_failed_link(tmp_path, monkeypatch):
+    opened = []
+    real_open = files.Path.open
+
+    def track_open(path, mode):
+        stream = real_open(path, mode)
+        opened.append(stream)
+        return stream
+
+    def fail_link(source, target, **kwargs):
+        assert opened[0].closed
+        raise FileExistsError
+
+    monkeypatch.setattr(files.Path, "open", track_open)
+    monkeypatch.setattr(files.os, "link", fail_link)
+    with pytest.raises(FileExistsError):
+        files.DemoFiles(tmp_path).append(part())
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"name": "../s.txt"},
+        {"name": "a\\b.txt"},
+        {"name": ".stignore"},
+        {"name": "report.html"},
+        {"name": "pic.png"},
+        {"name": "payload.exe"},
+        {"data": "!!!"},
+        {"sha256": "0" * 64},
+        {"size": 42},
+    ],
+)
+def test_bad_files_never_published(tmp_path, changes):
+    with pytest.raises(AppError):
+        files.DemoFiles(tmp_path).append(part(**changes))
+    assert not list(tmp_path.iterdir())
+
+
+def test_links_and_quota(tmp_path, monkeypatch):
+    store = files.DemoFiles(tmp_path)
+    other = tmp_path / "private.txt"
+    other.write_text("hidden")
+    (tmp_path / f"photo-{PART_ID}.jpg").symlink_to(other)
+    (tmp_path / "nested").mkdir()
+    assert store.catalog() == []
+    with pytest.raises(AppError):
+        store.read(PART_ID, 0)
+    monkeypatch.setattr(files, "QUOTA", 4)
+    with pytest.raises(AppError, match="quota"):
+        store.append(part())
+    assert other.read_text() == "hidden"
+
+
+def test_api_is_opt_in_authorized_and_bound_to_target(tmp_path):
+    cfg = Settings(allowed_origins=[ORIGIN])
+    with TestClient(create_app(cfg)) as client:
+        assert client.get("/api/demo-files").status_code == 404
+    auth, db, adapters = MagicMock(), MagicMock(), MagicMock()
+    auth.authenticate.side_effect = lambda token: (
+        SimpleNamespace(user=None, csrf_token="a" * 32) if token == "session" else denied()
+    )
+
+    def denied():
+        raise AppError(401, "authentication_required", "No session")
+
+    node, folder = uuid4(), uuid4()
+    lookup = db.session.return_value.__enter__.return_value.execute.return_value.one_or_none
+    lookup.return_value = (node, folder)
+    app = create_app(cfg, db, routers=[demo_router(tmp_path)], auth=auth, adapters=adapters)
+    with TestClient(app) as client:
+        path = "/api/demo-files"
+        payload = part().model_dump()
+        assert client.get(path).status_code == 401
+        assert client.post(path, headers=HEADERS, json=payload).status_code == 401
+        client.cookies.set("scc_session", "session")
+        for headers in [{"Origin": ORIGIN}, {**HEADERS, "Origin": "https://other.invalid"}]:
+            assert client.post(path, headers=headers, json=payload).status_code == 403
+        assert not list(tmp_path.iterdir())
+        assert client.post(path, headers=HEADERS, json=payload).status_code == 200
+        response = client.get(path)
+        assert response.json()["folder_id"] == str(folder)
+        assert response.headers["cache-control"] == "no-store"
+        assert client.get(path + "/" + PART_ID).json()["data"] == payload["data"]
+        adapters.for_node.side_effect = AdapterError("timeout")
+        assert client.get(path + "/" + PART_ID + "/sync").json()["paused"] is None
+        adapters.for_node.assert_called_once_with(node)
+        lookup.return_value = None
+        assert client.get(path).status_code == 503
+
+
+@pytest.mark.parametrize(
+    "change,state",
+    [
+        ("none", "available"),
+        ("temporary", "waiting"),
+        ("older", "waiting"),
+        ("paused", "paused"),
+        ("disconnected", "offline"),
+        ("size", "waiting"),
+        ("modified", "waiting"),
+        ("deleted", "waiting"),
+    ],
+)
+def test_only_current_full_copy_on_online_peer_counts(change, state):
+    filename = "Uploads/photo.jpg"
+    row = {
+        "name": filename,
+        "size": 42,
+        "modified": "2026-12-10T00:00:00Z",
+        "deleted": False,
+        "ignored": False,
+        "invalid": False,
+        "mustRescan": False,
+        "type": "FILE_INFO_TYPE_FILE",
+        "version": ["v1"],
+    }
+    latest = {**row}
+    if change == "older":
+        latest["version"] = ["v2"]
+    if change == "size":
+        row["size"] = 10
+    if change == "modified":
+        row["modified"] = "2026-12-11T00:00:00Z"
+    if change == "deleted":
+        row["deleted"] = True
+    responses = {
+        "/rest/system/status": {"myID": "own", "startTime": "2026-12-01T10:00:00Z"},
+        "/rest/config/folders/f": {
+            "id": "f",
+            "label": "Test",
+            "paused": change == "paused",
+            "devices": [{"deviceID": "own"}, {"deviceID": "peer"}],
+        },
+        "/rest/config/devices": [{"deviceID": "peer", "name": "Phone"}],
+        "/rest/system/connections": {
+            "connections": {"peer": {"connected": change != "disconnected"}}
+        },
+        "/rest/db/file?folder=f&file=Uploads%2Fphoto.jpg": {
+            "local": row,
+            "global": latest,
+            "availability": [{"id": "peer", "fromTemporary": change == "temporary"}],
+        },
+    }
+    adapter = HttpSyncthingAdapter(
+        NodeConnection(node_id=uuid4(), base_url="http://example.test", api_key="fake"),
+        expected_device_id="own",
+        transport=MagicMock(),
+    )
+    adapter._json = lambda path, **_: responses[path]
+    result = adapter.file_observation("f", filename, 42, datetime(2026, 12, 10, tzinfo=UTC))
+    assert result["peers"] == [{"name": "Phone", "state": state}]

@@ -8,6 +8,7 @@ import { Overview, PaperFront } from "./overview";
 import { FolderCatalog, FolderAppearance, FolderDetail } from "./folders";
 import { Rules } from "./rules";
 import { RecordDetail } from "./records";
+import { Files } from "./files";
 import { Icon } from "./icons";
 import { Brand, Mast, sectionName } from "./chrome";
 import { PageLink, navigate, useRoute } from "./navigation";
@@ -179,7 +180,7 @@ export default function App() {
     if (session && route.section === "login") {
       const next = route.query.get("next") ?? "/overview";
       navigate(
-        /^\/(overview|folders|rules|history|analytics)([/?]|$)/.test(next)
+        /^\/(overview|folders|files|rules|history|analytics)([/?]|$)/.test(next)
           ? next
           : "/overview",
         { replace: true },
@@ -324,6 +325,13 @@ function Workspace({
       </a>
       <Mast
         section={view}
+        files={
+          provider.mode === "api" &&
+          (view === "files" ||
+            folderItems.some(
+              (f) => f.present && f.syncthing_folder_id === "scc-defense",
+            ))
+        }
         user={session.user.login}
         logout={() => void logout()}
         busy={loggingOut}
@@ -388,6 +396,12 @@ function WorkspaceScreen({
   switch (route.section) {
     case "overview":
       return route.id ? missing : <Overview {...data} />;
+    case "files":
+      return route.id || !(data.provider instanceof ApiProvider) ? (
+        missing
+      ) : (
+        <Files {...data} provider={data.provider} />
+      );
     case "analytics":
       return route.id ? missing : <Analytics {...data} />;
     case "rules":
