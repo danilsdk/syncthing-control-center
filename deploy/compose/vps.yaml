@@ -1,0 +1,22 @@
+x-vps-settings: &vps-settings
+  SCC_ENVIRONMENT: production
+  SCC_ALLOWED_ORIGINS: '["${SCC_HTTPS_ORIGIN:?Prepare the project with --https-origin}"]'
+
+x-vps-runtime: &vps-runtime
+  restart: unless-stopped
+  logging:
+    driver: local
+
+services:
+  postgres: *vps-runtime
+  syncthing-a: *vps-runtime
+  syncthing-b: *vps-runtime
+  migrate:
+    environment: *vps-settings
+  api:
+    <<: *vps-runtime
+    environment: *vps-settings
+  worker:
+    <<: *vps-runtime
+    environment: *vps-settings
+  ui: *vps-runtime
