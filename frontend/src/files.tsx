@@ -1,0 +1,428 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { WorkspaceData } from "./folders";
+import { folderName, folderPath, useSettings } from "./identity";
+import { Icon } from "./icons";
+import { PageLink } from "./navigation";
+import type { ApiProvider, StoredFile, SyncStatus } from "./provider";
+import { ResourceNotice, useResource, type OnFailure } from "./ui";
+import "./files.css";
+
+const CHUNK = 512 * 1024;
+const MAX_SIZE = 15 * 1024 * 1024;
+const accept = ".jpg,.jpeg,.png,.webp,.heic,.heif,.txt,.pdf";
+const date = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+function sizeLabel(size: number) {
+  if (size < 1024) return size + " Б";
+  return size < 1048576
+    ? Math.ceil(size / 1024) + " КБ"
+    : (size / 1048576).toLocaleString("ru-RU", { maximumFractionDigits: 2 }) +
+        " МБ";
+}
+
+async function digest(buffer: ArrayBuffer) {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer));
+  return Array.from(hash, (n) => n.toString(16).padStart(2, "0")).join("");
+}
+
+function encode(bytes: Uint8Array) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 8192)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(binary);
+}
+
+const labels = {
+  waiting: "Ожидаем копию",
+  available: "Копия подтверждена",
+  paused: "На паузе",
+  unknown: "Нет данных",
+  offline: "Нет связи",
+};
+
+function Delivery({
+  provider,
+  id,
+  revision,
+  onFailure,
+}: {
+  provider: ApiProvider;
+  id: string;
+  revision: number;
+  onFailure: OnFailure;
+}) {
+  const [status, setStatus] = useState<SyncStatus>();
+  useEffect(() => {
+    let current = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      let next: SyncStatus | undefined;
+      try {
+        next = await provider.fileStatus(id);
+      } catch (e) {
+        if (current) onFailure(e);
+      }
+      if (!current) return;
+      setStatus(next ?? { paused: null, indexed: null, peers: [] });
+      timer = setTimeout(
+        check,
+        next?.paused === false && next.peers.some((p) => p.state === "waiting")
+          ? 5000
+          : 20000,
+      );
+    }
+    void check();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [provider, id, revision, onFailure]);
+  return (
+    <div className="file-delivery" aria-live="polite">
+      <h3>Синхронизация</h3>
+      <p>
+        {!status
+          ? "Проверяем устройства…"
+          : status.paused === null
+            ? "Нет свежих данных Syncthing."
+            : status.paused
+              ? "Передача на паузе. Файл останется на сервере до возобновления."
+              : !status.indexed
+                ? "Syncthing ещё не подтвердил версию файла."
+                : "Syncthing проверяет наличие этой версии на устройствах."}
+      </p>
+      {status?.peers.map((peer, i) => (
+        <div className="file-peer" key={i}>
+          <span>{peer.name}</span>
+          <span className={"file-state " + peer.state}>
+            {labels[peer.state]}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Copy({
+  file,
+  provider,
+  original,
+  onFailure,
+  revision,
+}: {
+  file: StoredFile;
+  provider: ApiProvider;
+  original?: string;
+  onFailure: OnFailure;
+  revision: number;
+}) {
+  const [copy, setCopy] = useState<{
+    url: string;
+    hash: string;
+    text?: string;
+  }>();
+  const [error, setError] = useState("");
+  const [broken, setBroken] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const image = file.type.startsWith("image/");
+  useEffect(() => {
+    let current = true;
+    let url = "";
+    async function read() {
+      const bytes = new Uint8Array(file.size);
+      for (let offset = 0; offset < file.size; offset += CHUNK) {
+        const part = await provider.filePart(file.id, offset);
+        if (!current) return;
+        const data = atob(part.data);
+        if (data.length !== Math.min(file.size - offset, CHUNK))
+          throw new Error("Сервер вернул неполную копию.");
+        for (let i = 0; i < data.length; i++)
+          bytes[offset + i] = data.charCodeAt(i);
+      }
+      const hash = await digest(bytes.buffer);
+      if (original && hash !== original)
+        throw new Error("Копия на сервере отличается от выбранного файла.");
+      if (!current) return;
+      const text =
+        file.type === "text/plain"
+          ? new TextDecoder().decode(bytes.subarray(0, 2048))
+          : undefined;
+      url = URL.createObjectURL(
+        new Blob([bytes], {
+          type: image ? file.type : "application/octet-stream",
+        }),
+      );
+      setCopy({ url, hash, text });
+    }
+    setCopy(undefined);
+    setError("");
+    read().catch((e) => {
+      if (!current) return;
+      onFailure(e);
+      setError(e instanceof Error ? e.message : "Не удалось прочитать файл.");
+    });
+    return () => {
+      current = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [file.id, file.size, file.type, original, provider, retry, onFailure]);
+  return (
+    <section className="file-copy">
+      <div className="file-summary">
+        <h2>{file.name}</h2>
+        {copy && (
+          <a className="btn" href={copy.url} download={file.name}>
+            Скачать
+          </a>
+        )}
+      </div>
+      {error ? (
+        <div role="alert">
+          {error}{" "}
+          <button className="text-link" onClick={() => setRetry(retry + 1)}>
+            Повторить
+          </button>
+        </div>
+      ) : !copy ? (
+        <p role="status">Читаем копию с сервера…</p>
+      ) : (
+        <>
+          <div className="file-preview">
+            {image && !broken ? (
+              <img
+                alt={file.name}
+                src={copy.url}
+                onError={() => setBroken(true)}
+              />
+            ) : copy.text !== undefined ? (
+              <pre>{copy.text}</pre>
+            ) : (
+              <p>Скачайте файл для просмотра на устройстве.</p>
+            )}
+          </div>
+          <p className="file-confirm" role="status">
+            <Icon name="check" />
+            {original
+              ? "Копия на сервере совпадает с оригиналом"
+              : "Файл прочитан с сервера"}
+          </p>
+          <details>
+            <summary>Имя на диске и SHA-256</summary>
+            <code>Uploads/{file.filename}</code>
+            <code>{copy.hash}</code>
+          </details>
+        </>
+      )}
+      <Delivery
+        provider={provider}
+        id={file.id}
+        revision={revision}
+        onFailure={onFailure}
+      />
+    </section>
+  );
+}
+
+export function Files({
+  provider,
+  revision,
+  onFailure,
+  folders,
+  rules,
+}: WorkspaceData & {
+  provider: ApiProvider;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const busy = useRef(false);
+  const [progress, setProgress] = useState<number>();
+  const [error, setError] = useState("");
+  const [drag, setDrag] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [selected, setSelected] = useState("");
+  const [uploaded, setUploaded] = useState<{ id: string; hash: string }>();
+  const load = useCallback(() => provider.listFiles(), [provider]);
+  const catalog = useResource(load, revision + reload, onFailure, true);
+  const prefs = useSettings();
+  const folder = folders.find((f) => f.id === catalog.data?.folder_id);
+  const rule = rules?.find((r) => r.id === folder?.active_rule_id && r.enabled);
+  const items = catalog.data?.items ?? [];
+  const file = items.find((f) => f.id === selected) ?? items[0];
+  const disabled = progress !== undefined || !catalog.data || !!catalog.error;
+
+  async function upload(f?: File) {
+    if (!f || busy.current || disabled) return;
+    if (!f.size || f.size > MAX_SIZE)
+      return setError("Выберите непустой файл размером до 15 МБ.");
+    if (!accept.split(",").some((ext) => f.name.toLowerCase().endsWith(ext)))
+      return setError("Выберите фото, PDF или текстовый файл.");
+    setError("");
+    busy.current = true;
+    setProgress(0);
+    try {
+      const id = crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+      const bytes = await f.arrayBuffer();
+      const sha256 = await digest(bytes);
+      for (let offset = 0; offset < f.size; offset += CHUNK) {
+        const data = encode(
+          new Uint8Array(bytes, offset, Math.min(CHUNK, f.size - offset)),
+        );
+        const { saved } = await provider.uploadPart({
+          id,
+          name: f.name,
+          offset,
+          size: f.size,
+          sha256,
+          data,
+        });
+        if (offset + CHUNK >= f.size && saved?.id !== id)
+          throw new Error(
+            "Сервер не подтвердил запись. Проверьте список файлов.",
+          );
+        setProgress(
+          Math.min(100, Math.round((100 * (offset + CHUNK)) / f.size)),
+        );
+      }
+      setUploaded({ id, hash: sha256 });
+      setSelected(id);
+    } catch (e) {
+      onFailure(e);
+      setError(e instanceof Error ? e.message : "Не удалось загрузить файл.");
+    } finally {
+      busy.current = false;
+      setProgress(undefined);
+      setReload((r) => r + 1);
+    }
+  }
+
+  return (
+    <div className="file-browser">
+      <div
+        className={"file-drop" + (drag ? " dragging" : "")}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDrag(true);
+        }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDrag(false);
+          if (e.dataTransfer.files.length !== 1)
+            setError("Перенесите один файл.");
+          else void upload(e.dataTransfer.files[0]);
+        }}
+      >
+        <div className="file-intro">
+          <h2>Загрузить в общую папку</h2>
+          <p>
+            Выберите или перетащите файл. Его увидят все участники
+            синхронизации.
+          </p>
+          <p>JPEG, PNG, WebP, HEIC, PDF или TXT · до 15 МБ</p>
+        </div>
+        <div className="file-actions">
+          <input
+            ref={input}
+            hidden
+            type="file"
+            accept={accept}
+            aria-label="Загрузить файл"
+            onChange={(e) => {
+              void upload(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+          <button
+            className="btn primary"
+            disabled={disabled}
+            onClick={() => input.current?.click()}
+          >
+            <Icon name="add" />
+            {progress === undefined
+              ? "Выбрать файл"
+              : "Загрузка " + progress + "%"}
+          </button>
+        </div>
+      </div>
+      {error && (
+        <div role="alert" className="notice notice-error">
+          {error}
+        </div>
+      )}
+      <ResourceNotice
+        resource={catalog}
+        onRetry={() => setReload(reload + 1)}
+      />
+      {catalog.data && !catalog.error && (
+        <>
+          <div className="file-location">
+            {folder && (
+              <PageLink to={folderPath(folder)}>
+                <Icon name="folder" /> {folderName(folder, prefs)} / Uploads
+              </PageLink>
+            )}
+            {rule && (
+              <span>
+                <Icon name="clock" />{" "}
+                {rule.days_of_week.length === 7 ? "Ежедневно" : "По расписанию"}{" "}
+                {rule.start_time}–{rule.end_time} ·{" "}
+                {rule.timezone === "Europe/Moscow" ? "МСК" : rule.timezone}
+              </span>
+            )}
+          </div>
+          <div className="file-grid">
+            <section className="file-list">
+              <h2>
+                На сервере <span>{items.length}</span>
+              </h2>
+              {!file && <p>Здесь появятся загруженные файлы.</p>}
+              {items.map((item) => (
+                <button
+                  key={item.id}
+                  aria-pressed={file?.id === item.id}
+                  onClick={() => setSelected(item.id)}
+                >
+                  <Icon
+                    name={item.type.startsWith("image/") ? "photo" : "docs"}
+                  />
+                  <span>
+                    {item.name}
+                    <small>
+                      {sizeLabel(item.size)} ·{" "}
+                      {date.format(new Date(item.modified))}
+                    </small>
+                  </span>
+                  <Icon name="arrow" />
+                </button>
+              ))}
+            </section>
+            {file ? (
+              <Copy
+                key={file.id + file.modified}
+                file={file}
+                provider={provider}
+                original={uploaded?.id === file.id ? uploaded.hash : undefined}
+                revision={revision}
+                onFailure={onFailure}
+              />
+            ) : (
+              <div className="file-empty">
+                <Icon name="photo" />
+                <h2>Просмотр файла</h2>
+                <p>
+                  После загрузки вы увидите копию с сервера и статус передачи на
+                  устройства.
+                </p>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,33 @@
+{
+  "id": "B10",
+  "role": "B",
+  "title": "Загрузка и проверка файлов в панели демонстрационного стенда",
+  "branch": "codex/b10-demo-files",
+  "depends_on": ["A4", "B3"],
+  "allow": [
+    ".harness/tasks/B10.json",
+    "docs/agent-log/b/B10.md",
+    "docs/design/b/demo-files.md",
+    "backend/app/api/demo_files.py",
+    "backend/app/demo_files.py",
+    "backend/app/syncthing_adapter/client.py",
+    "deploy/compose/image/entrypoint.py",
+    "deploy/compose/demo-files.yaml",
+    "frontend/src/App.tsx",
+    "frontend/src/chrome.tsx",
+    "frontend/src/folders.tsx",
+    "frontend/src/provider.ts",
+    "frontend/src/files.tsx",
+    "frontend/src/files.css",
+    "frontend/e2e/files.spec.ts",
+    "tests/unit/demo_files/test_files.py"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b10",
+  "acceptance": [
+    "После входа администратор загружает фото, видит серверную копию и может скачать её после перезагрузки страницы.",
+    "Доступ ограничен выделенной подпапкой демонстрационного узла, типами и объёмом файлов. Изменения требуют общей сессии, Origin и CSRF.",
+    "Сохранение на VPS, пауза, отсутствие наблюдения и наличие копии у конкретного устройства различаются.",
+    "Проверить HTTPS и доставку контрольного файла на Mac, восстановить расписание и удалить временный доступ."
+  ]
+}

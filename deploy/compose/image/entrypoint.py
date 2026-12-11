@@ -198,8 +198,13 @@ def main():
         import uvicorn
         from app.main import create_app
 
+        routers = []
+        if os.environ.get("SCC_DEMO_FILES") == "1":
+            from app.api.demo_files import demo_router
+
+            routers.append(demo_router(Path("/srv/uploads")))
         uvicorn.run(
-            create_app(configuration),
+            create_app(configuration, routers=routers),
             host="0.0.0.0",
             port=8000,
             workers=1,

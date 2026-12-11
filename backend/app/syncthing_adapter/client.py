@@ -3,6 +3,7 @@
 import json
 import re
 from contextlib import contextmanager
+from datetime import datetime
 from threading import RLock
 from urllib.parse import quote, urlencode
 
@@ -220,6 +221,69 @@ class HttpSyncthingAdapter:
             if result.syncthing_folder_id != folder_id:
                 raise AdapterError("invalid_response")
             return result
+
+    def file_observation(self, folder_id: str, filename: str, size: int, modified: datetime):
+        """Read a specific version's live availability without exposing device IDs."""
+        with self._operation():
+            folder_id = self._folder_id(folder_id)
+            own, _, _ = self._status()
+            config = self._json("/rest/config/folders/" + quote(folder_id, safe=""), timeout=2)
+            folder = self._folder(config)
+            if folder.syncthing_folder_id != folder_id:
+                raise AdapterError("invalid_response")
+            try:
+                members = {d["deviceID"] for d in config["devices"]} - {own}
+                devices = self._json("/rest/config/devices", timeout=2)
+                names = {d["deviceID"]: d["name"] for d in devices if d["deviceID"] in members}
+                if names.keys() != members or not all(isinstance(n, str) for n in names.values()):
+                    raise ValueError
+                connected = self._json("/rest/system/connections", timeout=2)["connections"]
+                availability = set()
+                indexed = False
+                if not folder.paused:
+                    query = urlencode({"folder": folder_id, "file": filename})
+                    try:
+                        data = self._json("/rest/db/file?" + query, timeout=2)
+                    except AdapterError as exc:
+                        if exc.code != "not_found":
+                            raise
+                    else:
+                        local, latest = data["local"], data["global"]
+                        indexed = (
+                            all(
+                                f["name"] == filename
+                                and f["size"] == size
+                                and f["deleted"] is False
+                                and f["invalid"] is False
+                                and f["ignored"] is False
+                                and f["mustRescan"] is False
+                                and f["type"] == "FILE_INFO_TYPE_FILE"
+                                for f in (local, latest)
+                            )
+                            and datetime.fromisoformat(local["modified"]) == modified
+                            and isinstance(local["version"], list)
+                            and bool(local["version"])
+                            and local["version"] == latest["version"]
+                        )
+                        if indexed:
+                            availability = {
+                                d["id"] for d in data["availability"] if d["fromTemporary"] is False
+                            }
+                peers = []
+                for device, name in sorted(names.items(), key=lambda p: p[1]):
+                    online = connected.get(device, {}).get("connected")
+                    if online is not True:
+                        state = "offline" if online is False else "unknown"
+                    elif folder.paused:
+                        state = "paused"
+                    elif device in availability:
+                        state = "available"
+                    else:
+                        state = "waiting"
+                    peers.append({"name": name or "Устройство", "state": state})
+                return {"paused": folder.paused, "indexed": indexed, "peers": peers}
+            except (TypeError, KeyError, ValueError, AttributeError):
+                raise AdapterError("invalid_response") from None
 
     def read_runtime(self, folder_id: str) -> FolderRuntime:
         with self._operation():
