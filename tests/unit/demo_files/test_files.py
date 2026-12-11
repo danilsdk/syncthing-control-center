@@ -54,6 +54,26 @@ def test_chunked_upload_read_back_and_collisions(tmp_path):
     assert len(store.catalog()) == 2
 
 
+def test_close_before_publish_and_clean_up_failed_link(tmp_path, monkeypatch):
+    opened = []
+    real_open = files.Path.open
+
+    def track_open(path, mode):
+        stream = real_open(path, mode)
+        opened.append(stream)
+        return stream
+
+    def fail_link(source, target, **kwargs):
+        assert opened[0].closed
+        raise FileExistsError
+
+    monkeypatch.setattr(files.Path, "open", track_open)
+    monkeypatch.setattr(files.os, "link", fail_link)
+    with pytest.raises(FileExistsError):
+        files.DemoFiles(tmp_path).append(part())
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize(
     "changes",
     [

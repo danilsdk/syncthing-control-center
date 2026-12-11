@@ -198,12 +198,14 @@ class DemoFiles:
             # Syncthing ignores .syncthing.*.tmp. Publish only complete, flushed files.
             tmp = self.directory / f".syncthing.{secrets.token_hex(16)}.tmp"
             target = self.directory / filename
-            with tmp.open("xb") as f:
-                try:
+            # Only clean up a file we created, and close it before unlinking on Windows.
+            f = tmp.open("xb")
+            try:
+                with f:
                     f.write(current.data)
                     f.flush()
                     os.fsync(f.fileno())
-                    os.link(tmp, target, follow_symlinks=False)
-                finally:
-                    tmp.unlink(missing_ok=True)
+                os.link(tmp, target, follow_symlinks=False)
+            finally:
+                tmp.unlink(missing_ok=True)
             return {"saved": self.find(part.id)}
