@@ -1,0 +1,45 @@
+{
+  "id": "B16",
+  "role": "B",
+  "title": "Показывать причины задержек и уведомлять о сбоях и восстановлении",
+  "branch": "codex/b16-delivery-alerts",
+  "depends_on": [
+    "B15",
+    "A17"
+  ],
+  "allow": [
+    "backend/app/analytics/alerts/**",
+    "backend/app/api/analytics.py",
+    "backend/app/api/executions.py",
+    "backend/app/api/rules.py",
+    "frontend/src/App.tsx",
+    "frontend/src/overview.tsx",
+    "frontend/src/alerts/**",
+    "frontend/src/access/**",
+    "frontend/src/analytics.tsx",
+    "frontend/src/records.tsx",
+    "frontend/src/rules.tsx",
+    "frontend/src/folders.tsx",
+    "frontend/src/files.tsx",
+    "frontend/src/provider.ts",
+    "frontend/src/provider.test.ts",
+    "frontend/src/types.ts",
+    "frontend/src/mock.ts",
+    "frontend/e2e/alerts.spec.ts",
+    "frontend/e2e/access.spec.ts",
+    "tests/unit/analytics/alerts/**",
+    "tests/integration/analytics/test_alerts.py",
+    "tests/integration/executions/test_access.py",
+    "tests/integration/rules/test_access.py",
+    "docs/design/b/delivery-alerts.md",
+    ".harness/tasks/B16.json",
+    "docs/agent-log/b/B16.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b16",
+  "acceptance": [
+    "На обзоре видны устройство, затронутая папка, длительность, срок и доступное действие. При отсутствии доказательств выводится неопределённое состояние. Для наблюдателя управляющие действия недоступны и на сервере.",
+    "Порог задержки настраивается через API A17. Плановая пауза не создаёт ложной тревоги. При угрозе срыва срока показывается причина. Повторы и рестарт не дублируют одно и то же событие.",
+    "После восстановления предупреждение закрывается. При отключённом внешнем канале работает журнал в панели. Сообщения учитывают права и по умолчанию не содержат имён файлов."
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "id": "B17",
+  "role": "B",
+  "title": "Выбирать место хранения и видеть уровень проверки каждой копии",
+  "branch": "codex/b17-storage-mode-ui",
+  "depends_on": [
+    "A19",
+    "B15",
+    "B16"
+  ],
+  "allow": [
+    "frontend/src/App.tsx",
+    "frontend/src/devices.tsx",
+    "frontend/src/devices/**",
+    "frontend/src/agents/**",
+    "frontend/src/storage/**",
+    "frontend/src/topology/**",
+    "frontend/src/folders.tsx",
+    "frontend/src/files.tsx",
+    "frontend/src/files/**",
+    "frontend/src/deliveries/**",
+    "frontend/src/provider.ts",
+    "frontend/src/provider.test.ts",
+    "frontend/src/types.ts",
+    "frontend/src/mock.ts",
+    "frontend/e2e/agent.spec.ts",
+    "frontend/e2e/storage.spec.ts",
+    "tests/e2e/ui/storage/**",
+    "docs/design/b/storage-mode-ui.md",
+    ".harness/tasks/B17.json",
+    "docs/agent-log/b/B17.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b17",
+  "acceptance": [
+    "Мастер показывает одноразовое подключение, ожидание подтверждения, истечение срока и отзыв. Для каждой папки видны режим хранения и доступные действия.",
+    "Для режима без копии на VPS доступны только подходящие источники. Если ни один компьютер недоступен для браузера, объяснена причина. Перед сменой режима видны последствия и состав обмена.",
+    "В деталях отдельно показаны запись на источнике, наблюдение Syncthing и сверка SHA-256 на получателе с временем. Для телефона без службы доступны честные ограничения. Отключённое устройство не получает новый зелёный статус."
+  ]
+}

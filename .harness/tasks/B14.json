@@ -1,0 +1,44 @@
+{
+  "id": "B14",
+  "role": "B",
+  "title": "Управлять паузой вручную и временно менять расписание",
+  "branch": "codex/b14-manual-pause",
+  "depends_on": [
+    "A13",
+    "B13",
+    "B2"
+  ],
+  "allow": [
+    "backend/app/api/executions.py",
+    "backend/app/api/rules.py",
+    "backend/app/reconciliation/decisions.py",
+    "backend/app/reconciliation/service.py",
+    "backend/app/scheduling/engine.py",
+    "backend/app/scheduling/rules.py",
+    "frontend/src/folders.tsx",
+    "frontend/src/rules.tsx",
+    "frontend/src/planner.tsx",
+    "frontend/src/provider.ts",
+    "frontend/src/types.ts",
+    "frontend/src/mock.ts",
+    "frontend/src/manual/**",
+    "frontend/src/records.tsx",
+    "frontend/src/provider.test.ts",
+    "tests/unit/reconciliation/**",
+    "tests/unit/scheduling/**",
+    "tests/integration/executions/**",
+    "tests/integration/rules/**",
+    "frontend/e2e/manual.spec.ts",
+    "frontend/e2e/workspace.spec.ts",
+    "docs/design/b/manual-pause.md",
+    ".harness/tasks/B14.json",
+    "docs/agent-log/b/B14.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b14",
+  "acceptance": [
+    "Доступны пауза, возобновление и временное исключение с явным сроком. При отключении расписания можно оставить состояние как есть или отдельно запросить возобновление.",
+    "Единственный исполнитель учитывает блокировку, актуальную версию и повторные запросы. После сна, перезапуска или истечения срока цель вычисляется заново.",
+    "Интерфейс отличает запрос, подтверждение, ошибку и отсутствие данных. Действие запрещено для наблюдаемого узла. Пауза одной копии не выдаётся за остановку всех устройств."
+  ]
+}

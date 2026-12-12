@@ -1,0 +1,36 @@
+{
+  "id": "B13",
+  "role": "B",
+  "title": "Показать общую папку, устройства и причины задержек",
+  "branch": "codex/b13-folder-map",
+  "depends_on": [
+    "A12",
+    "B12"
+  ],
+  "allow": [
+    "frontend/src/App.tsx",
+    "frontend/src/chrome.tsx",
+    "frontend/src/folders.tsx",
+    "frontend/src/overview.tsx",
+    "frontend/src/identity.tsx",
+    "frontend/src/topology/**",
+    "frontend/src/topology.tsx",
+    "frontend/src/topology.css",
+    "frontend/src/types.ts",
+    "frontend/src/provider.ts",
+    "frontend/src/provider.test.ts",
+    "frontend/src/mock.ts",
+    "frontend/e2e/topology.spec.ts",
+    "frontend/e2e/workspace.spec.ts",
+    "docs/design/b/folder-map.md",
+    ".harness/tasks/B13.json",
+    "docs/agent-log/b/B13.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b13",
+  "acceptance": [
+    "Карточка общей папки показывает состав обмена и строки по устройствам. Доступны режим, последняя проверка, пауза, следующее окно, очередь и причина ошибки при наличии данных.",
+    "Сведения о недоступной копии помечены временем. Неизвестная очередь не выглядит пустой. Есть переход к истории конкретной пары узел и папка.",
+    "Действия учитывают UUID и возможности узла. Для отключённого файлового профиля нет активной кнопки. Совпадающие Folder ID не создают переход к чужому каталогу."
+  ]
+}

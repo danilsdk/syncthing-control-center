@@ -1,0 +1,42 @@
+{
+  "id": "A16",
+  "role": "A",
+  "title": "Отслеживать доставку версий из панели и локального проводника",
+  "branch": "codex/a16-delivery-tracking",
+  "depends_on": [
+    "A15",
+    "A3"
+  ],
+  "allow": [
+    "backend/app/delivery/**",
+    "backend/app/api/deliveries.py",
+    "backend/app/file_gateway/events.py",
+    "backend/app/main.py",
+    "backend/app/collection/service.py",
+    "backend/app/collection/store.py",
+    "backend/app/syncthing_adapter/client.py",
+    "backend/app/contracts/interfaces.py",
+    "backend/app/contracts/dto.py",
+    "backend/app/models/entities.py",
+    "backend/app/models/__init__.py",
+    "backend/migrations/versions/a160_delivery_tracking.py",
+    "deploy/compose/image/runtime.py",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "docs/design/a/data-model.md",
+    "tests/contract/shared/test_dto.py",
+    "tests/contract/syncthing_adapter/test_delivery.py",
+    "tests/unit/delivery/**",
+    "tests/integration/delivery/**",
+    "docs/design/a/delivery-tracking.md",
+    ".harness/tasks/A16.json",
+    "docs/agent-log/a/A16.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a16",
+  "acceptance": [
+    "Новый файл в отслеживаемой локальной папке обнаруживается без ручной загрузки, включая пропуск событий. Одна версия не дублируется после перезапуска, переименование и замена отражаются в истории.",
+    "Для каждого устройства различаются ожидание, пауза, нет связи, устаревшие данные и наблюдение полной версии через Syncthing. Источник, время и вид проверки сохраняются. Процент папки не подставляется в прогресс файла.",
+    "Закрытие браузера не останавливает отслеживание. История предыдущей версии сохраняется. Обязательные получатели и срок не меняют фактический состав участников обмена."
+  ]
+}
