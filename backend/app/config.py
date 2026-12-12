@@ -4,7 +4,15 @@ import re
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StrictBool,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -40,6 +48,10 @@ class ConnectionSettings(BaseModel):
     display_name: DisplayName
     base_url: SecretStr = Field(repr=False, exclude=True)
     api_key: SecretStr = Field(repr=False, exclude=True)
+    expected_device_id: str | None = Field(
+        default=None, exclude=True, repr=False, pattern=r"^[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}$"
+    )
+    allow_commands: StrictBool = False
 
     @field_validator("base_url")
     @classmethod

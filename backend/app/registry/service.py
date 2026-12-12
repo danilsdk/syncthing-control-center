@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, true
@@ -101,13 +102,29 @@ class RegistryService:
         )
         return dto.ConnectionPage(
             items=[
-                dto.Connection(connection_ref=ref, display_name=value.display_name)
+                dto.Connection(
+                    connection_ref=ref,
+                    display_name=value.display_name,
+                    allow_commands=value.allow_commands,
+                )
                 for ref, value in items[offset : offset + limit]
             ],
             total=len(items),
             limit=limit,
             offset=offset,
         )
+
+    def _project_node(self, node: ManagedNode, now: datetime) -> dto.Node:
+        view = node_dto(node, now, self.settings.stale_after_seconds)
+        configured = self.settings.connections.get(node.connection_ref)
+        if (
+            node.enabled
+            and node.syncthing_device_id is not None
+            and configured is not None
+            and configured.expected_device_id in (None, node.syncthing_device_id)
+        ):
+            return view.model_copy(update={"allow_commands": configured.allow_commands})
+        return view
 
     def nodes(self, limit: int, offset: int) -> dto.NodePage:
         with self._session() as session:
@@ -129,11 +146,7 @@ class RegistryService:
             ).all()
             now = self.clock.now_utc()
             return dto.NodePage(
-                items=[
-                    node_dto(n, now, self.settings.stale_after_seconds)
-                    for n, _total in result
-                    if n is not None
-                ],
+                items=[self._project_node(n, now) for n, _total in result if n is not None],
                 total=result[0][1],
                 limit=limit,
                 offset=offset,
@@ -158,7 +171,8 @@ class RegistryService:
         return AppError(409, "connection_already_registered", "Connection is already registered")
 
     def register(self, payload: dto.NodeCreate) -> dto.Node:
-        if payload.connection_ref not in self.settings.connections:
+        configured = self.settings.connections.get(payload.connection_ref)
+        if configured is None:
             raise AppError(422, "connection_not_allowed", "Connection is not allowed")
         with self._session() as session:
             if (
@@ -178,9 +192,11 @@ class RegistryService:
                 503, "service_unavailable", "Connection changed during verification"
             ) from None
         try:
-            discovery = self.probe_factory(connection, None)
+            discovery = self.probe_factory(connection, configured.expected_device_id)
             try:
                 discovered = discovery.read_system()
+                if configured.expected_device_id not in (None, discovered.device_id):
+                    raise AdapterError("identity_mismatch")
             finally:
                 discovery.close()
             client = self.probe_factory(connection, discovered.device_id)
@@ -193,13 +209,7 @@ class RegistryService:
         except AdapterError as error:
             raise self._registration_error(error) from None
         # Server configuration may have changed during network reads.
-        try:
-            unchanged = (
-                node_connection(self.settings, payload.connection_ref, identifier) == connection
-            )
-        except AdapterError:
-            unchanged = False
-        if not unchanged:
+        if self.settings.connections.get(payload.connection_ref) != configured:
             raise AppError(503, "service_unavailable", "Connection changed during verification")
         with self._session() as session:
             node = ManagedNode(
@@ -230,7 +240,7 @@ class RegistryService:
                     raise self._duplicate() from None
                 raise
             session.refresh(node)
-            return node_dto(node, self.clock.now_utc(), self.settings.stale_after_seconds)
+            return self._project_node(node, self.clock.now_utc())
 
     @staticmethod
     def _folders(session: Session, node_id: UUID, observed: Observation) -> None:
@@ -330,20 +340,22 @@ class RegistryService:
     def node(self, identifier: UUID) -> dto.Node:
         self.refresh_node(identifier)
         with self._session() as session:
-            return node_dto(
-                self._node(session, identifier),
-                self.clock.now_utc(),
-                self.settings.stale_after_seconds,
-            )
+            return self._project_node(self._node(session, identifier), self.clock.now_utc())
 
     def patch(self, identifier: UUID, payload: dto.NodePatch) -> dto.Node:
         with self._session() as session:
             node = self._node(session, identifier, locked=True)
-            for key, value in payload.changes().items():
+            changes = payload.changes()
+            if "enabled" in changes and node.enabled != changes["enabled"]:
+                node.api_status = "unknown"
+                # A re-enabled node must receive a fresh, identity-checked observation.
+                if changes["enabled"]:
+                    node.last_checked_at = None
+            for key, value in changes.items():
                 setattr(node, key, value)
             session.commit()
             session.refresh(node)
-            return node_dto(node, self.clock.now_utc(), self.settings.stale_after_seconds)
+            return self._project_node(node, self.clock.now_utc())
 
     def folders(self, identifier: UUID, limit: int, offset: int) -> dto.FolderPage:
         self.refresh_node(identifier)

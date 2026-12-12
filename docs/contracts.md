@@ -87,7 +87,7 @@ API не принимает произвольные адреса и не сле
 | GET `/health/live`, `/health/ready` | Живой процесс / доступная БД и завершённые миграции | A0.2/A0.3 |
 | POST `/api/auth/login` | Session, cookie; неверный вход — 401 | A2 |
 | GET `/api/auth/me`, POST `/api/auth/logout` | Текущая сессия / 204 | A2 |
-| GET `/api/connections` | Только псевдонимы и подписи разрешённых подключений | A2 |
+| GET `/api/connections` | Псевдонимы и подписи подготовленных подключений, `allow_commands: true` при наличии права на команды | A2, A11 |
 | GET, POST `/api/nodes` | Список / Node, 201 после проверки подключения | A2 |
 | GET, PATCH `/api/nodes/{node_id}` | Чтение / изменение имени и enabled | A2 |
 | GET `/api/nodes/{node_id}/folders` | Папки данного экземпляра | A2 |

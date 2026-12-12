@@ -81,6 +81,7 @@ class NodeConnection(DTO):
     node_id: UUID
     base_url: SecretStr = Field(exclude=True, repr=False)
     api_key: SecretStr = Field(exclude=True, repr=False)
+    allow_commands: StrictBool = True
 
     @field_validator("base_url")
     @classmethod
@@ -224,6 +225,7 @@ class AdapterErrorCode(StrEnum):
     INVALID_RESPONSE = "invalid_response"
     IDENTITY_MISMATCH = "identity_mismatch"
     SESSION_CHANGED = "session_changed"
+    WRITE_NOT_ALLOWED = "write_not_allowed"
 
 
 class AdapterError(Exception):
