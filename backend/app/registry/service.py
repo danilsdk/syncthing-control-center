@@ -26,7 +26,7 @@ from app.contracts.interfaces import (
 from app.db import Database, DatabaseNotReady
 from app.models import Folder, ManagedNode, SyncRule
 from app.registry.projections import DesiredState, folder_dto, node_dto
-from app.registry.resolver import node_connection, resolve_record
+from app.registry.resolver import configured_connection, resolve_record
 from app.syncthing_adapter import HttpSyncthingAdapter
 
 ProbeFactory = Callable[[NodeConnection, str | None], SyncthingAdapter]
@@ -174,6 +174,7 @@ class RegistryService:
         configured = self.settings.connections.get(payload.connection_ref)
         if configured is None:
             raise AppError(422, "connection_not_allowed", "Connection is not allowed")
+        configured = configured.model_copy(deep=True)
         with self._session() as session:
             if (
                 session.scalar(
@@ -185,12 +186,7 @@ class RegistryService:
             ):
                 raise self._duplicate()
         identifier = uuid4()
-        try:
-            connection = node_connection(self.settings, payload.connection_ref, identifier)
-        except AdapterError:
-            raise AppError(
-                503, "service_unavailable", "Connection changed during verification"
-            ) from None
+        connection = configured_connection(configured, identifier)
         try:
             discovery = self.probe_factory(connection, configured.expected_device_id)
             try:

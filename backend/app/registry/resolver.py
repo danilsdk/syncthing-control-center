@@ -5,23 +5,27 @@ from uuid import UUID
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.config import Settings
+from app.config import ConnectionSettings, Settings
 from app.contracts.interfaces import AdapterError, NodeConnection, SourceCheckpoint
 from app.db import Database, DatabaseNotReady
 from app.models import ManagedNode
 from app.syncthing_adapter import ResolvedNode
 
 
-def node_connection(settings: Settings, reference: str, node_id: UUID) -> NodeConnection:
-    configured = settings.connections.get(reference)
-    if configured is None:
-        raise AdapterError("unreachable")
+def configured_connection(configured: ConnectionSettings, node_id: UUID) -> NodeConnection:
     return NodeConnection(
         node_id=node_id,
         base_url=configured.base_url,
         api_key=configured.api_key,
         allow_commands=configured.allow_commands,
     )
+
+
+def node_connection(settings: Settings, reference: str, node_id: UUID) -> NodeConnection:
+    configured = settings.connections.get(reference)
+    if configured is None:
+        raise AdapterError("unreachable")
+    return configured_connection(configured, node_id)
 
 
 def resolve_record(settings: Settings, node: ManagedNode) -> ResolvedNode:
@@ -45,7 +49,7 @@ def resolve_record(settings: Settings, node: ManagedNode) -> ResolvedNode:
                 anchor=node.source_stream_anchor,
             )
         return ResolvedNode(
-            node_connection(settings, node.connection_ref, node.id),
+            configured_connection(configured, node.id),
             expected_device_id=node.syncthing_device_id,
             checkpoint=checkpoint,
         )

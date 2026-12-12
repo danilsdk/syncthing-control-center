@@ -17,7 +17,7 @@ python scripts/managed_stack.py status
 ```
 
 После `prepare` в `runtime/scc-managed-local/private/connections.json` находится
-пустой список подключений в форме JSON-объекта `{}`. Заполните его перед
+пустой JSON-объект подключений `{}`. Заполните его перед
 `up`. На Linux каталог `private` принадлежит оператору (0700), а сам файл
 должен читаться непривилегированным процессом контейнера (например, режим 0644
 внутри закрытого каталога). На Windows ограничьте доступ к каталогу своим
@@ -31,6 +31,13 @@ python scripts/managed_stack.py status
 адрес, доступный из контейнеров API и worker, включая DNS и маршруты VPN.
 HTTP подходит для закрытого защищённого канала. Для HTTPS сертификату должен
 доверять контейнер SCC.
+
+При привязке GUI/API к loopback Syncthing проверяет сетевое имя запроса.
+В этом режиме имя `host.docker.internal` может приводить к
+`upstream_auth_error` даже с действующим ключом. Для SCC в Docker используйте
+адрес GUI/API в закрытой сети или VPN, доступный из контейнеров API и worker.
+Проверяйте доступ к REST API из контейнера перед регистрацией.
+[Проверка имени и настройка GUI/API в документации Syncthing](https://docs.syncthing.net/users/faq.html#why-do-i-get-host-check-error-in-the-gui-api)
 
 ```json
 {
