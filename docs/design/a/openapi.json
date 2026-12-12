@@ -1545,6 +1545,10 @@
       "Connection": {
         "type": "object",
         "properties": {
+          "allow_commands": {
+            "type": "boolean",
+            "default": false
+          },
           "connection_ref": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_-]{0,63}$"
@@ -1599,6 +1603,10 @@
       "Node": {
         "type": "object",
         "properties": {
+          "allow_commands": {
+            "type": "boolean",
+            "default": false
+          },
           "id": {
             "type": "string",
             "format": "uuid"

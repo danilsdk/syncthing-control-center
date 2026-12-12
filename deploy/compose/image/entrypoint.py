@@ -27,16 +27,28 @@ def secret(name, root=SECRET_ROOT):
     return value
 
 
-def ownership(root=SECRET_ROOT):
+def ownership(root=SECRET_ROOT, *, managed=False):
     value = json.loads(secret("owner", root))
+    project_pattern = (
+        r"scc-managed-[a-z0-9][a-z0-9-]{0,30}" if managed else r"scc-a4-(?:dev|test-[a-z0-9]{8,20})"
+    )
     if (
         set(value) != {"schema", "project", "owner"}
         or value["schema"] != 1
         or value["project"] != os.environ.get("SCC_PROJECT")
-        or not re.fullmatch(r"scc-a4-(?:dev|test-[a-z0-9]{8,20})", value["project"])
+        or not re.fullmatch(project_pattern, value["project"])
     ):
         raise ValueError("Invalid private owner marker")
     UUID(value["owner"])
+    return value
+
+
+def unique_properties(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("Duplicate property in connections file")
+        value[key] = item
     return value
 
 
@@ -44,13 +56,28 @@ def settings(root=SECRET_ROOT):
     from app.config import Settings
     from sqlalchemy import URL
 
-    ownership(root)
-    connections = json.loads(secret("connections", root))
-    if set(connections) != {"demo-a", "demo-b"}:
-        raise ValueError("Invalid demo allowlist")
-    for letter in "ab":
-        if connections[f"demo-{letter}"]["base_url"] != f"http://syncthing-{letter}:8384":
-            raise ValueError("Invalid demo endpoint")
+    profile = os.environ.get("SCC_STACK_PROFILE", "demo")
+    if profile not in {"demo", "managed"}:
+        raise ValueError("Invalid stack profile")
+    managed = profile == "managed"
+    ownership(root, managed=managed)
+    connections = json.loads(secret("connections", root), object_pairs_hook=unique_properties)
+    if not isinstance(connections, dict):
+        raise ValueError("Connections must be a mapping")
+    if managed:
+        if any(
+            not isinstance(entry, dict) or not entry.get("expected_device_id")
+            for entry in connections.values()
+        ):
+            raise ValueError("Managed connections require a pinned Device ID")
+    else:
+        if set(connections) != {"demo-a", "demo-b"}:
+            raise ValueError("Invalid demo allowlist")
+        for letter in "ab":
+            entry = connections[f"demo-{letter}"]
+            if entry["base_url"] != f"http://syncthing-{letter}:8384":
+                raise ValueError("Invalid demo endpoint")
+            entry["allow_commands"] = True
     return Settings(
         database_url=URL.create(
             "postgresql+psycopg",

@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from contextlib import contextmanager
 from threading import RLock
 from urllib.parse import quote, urlencode
@@ -52,6 +53,7 @@ class HttpSyncthingAdapter:
         clock: Clock | None = None,
         transport: Transport | None = None,
         checkpoint: SourceCheckpoint | None = None,
+        authorize_write: Callable[[], None] | None = None,
     ):
         if expected_device_id is not None and (
             not isinstance(expected_device_id, str) or not expected_device_id.strip()
@@ -68,6 +70,7 @@ class HttpSyncthingAdapter:
         self._lock = RLock()
         self._closed = False
         self._checkpoint = checkpoint
+        self._authorize_write = authorize_write
         self._uptime = None
         self._requires_rebase = checkpoint is None or checkpoint.anchor is None
 
@@ -247,10 +250,14 @@ class HttpSyncthingAdapter:
     def set_paused(self, folder_id: str, paused: bool) -> None:
         try:
             with self._operation():
+                if not self._connection.allow_commands:
+                    raise AdapterError("write_not_allowed")
                 folder_id = self._folder_id(folder_id)
                 if type(paused) is not bool:
                     raise AdapterError("invalid_response")
                 self._system()  # No PATCH is sent if the source identity is wrong.
+                if self._authorize_write is not None:
+                    self._authorize_write()
                 try:
                     response = self._transport.request(
                         "PATCH",

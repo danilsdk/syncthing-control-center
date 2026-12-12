@@ -1,0 +1,29 @@
+# Use with the root compose.yaml via scripts/managed_stack.py.
+x-managed-runtime: &managed-runtime
+  SCC_STACK_PROFILE: managed
+
+services:
+  init-demo:
+    profiles: [demo]
+  syncthing-a:
+    profiles: [demo]
+  syncthing-b:
+    profiles: [demo]
+  migrate:
+    environment: *managed-runtime
+  api:
+    environment: *managed-runtime
+    networks: [private, api_access, managed_egress]
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+  worker:
+    environment: *managed-runtime
+    networks: [private, managed_egress]
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+
+networks:
+  managed_egress:
+    labels:
+      io.scc.owner: ${SCC_OWNER:?Use scripts/managed_stack.py}
+      io.scc.stage: a4-core

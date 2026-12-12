@@ -38,6 +38,19 @@ class HttpAdapterFactory:
         self._lock = RLock()
         self._closed = False
 
+    def _authorize_write(self, target: ResolvedNode) -> None:
+        try:
+            current = self._resolver(target.connection.node_id)
+        except AdapterError:
+            raise
+        except Exception:
+            raise AdapterError("unreachable") from None
+        if (
+            current.connection != target.connection
+            or current.expected_device_id != target.expected_device_id
+        ):
+            raise AdapterError("write_not_allowed")
+
     def for_node(self, node_id: UUID) -> HttpSyncthingAdapter:
         if not isinstance(node_id, UUID):
             raise TypeError("Expected an internal node UUID")
@@ -78,6 +91,7 @@ class HttpAdapterFactory:
                     clock=self._clock,
                     transport=transport,
                     checkpoint=target.checkpoint,
+                    authorize_write=lambda: self._authorize_write(target),
                 )
             except Exception:
                 transport.close()

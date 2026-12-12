@@ -20,7 +20,10 @@ def authenticated_app(**kwargs):
         session_secret="public-registry-api-contract-secret" * 2,
         connections={
             "second": ConnectionSettings(
-                display_name="Same", base_url="http://127.0.0.1:2", api_key="public-key-two"
+                display_name="Same",
+                base_url="http://127.0.0.1:2",
+                api_key="public-key-two",
+                allow_commands=True,
             ),
             "first": ConnectionSettings(
                 display_name="Same", base_url="http://127.0.0.1:1", api_key="public-key-one"
@@ -65,7 +68,9 @@ def test_connections_page_is_stable_and_contains_only_public_aliases():
         first = client.get("/api/connections?limit=1&offset=0")
         second = client.get("/api/connections?limit=1&offset=1")
         assert first.json()["items"] == [{"connection_ref": "first", "display_name": "Same"}]
-        assert second.json()["items"][0]["connection_ref"] == "second"
+        assert second.json()["items"] == [
+            {"connection_ref": "second", "display_name": "Same", "allow_commands": True}
+        ]
         assert first.json()["total"] == 2
         assert "public-key" not in first.text and "base_url" not in first.text
         assert client.get("/api/connections?limit=101").status_code == 422

@@ -95,15 +95,19 @@ def test_duplicate_folder_list_cannot_create_partial_registry(realm):
     assert realm.service.nodes(50, 0).total == 0
 
 
-@pytest.mark.parametrize("change", ["removed", "rotated"])
+@pytest.mark.parametrize("change", ["removed", "rotated", "pin_changed", "permission_changed"])
 def test_server_connection_changed_during_registration_is_not_persisted(realm, change):
     source = realm.sources["http://127.0.0.1:18384"]
 
     def mutate():
         if change == "removed":
             realm.settings.connections.pop("node-a", None)
-        else:
+        elif change == "rotated":
             realm.settings.connections["node-a"].api_key = "rotated-public-key"
+        elif change == "pin_changed":
+            realm.settings.connections["node-a"].expected_device_id = "-".join(["AAAAAAA"] * 8)
+        else:
+            realm.settings.connections["node-a"].allow_commands = True
 
     source.on_list = mutate
     with pytest.raises(AppError) as error:
