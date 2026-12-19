@@ -131,12 +131,14 @@
   padding: 20px 24px;
 }
 .file-summary {
-  margin-bottom: 16px;
+  scroll-margin-top: 85px;
+  margin-bottom: 10px;
 }
 .file-summary .btn {
   flex: none;
 }
 .file-preview {
+  grid-template-columns: minmax(0, 1fr);
   background: #232323;
   border-radius: 10px;
   display: grid;
@@ -162,7 +164,7 @@
 }
 .objects .file-confirm {
   color: #a4d5b3;
-  margin-top: 14px;
+  margin-bottom: 12px;
 }
 .file-confirm .ic {
   margin-right: 6px;
@@ -181,15 +183,15 @@
   font-size: 12px;
 }
 .file-delivery {
-  margin-top: 19px;
+  margin: 14px 0;
   border-top: 1px solid var(--hair);
-  padding-top: 18px;
+  padding-top: 12px;
 }
 .objects .file-delivery h3 {
   font-size: 16px;
 }
 .objects .file-delivery p {
-  margin: 6px 0 12px;
+  margin: 5px 0;
   font-size: 13px;
 }
 .file-peer {

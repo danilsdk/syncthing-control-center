@@ -1,6 +1,6 @@
 import base64
 import hashlib
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -118,7 +118,11 @@ def test_api_is_opt_in_authorized_and_bound_to_target(tmp_path):
         assert client.get("/api/demo-files").status_code == 404
     auth, db, adapters = MagicMock(), MagicMock(), MagicMock()
     auth.authenticate.side_effect = lambda token: (
-        SimpleNamespace(user=None, csrf_token="a" * 32) if token == "session" else denied()
+        SimpleNamespace(
+            user=None, csrf_token="a" * 32, expires_at=datetime.now(UTC) + timedelta(hours=1)
+        )
+        if token == "session"
+        else denied()
     )
 
     def denied():
@@ -143,7 +147,8 @@ def test_api_is_opt_in_authorized_and_bound_to_target(tmp_path):
         assert response.headers["cache-control"] == "no-store"
         assert client.get(path + "/target").json() == {"folder_id": str(folder)}
         route = path + "/" + PART_ID
-        assert client.get(route).status_code == 422
+        assert client.get(route + "?offset=0").json()["data"] == payload["data"]
+        assert client.get(route + "?sha256=bad").status_code == 422
         version = {"sha256": response.json()["items"][0]["sha256"]}
         assert client.get(route, params=version).json()["data"] == payload["data"]
         assert client.get(route, params={"sha256": "0" * 64}).status_code == 409
@@ -274,3 +279,55 @@ def test_handle_and_path_may_report_different_change_times(tmp_path, monkeypatch
     with monkeypatch.context() as patch:
         patch.setattr(files.os, "fstat", handle_stat)
         assert store.read(PART_ID, 0, saved["sha256"])["data"] == part().data
+
+
+def test_open_tab_without_digest_pins_first_chunk_and_observation(tmp_path):
+    cfg = Settings(allowed_origins=[ORIGIN])
+    auth, db, adapters = MagicMock(), MagicMock(), MagicMock()
+    auth.authenticate.side_effect = lambda token: SimpleNamespace(
+        user=None, csrf_token=token * 32, expires_at=datetime.now(UTC) + timedelta(hours=1)
+    )
+    db.session.return_value.__enter__.return_value.execute.return_value.one_or_none.return_value = (
+        uuid4(),
+        uuid4(),
+    )
+    observed = {
+        "paused": False,
+        "indexed": True,
+        "peers": [{"name": "MacBook", "state": "available"}],
+    }
+    adapters.for_node.return_value.file_observation.return_value = observed
+    app = create_app(cfg, db, routers=[demo_router(tmp_path)], auth=auth, adapters=adapters)
+    with TestClient(app) as client:
+        client.cookies.set("scc_session", "a")
+        path = "/api/demo-files"
+        route = path + "/" + PART_ID
+        data = b"A" * (files.CHUNK + 5)
+        for offset in (0, files.CHUNK):
+            assert (
+                client.post(path, headers=HEADERS, json=part(data, offset).model_dump()).status_code
+                == 200
+            )
+        item = client.get(path).json()["items"][0]
+        assert client.get(route + "/sync").json() == observed
+        assert client.get(route, params={"offset": files.CHUNK}).status_code == 409
+        assert client.get(route + "?offset=0").json()["data"] == part(data).data
+        assert (
+            client.get(route, params={"offset": files.CHUNK}).json()["data"]
+            == part(data, files.CHUNK).data
+        )
+        file = tmp_path / item["filename"]
+        stamp = file.stat().st_mtime_ns
+        changed = b"B" * len(data)
+        file.write_bytes(changed)
+        files.os.utime(file, ns=(stamp, stamp))
+        fresh = client.get(path).json()["items"][0]
+        assert client.get(route, params={"offset": files.CHUNK}).status_code == 409
+        assert client.get(route + "/sync").status_code == 409
+        assert (
+            client.get(route, params={"sha256": fresh["sha256"]}).json()["data"]
+            == part(changed).data
+        )
+        client.cookies.set("scc_session", "b")
+        assert client.get(route, params={"offset": files.CHUNK}).status_code == 409
+        assert client.get(route + "?offset=0").json()["data"] == part(changed).data

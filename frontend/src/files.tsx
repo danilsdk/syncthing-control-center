@@ -97,7 +97,9 @@ function Delivery({
               ? "Передача на паузе. Файл останется на сервере до возобновления."
               : !status.indexed
                 ? "Syncthing ещё не подтвердил версию файла."
-                : "Syncthing проверяет наличие этой версии на устройствах."}
+                : status.peers.some((peer) => peer.state === "available")
+                  ? "Ищите файл в подпапке Uploads на устройствах с подтверждённой копией."
+                  : "Файл в индексе Syncthing. Ждём подтверждения от устройств."}
       </p>
       {status?.peers.map((peer, i) => (
         <div className="file-peer" key={i}>
@@ -107,6 +109,12 @@ function Delivery({
           </span>
         </div>
       ))}
+      {status?.paused === false &&
+        status.peers.some((peer) => peer.state === "offline") && (
+          <p>
+            Если нет связи, откройте приложение синхронизации на устройстве.
+          </p>
+        )}
     </div>
   );
 }
@@ -132,6 +140,11 @@ function Copy({
   const [error, setError] = useState("");
   const [broken, setBroken] = useState(false);
   const [retry, setRetry] = useState(0);
+  const summary = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (original && window.matchMedia("(max-width: 760px)").matches)
+      summary.current?.scrollIntoView({ block: "start" });
+  }, [original]);
   const image = file.type.startsWith("image/");
   useEffect(() => {
     let current = true;
@@ -187,7 +200,7 @@ function Copy({
   ]);
   return (
     <section className="file-copy">
-      <div className="file-summary">
+      <div ref={summary} className="file-summary">
         <h2>{file.name}</h2>
         {copy && (
           <a className="btn" href={copy.url} download={file.name}>
@@ -195,6 +208,21 @@ function Copy({
           </a>
         )}
       </div>
+      {copy && (
+        <p className="file-confirm" role="status">
+          <Icon name="check" />
+          {original
+            ? "Копия на сервере совпадает с оригиналом"
+            : "Файл прочитан с сервера"}
+        </p>
+      )}
+      <Delivery
+        provider={provider}
+        id={file.id}
+        sha256={file.sha256}
+        revision={revision}
+        onFailure={onFailure}
+      />
       {error ? (
         <div role="alert">
           {error}{" "}
@@ -219,12 +247,6 @@ function Copy({
               <p>Скачайте файл для просмотра на устройстве.</p>
             )}
           </div>
-          <p className="file-confirm" role="status">
-            <Icon name="check" />
-            {original
-              ? "Копия на сервере совпадает с оригиналом"
-              : "Файл прочитан с сервера"}
-          </p>
           <details>
             <summary>Имя на диске и SHA-256</summary>
             <code>Uploads/{file.filename}</code>
@@ -232,13 +254,6 @@ function Copy({
           </details>
         </>
       )}
-      <Delivery
-        provider={provider}
-        id={file.id}
-        sha256={file.sha256}
-        revision={revision}
-        onFailure={onFailure}
-      />
     </section>
   );
 }

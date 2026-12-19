@@ -5,6 +5,7 @@ test("Файлы из панели доступны после входа и п�
   page,
 }) => {
   let loggedIn = false;
+  let paused = true;
   let stored:
     | {
         id: string;
@@ -77,10 +78,10 @@ test("Файлы из панели доступны после входа и п�
       expect(url.searchParams.get("sha256")).toBe(stored?.sha256);
     if (path.endsWith("/sync"))
       return json({
-        paused: true,
-        indexed: false,
+        paused,
+        indexed: !paused,
         peers: [
-          { name: "MacBook", state: "paused" },
+          { name: "MacBook", state: paused ? "paused" : "available" },
           { name: "iPhone", state: "offline" },
         ],
       });
@@ -128,7 +129,19 @@ test("Файлы из панели доступны после входа и п�
   }
 
   await page.getByRole("heading", { name: "Файлы" }).waitFor();
+  paused = false;
   await page.reload();
+  await expect(page.getByText("Копия подтверждена")).toBeVisible();
+  await expect(page.locator(".file-delivery")).toContainText(
+    "подпапке Uploads",
+  );
+  await expect(page.locator(".file-delivery")).toContainText(
+    "откройте приложение",
+  );
+  await expect(page.locator(".file-preview")).toBeVisible();
+  const delivery = await page.locator(".file-delivery").boundingBox();
+  const preview = await page.locator(".file-preview").boundingBox();
+  expect(delivery!.y + delivery!.height).toBeLessThan(preview!.y);
   await expect(page.getByText("Файл прочитан с сервера")).toBeVisible();
   await expect(page.getByRole("link", { name: "Скачать" })).toHaveAttribute(
     "download",

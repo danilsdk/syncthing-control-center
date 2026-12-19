@@ -160,6 +160,9 @@ class DemoFiles:
                 raise conflict()
             return data
 
+    def current_digest(self, file_id: str) -> str:
+        return hashlib.sha256(self._snapshot(self.find(file_id))).hexdigest()
+
     def version(self, file_id: str, sha256: str):
         item = self.find(file_id)
         data = self._snapshot(item)
