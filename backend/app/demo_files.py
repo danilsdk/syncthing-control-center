@@ -146,10 +146,13 @@ class DemoFiles:
             ):
                 raise conflict()
             data = f.read(info.st_size + 1)
-            after = path.lstat()
+            # Compare timestamps from the same API. On Windows fstat and lstat
+            # can report different ctime values even for the same unchanged file.
+            after = os.fstat(f.fileno())
             if (
                 len(data) != info.st_size
-                or not os.path.samestat(info, after)
+                or not os.path.samestat(after, path.lstat())
+                or info.st_size != after.st_size
                 or info.st_mtime_ns != after.st_mtime_ns
                 or info.st_ctime_ns != after.st_ctime_ns
                 or after.st_nlink != 1

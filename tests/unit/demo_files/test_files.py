@@ -252,3 +252,25 @@ def test_catalog_truncates_nanoseconds_like_syncthing_rfc3339(tmp_path):
     files.os.utime(path, ns=(stamp, stamp))
     expected = datetime.fromisoformat("2027-01-15T08:00:00.123456900Z")
     assert store.catalog()[0]["modified"] == expected
+
+
+def test_handle_and_path_may_report_different_change_times(tmp_path, monkeypatch):
+    store = files.DemoFiles(tmp_path)
+    saved = store.append(part())["saved"]
+    real_fstat = files.os.fstat
+
+    def handle_stat(fd):
+        st = real_fstat(fd)
+        return SimpleNamespace(
+            st_dev=st.st_dev,
+            st_ino=st.st_ino,
+            st_size=st.st_size,
+            st_mtime_ns=st.st_mtime_ns,
+            st_ctime_ns=st.st_ctime_ns + 100,
+            st_nlink=st.st_nlink,
+            st_mode=st.st_mode,
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(files.os, "fstat", handle_stat)
+        assert store.read(PART_ID, 0, saved["sha256"])["data"] == part().data
