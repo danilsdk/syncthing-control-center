@@ -87,7 +87,7 @@ class DemoFiles:
         self.pending: dict[str, Pending] = {}
         self.lock = Lock()
 
-    def catalog(self):
+    def _entries(self):
         items = []
         for path in self.directory.iterdir():
             match = STORED.fullmatch(path.name)
@@ -110,21 +110,27 @@ class DemoFiles:
                     "filename": path.name,
                     "size": info.st_size,
                     "type": FORMATS[match[3]],
-                    "modified": datetime.fromtimestamp(info.st_mtime, UTC),
+                    "modified": datetime.fromtimestamp(
+                        info.st_mtime_ns // 1_000_000_000, UTC
+                    ).replace(microsecond=info.st_mtime_ns // 1000 % 1_000_000),
                 }
             )
         return sorted(items, key=lambda x: x["modified"], reverse=True)
 
+    def catalog(self):
+        items = self._entries()
+        for item in items:
+            item["sha256"] = hashlib.sha256(self._snapshot(item)).hexdigest()
+        return items
+
     def find(self, file_id: str):
-        matches = [item for item in self.catalog() if item["id"] == file_id]
+        matches = [item for item in self._entries() if item["id"] == file_id]
         if len(matches) != 1:
             raise AppError(404, "file_missing", "File unavailable")
         return matches[0]
 
-    def read(self, file_id: str, offset: int):
-        item = self.find(file_id)
-        if offset >= item["size"]:
-            raise invalid()
+    def _snapshot(self, item):
+        # Hash and serve bytes from the same bounded read, even across atomic replacement.
         path = self.directory / item["filename"]
         before = path.lstat()
         if not stat.S_ISREG(before.st_mode):
@@ -139,11 +145,30 @@ class DemoFiles:
                 or info.st_size != item["size"]
             ):
                 raise conflict()
-            f.seek(offset)
-            data = f.read(CHUNK)
-            if len(data) != min(CHUNK, info.st_size - offset):
+            data = f.read(info.st_size + 1)
+            after = path.lstat()
+            if (
+                len(data) != info.st_size
+                or not os.path.samestat(info, after)
+                or info.st_mtime_ns != after.st_mtime_ns
+                or info.st_ctime_ns != after.st_ctime_ns
+                or after.st_nlink != 1
+            ):
                 raise conflict()
-            return {"data": base64.b64encode(data).decode("ascii")}
+            return data
+
+    def version(self, file_id: str, sha256: str):
+        item = self.find(file_id)
+        data = self._snapshot(item)
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise AppError(409, "file_changed", "Reload the file catalog")
+        return item, data
+
+    def read(self, file_id: str, offset: int, sha256: str):
+        item, data = self.version(file_id, sha256)
+        if offset >= item["size"]:
+            raise invalid()
+        return {"data": base64.b64encode(data[offset : offset + CHUNK]).decode("ascii")}
 
     def append(self, part: Part):
         stem, sep, ext = part.name.rpartition(".")
@@ -190,7 +215,7 @@ class DemoFiles:
                 ext, current.data
             ):
                 raise invalid()
-            items = self.catalog()
+            items = self._entries()
             if any(item["id"] == part.id for item in items):
                 raise conflict()
             if len(items) >= MAX_FILES or sum(x["size"] for x in items) + part.size > QUOTA:
@@ -208,4 +233,4 @@ class DemoFiles:
                 os.link(tmp, target, follow_symlinks=False)
             finally:
                 tmp.unlink(missing_ok=True)
-            return {"saved": self.find(part.id)}
+            return {"saved": {**self.find(part.id), "sha256": current.digest}}

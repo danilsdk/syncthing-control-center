@@ -13,6 +13,7 @@ test("Файлы из панели доступны после входа и п�
         type: string;
         modified: string;
         filename: string;
+        sha256: string;
       }
     | undefined;
   let bytes = Buffer.alloc(0);
@@ -48,6 +49,7 @@ test("Файлы из панели доступны после входа и п�
           },
         ],
       });
+    if (path === "/api/demo-files/target") return json({ folder_id: "demo" });
     if (path === "/api/demo-files") {
       if (req.method() === "GET")
         return json({ folder_id: "demo", items: stored ? [stored] : [] });
@@ -61,6 +63,7 @@ test("Файлы из панели доступны после входа и п�
         );
         stored = {
           id: part.id,
+          sha256: part.sha256,
           name: part.name,
           size: part.size,
           type: "text/plain",
@@ -70,6 +73,8 @@ test("Файлы из панели доступны после входа и п�
       }
       return json({ saved: stored ?? null });
     }
+    if (path.startsWith("/api/demo-files/"))
+      expect(url.searchParams.get("sha256")).toBe(stored?.sha256);
     if (path.endsWith("/sync"))
       return json({
         paused: true,
@@ -130,3 +135,69 @@ test("Файлы из панели доступны после входа и п�
     "пример.txt",
   );
 });
+
+for (const enabled of [true, false]) {
+  test(
+    "Переход к файлам только для UUID папки API, профиль " +
+      (enabled ? "включён" : "отключён"),
+    async ({ page }) => {
+      await page.route("**/api/**", async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        const json = (body: unknown, status = 200) =>
+          route.fulfill({ json: body, status });
+        if (path === "/api/auth/me")
+          return json({
+            user: { id: "operator", login: "admin" },
+            csrf_token: "unit-test",
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          });
+        if (path === "/api/nodes")
+          return json({
+            total: 2,
+            items: ["a", "b"].map((id) => ({ id, display_name: id })),
+          });
+        if (path.endsWith("/folders")) {
+          const node = path.split("/")[3];
+          return json({
+            total: 1,
+            items: [
+              {
+                id: "uuid-" + node,
+                node_id: node,
+                label: "Папка " + node,
+                present: true,
+                syncthing_folder_id: "scc-defense",
+              },
+            ],
+          });
+        }
+        if (path === "/api/demo-files/target")
+          return enabled ? json({ folder_id: "uuid-a" }) : json({}, 404);
+        return json({ total: 0, items: [] });
+      });
+      const target = page.waitForResponse((r) =>
+        r.url().endsWith("/demo-files/target"),
+      );
+      await page.goto("/#/folders/uuid-a");
+      await target;
+      await expect(
+        page.getByRole("heading", { name: "Папка a", exact: true }),
+      ).toBeVisible();
+      const action = page.getByRole("link", { name: "Открыть файлы" });
+      await expect(action).toHaveCount(enabled ? 1 : 0);
+      await expect(page.locator("nav a[href='#/files']")).toHaveCount(
+        enabled ? 1 : 0,
+      );
+      await page.goto("/#/folders/uuid-b");
+      await expect(
+        page.getByRole("heading", { name: "Папка b", exact: true }),
+      ).toBeVisible();
+      await expect(action).toHaveCount(0);
+      if (!enabled) {
+        await page.goto("/#/files");
+        await expect(page.getByText("Раздел файлов отключён")).toBeVisible();
+        await expect(page.locator('input[type="file"]')).toHaveCount(0);
+      }
+    },
+  );
+}

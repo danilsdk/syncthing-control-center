@@ -44,7 +44,10 @@ def test_chunked_upload_read_back_and_collisions(tmp_path):
     saved = store.append(part(data, files.CHUNK))["saved"]
     assert saved["size"] == len(data)
     assert (
-        b"".join(base64.b64decode(store.read(saved["id"], i)["data"]) for i in [0, files.CHUNK])
+        b"".join(
+            base64.b64decode(store.read(saved["id"], i, saved["sha256"])["data"])
+            for i in [0, files.CHUNK]
+        )
         == data
     )
     with pytest.raises(AppError):
@@ -102,7 +105,7 @@ def test_links_and_quota(tmp_path, monkeypatch):
     (tmp_path / "nested").mkdir()
     assert store.catalog() == []
     with pytest.raises(AppError):
-        store.read(PART_ID, 0)
+        store.read(PART_ID, 0, "0" * 64)
     monkeypatch.setattr(files, "QUOTA", 4)
     with pytest.raises(AppError, match="quota"):
         store.append(part())
@@ -138,9 +141,14 @@ def test_api_is_opt_in_authorized_and_bound_to_target(tmp_path):
         response = client.get(path)
         assert response.json()["folder_id"] == str(folder)
         assert response.headers["cache-control"] == "no-store"
-        assert client.get(path + "/" + PART_ID).json()["data"] == payload["data"]
+        assert client.get(path + "/target").json() == {"folder_id": str(folder)}
+        route = path + "/" + PART_ID
+        assert client.get(route).status_code == 422
+        version = {"sha256": response.json()["items"][0]["sha256"]}
+        assert client.get(route, params=version).json()["data"] == payload["data"]
+        assert client.get(route, params={"sha256": "0" * 64}).status_code == 409
         adapters.for_node.side_effect = AdapterError("timeout")
-        assert client.get(path + "/" + PART_ID + "/sync").json()["paused"] is None
+        assert client.get(route + "/sync", params=version).json()["paused"] is None
         adapters.for_node.assert_called_once_with(node)
         lookup.return_value = None
         assert client.get(path).status_code == 503
@@ -207,3 +215,40 @@ def test_only_current_full_copy_on_online_peer_counts(change, state):
     adapter._json = lambda path, **_: responses[path]
     result = adapter.file_observation("f", filename, 42, datetime(2026, 12, 10, tzinfo=UTC))
     assert result["peers"] == [{"name": "Phone", "state": state}]
+
+
+@pytest.mark.parametrize("atomic", [True, False])
+def test_every_chunk_belongs_to_the_catalog_version(tmp_path, atomic):
+    store = files.DemoFiles(tmp_path)
+    data = b"A" * (files.CHUNK + 25)
+    store.append(part(data))
+    store.append(part(data, files.CHUNK))
+    entry = store.catalog()[0]
+    version = entry["sha256"]
+    assert store.read(PART_ID, 0, version)["data"] == part(data).data
+    path = tmp_path / entry["filename"]
+    stamp = path.stat().st_mtime_ns
+    changed = b"B" * len(data)
+    if atomic:
+        replacement = tmp_path / "replacement"
+        replacement.write_bytes(changed)
+        replacement.replace(path)
+    else:
+        path.write_bytes(changed)
+    files.os.utime(path, ns=(stamp, stamp))
+    with pytest.raises(AppError) as exc:
+        store.read(PART_ID, files.CHUNK, version)
+    assert exc.value.code == "file_changed"
+    current = store.catalog()[0]["sha256"]
+    assert current != version
+    assert store.read(PART_ID, files.CHUNK, current)["data"] == part(changed, files.CHUNK).data
+
+
+def test_catalog_truncates_nanoseconds_like_syncthing_rfc3339(tmp_path):
+    store = files.DemoFiles(tmp_path)
+    saved = store.append(part())["saved"]
+    path = tmp_path / saved["filename"]
+    stamp = 1_800_000_000_123_456_900
+    files.os.utime(path, ns=(stamp, stamp))
+    expected = datetime.fromisoformat("2027-01-15T08:00:00.123456900Z")
+    assert store.catalog()[0]["modified"] == expected

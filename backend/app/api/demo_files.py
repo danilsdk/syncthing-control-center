@@ -35,12 +35,17 @@ def demo_target(request: Request) -> Iterator[tuple[UUID, UUID]]:
         raise AppError(503, "storage_unavailable", "Storage unavailable") from None
 
 
+Digest = Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")]
 Target = Annotated[tuple[UUID, UUID], Depends(demo_target)]
 
 
 def demo_router(directory: Path):
     storage = DemoFiles(directory)
     router = APIRouter(prefix="/demo-files", tags=["demo-files"])
+
+    @router.get("/target")
+    def target_folder(target: Target):
+        return {"folder_id": target[1]}
 
     @router.get("")
     def catalog(target: Target):
@@ -52,18 +57,23 @@ def demo_router(directory: Path):
 
     @router.get("/{file_id}")
     def read(
-        file_id: str, target: Target, offset: int = Query(0, ge=0, lt=MAX_FILE, multiple_of=CHUNK)
+        file_id: str,
+        target: Target,
+        sha256: Digest,
+        offset: int = Query(0, ge=0, lt=MAX_FILE, multiple_of=CHUNK),
     ):
-        return storage.read(file_id, offset)
+        return storage.read(file_id, offset, sha256)
 
     @router.get("/{file_id}/sync")
-    def observe(request: Request, file_id: str, target: Target):
-        item = storage.find(file_id)
+    def observe(request: Request, file_id: str, target: Target, sha256: Digest):
+        item, _ = storage.version(file_id, sha256)
         try:
             adapter = request.app.state.adapters.for_node(target[0])
-            return adapter.file_observation(
+            observation = adapter.file_observation(
                 "scc-defense", "Uploads/" + item["filename"], item["size"], item["modified"]
             )
+            storage.version(file_id, sha256)
+            return observation
         except AdapterError:
             return {"paused": None, "indexed": None, "peers": []}
 

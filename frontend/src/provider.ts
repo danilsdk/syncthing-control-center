@@ -22,6 +22,7 @@ export type StoredFile = {
   size: number;
   type: string;
   modified: string;
+  sha256: string;
 };
 export type SyncStatus = {
   paused: boolean | null;
@@ -36,6 +37,7 @@ const messages: Record<string, string> = {
   storage_full: "Для новых файлов на стенде нет места.",
   folder_unavailable: "Тестовая папка отключена или недоступна.",
   storage_unavailable: "Папка на сервере временно недоступна.",
+  file_changed: "Файл изменился. Обновите список и откройте копию заново.",
   file_missing: "Файл больше не доступен. Обновите список.",
   invalid_file: "Не удалось проверить содержимое файла. Выберите другой файл.",
   upload_conflict: "Передача прервалась. Обновите список и повторите загрузку.",
@@ -147,19 +149,22 @@ export class ApiProvider implements Provider {
         return items;
     }
   }
+  fileTarget() {
+    return this.request<{ folder_id: string }>("/api/demo-files/target");
+  }
   listFiles() {
     return this.request<{ folder_id: string; items: StoredFile[] }>(
       "/api/demo-files",
     );
   }
-  fileStatus(id: string) {
+  fileStatus(id: string, sha256: string) {
     return this.request<SyncStatus>(
-      `/api/demo-files/${encodeURIComponent(id)}/sync`,
+      `/api/demo-files/${encodeURIComponent(id)}/sync?sha256=${encodeURIComponent(sha256)}`,
     );
   }
-  filePart(id: string, offset: number) {
+  filePart(id: string, offset: number, sha256: string) {
     return this.request<{ data: string }>(
-      `/api/demo-files/${encodeURIComponent(id)}?offset=${offset}`,
+      `/api/demo-files/${encodeURIComponent(id)}?offset=${offset}&sha256=${encodeURIComponent(sha256)}`,
     );
   }
   uploadPart(part: {

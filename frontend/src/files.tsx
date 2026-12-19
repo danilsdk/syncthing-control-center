@@ -49,11 +49,13 @@ const labels = {
 function Delivery({
   provider,
   id,
+  sha256,
   revision,
   onFailure,
 }: {
   provider: ApiProvider;
   id: string;
+  sha256: string;
   revision: number;
   onFailure: OnFailure;
 }) {
@@ -64,7 +66,7 @@ function Delivery({
     async function check() {
       let next: SyncStatus | undefined;
       try {
-        next = await provider.fileStatus(id);
+        next = await provider.fileStatus(id, sha256);
       } catch (e) {
         if (current) onFailure(e);
       }
@@ -82,7 +84,7 @@ function Delivery({
       current = false;
       clearTimeout(timer);
     };
-  }, [provider, id, revision, onFailure]);
+  }, [provider, id, sha256, revision, onFailure]);
   return (
     <div className="file-delivery" aria-live="polite">
       <h3>Синхронизация</h3>
@@ -137,7 +139,7 @@ function Copy({
     async function read() {
       const bytes = new Uint8Array(file.size);
       for (let offset = 0; offset < file.size; offset += CHUNK) {
-        const part = await provider.filePart(file.id, offset);
+        const part = await provider.filePart(file.id, offset, file.sha256);
         if (!current) return;
         const data = atob(part.data);
         if (data.length !== Math.min(file.size - offset, CHUNK))
@@ -146,6 +148,8 @@ function Copy({
           bytes[offset + i] = data.charCodeAt(i);
       }
       const hash = await digest(bytes.buffer);
+      if (hash !== file.sha256)
+        throw new Error("Содержимое изменилось. Обновите список файлов.");
       if (original && hash !== original)
         throw new Error("Копия на сервере отличается от выбранного файла.");
       if (!current) return;
@@ -171,7 +175,16 @@ function Copy({
       current = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [file.id, file.size, file.type, original, provider, retry, onFailure]);
+  }, [
+    file.id,
+    file.size,
+    file.type,
+    file.sha256,
+    original,
+    provider,
+    retry,
+    onFailure,
+  ]);
   return (
     <section className="file-copy">
       <div className="file-summary">
@@ -222,6 +235,7 @@ function Copy({
       <Delivery
         provider={provider}
         id={file.id}
+        sha256={file.sha256}
         revision={revision}
         onFailure={onFailure}
       />
@@ -403,7 +417,7 @@ export function Files({
             </section>
             {file ? (
               <Copy
-                key={file.id + file.modified}
+                key={file.id + file.sha256}
                 file={file}
                 provider={provider}
                 original={uploaded?.id === file.id ? uploaded.hash : undefined}

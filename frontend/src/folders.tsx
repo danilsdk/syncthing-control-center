@@ -32,6 +32,7 @@ import { desired, dayNames } from "./overview";
 
 export type WorkspaceData = {
   folders: Folder[];
+  fileFolderId?: string;
   nodes: Node[];
   rules?: Rule[];
   ready: boolean;
@@ -331,6 +332,7 @@ export function FolderAppearance({ f }: { f: Folder }) {
 }
 export function FolderDetail({
   f,
+  fileFolderId,
   n,
   rules,
   provider,
@@ -406,7 +408,7 @@ export function FolderDetail({
           </div>
         </div>
         <div className="dossier-actions">
-          {f.present && f.syncthing_folder_id === "scc-defense" && (
+          {f.present && f.id === fileFolderId && (
             <PageLink className="btn primary" to="/files">
               <Icon name="docs" /> Открыть файлы
             </PageLink>

@@ -199,7 +199,10 @@ def main():
         from app.main import create_app
 
         routers = []
-        if os.environ.get("SCC_DEMO_FILES") == "1":
+        if (
+            os.environ.get("SCC_DEMO_FILES") == "1"
+            and os.environ.get("SCC_STACK_PROFILE", "demo") == "demo"
+        ):
             from app.api.demo_files import demo_router
 
             routers.append(demo_router(Path("/srv/uploads")))

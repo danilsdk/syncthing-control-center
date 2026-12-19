@@ -1,0 +1,21 @@
+{
+  "id": "B11",
+  "role": "B",
+  "title": "Демонстрация передачи файла в материалах отчёта",
+  "branch": "codex/b11-demo-report",
+  "depends_on": ["B5"],
+  "allow": [
+    ".harness/tasks/B11.json",
+    "docs/agent-log/b/B11.md",
+    "docs/report/parts/b/demo.md",
+    "docs/report/parts/b/file-delivery.docx",
+    "docs/report/parts/b/evidence/08-file-delivery.png"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b11",
+  "acceptance": [
+    "В материалах B есть действия преподавателя и проверяющего, ограничения и наблюдения на VPS.",
+    "Подготовлен фрагмент для раздела 8 с подлинным снимком интерфейса и результатом сравнения SHA-256.",
+    "Приёмка на Mac и недоступность iPhone описаны раздельно, секреты и личные файлы исключены."
+  ]
+}
