@@ -171,13 +171,33 @@ def test_offline_unknown_and_cache_preserve_values_and_checkpoint(realm, failure
     assert folders.items[0].is_stale and checkpoint(realm, node.id) == proof
 
 
+def test_pin_change_immediately_invalidates_cached_observations(realm):
+    config = realm.settings.connections["node-a"]
+    config.allow_commands = True
+    node = register(realm)
+    assert node.allow_commands
+    before = realm.service.folders(node.id, 50, 0)
+    calls = len(realm.calls)
+    config.expected_device_id = "-".join(["AAAAAAA"] * 8)
+    listed = realm.service.nodes(50, 0).items[0]
+    assert listed.api_status == "identity_mismatch" and listed.is_stale
+    assert not listed.allow_commands
+    after = realm.service.folders(node.id, 50, 0)
+    assert {f.id for f in before.items} == {f.id for f in after.items}
+    assert all(f.is_stale for f in after.items)
+    assert len(realm.calls) == calls
+    assert not realm.service.node(node.id).allow_commands
+
+
 def test_identity_replacement_never_adopts_new_device_or_erases_folders(realm):
+    realm.settings.connections["node-a"].allow_commands = True
     node = register(realm)
     before = checkpoint(realm, node.id)
     realm.sources["http://127.0.0.1:18384"].device = "replacement-device"
     realm.clock.advance()
     current = realm.service.node(node.id)
     assert current.api_status == "identity_mismatch" and current.syncthing_device_id == "device-a"
+    assert not current.allow_commands
     assert realm.service.folders(node.id, 50, 0).total == 2
     assert checkpoint(realm, node.id) == before
 

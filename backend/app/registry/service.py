@@ -114,14 +114,24 @@ class RegistryService:
             offset=offset,
         )
 
+    def _pin_changed(self, node: ManagedNode) -> bool:
+        configured = self.settings.connections.get(node.connection_ref)
+        return bool(
+            node.enabled
+            and configured is not None
+            and configured.expected_device_id not in (None, node.syncthing_device_id)
+        )
+
     def _project_node(self, node: ManagedNode, now: datetime) -> dto.Node:
         view = node_dto(node, now, self.settings.stale_after_seconds)
+        if self._pin_changed(node):
+            return view.model_copy(update={"api_status": "identity_mismatch", "is_stale": True})
         configured = self.settings.connections.get(node.connection_ref)
         if (
             node.enabled
+            and node.api_status != "identity_mismatch"
             and node.syncthing_device_id is not None
             and configured is not None
-            and configured.expected_device_id in (None, node.syncthing_device_id)
         ):
             return view.model_copy(update={"allow_commands": configured.allow_commands})
         return view
@@ -265,7 +275,8 @@ class RegistryService:
             if not node.enabled:
                 return
             if (
-                node.last_checked_at is not None
+                not self._pin_changed(node)
+                and node.last_checked_at is not None
                 and 0
                 <= (now - node.last_checked_at).total_seconds()
                 < self.settings.observation_interval_seconds
