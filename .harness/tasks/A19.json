@@ -1,0 +1,45 @@
+{
+  "id": "A19",
+  "role": "A",
+  "title": "Передавать файлы без хранения на VPS и проверять копии на получателе",
+  "branch": "codex/a19-direct-files",
+  "depends_on": [
+    "A18",
+    "A15",
+    "A16",
+    "A17"
+  ],
+  "allow": [
+    "agent/**",
+    "backend/app/agents/**",
+    "backend/app/api/agents.py",
+    "backend/app/api/files.py",
+    "backend/app/api/deliveries.py",
+    "backend/app/file_gateway/**",
+    "backend/app/delivery/**",
+    "backend/app/contracts/dto.py",
+    "backend/app/contracts/interfaces.py",
+    "backend/app/models/entities.py",
+    "backend/app/models/__init__.py",
+    "backend/migrations/versions/a190_direct_files.py",
+    "deploy/agent/**",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "docs/design/a/data-model.md",
+    "tests/contract/agent/**",
+    "tests/contract/shared/test_dto.py",
+    "tests/integration/direct_files/**",
+    "tests/unit/direct_files/**",
+    "docs/design/a/direct-files.md",
+    ".harness/tasks/A19.json",
+    "docs/agent-log/a/A19.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a19",
+  "acceptance": [
+    "В режиме без серверной копии на VPS не создаются файлы, временные части и кэш содержимого. Прямой путь браузера к устройству проверяется отдельно. Если доступного источника нет, веб-операция явно недоступна, скрытого переключения на VPS нет.",
+    "Служба работает в разрешённой папке и независимо проверяет SHA-256 стабильной версии на получателе. При замене в ходе чтения, неполной копии или разрыве связи подтверждение не выставляется.",
+    "Результат привязан к устройству, версии и времени. Прежняя проверка сохраняется как историческая. Устройство без сверки содержимого может сообщить только доступность версии в Syncthing.",
+    "Смена режима требует явного подтверждения, показывает последствия для существующей копии и не удаляет исходные файлы автоматически."
+  ]
+}
