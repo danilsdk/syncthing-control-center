@@ -65,13 +65,13 @@ class Login(DTO):
     password: SecretStr = Field(min_length=1, max_length=1024, exclude=True, repr=False)
 
 
-class Connection(DTO):
+class NodeCreate(DTO):
     connection_ref: ConnectionRef
     display_name: DisplayName
 
 
-class NodeCreate(Connection):
-    pass
+class Connection(NodeCreate):
+    allow_commands: StrictBool = Field(default=False, exclude_if=lambda allowed: not allowed)
 
 
 class PartialDTO(DTO):
@@ -100,6 +100,7 @@ class Node(DTO):
     display_name: DisplayName
     enabled: StrictBool
     syncthing_device_id: NonEmpty | None
+    allow_commands: StrictBool = Field(default=False, exclude_if=lambda allowed: not allowed)
     api_status: ApiStatus
     last_checked_at: UtcDateTime | None
     last_seen_at: UtcDateTime | None
