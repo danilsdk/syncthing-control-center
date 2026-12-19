@@ -4,7 +4,15 @@ import re
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StrictBool,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -40,6 +48,10 @@ class ConnectionSettings(BaseModel):
     display_name: DisplayName
     base_url: SecretStr = Field(repr=False, exclude=True)
     api_key: SecretStr = Field(repr=False, exclude=True)
+    expected_device_id: str | None = Field(
+        default=None, exclude=True, repr=False, pattern=r"^[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}$"
+    )
+    allow_commands: StrictBool = False
 
     @field_validator("base_url")
     @classmethod
@@ -97,11 +109,18 @@ class Settings(BaseSettings):
 
     @field_validator("connections")
     @classmethod
-    def validate_connection_refs(
+    def validate_connections(
         cls, value: dict[str, ConnectionSettings]
     ) -> dict[str, ConnectionSettings]:
         if any(not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", ref) for ref in value):
             raise ValueError("Connection names must be server aliases, not URLs")
+        pinned_ids = [
+            connection.expected_device_id
+            for connection in value.values()
+            if connection.expected_device_id is not None
+        ]
+        if len(pinned_ids) != len(set(pinned_ids)):
+            raise ValueError("Pinned Device IDs must be unique")
         return value
 
     @field_validator("session_secret")

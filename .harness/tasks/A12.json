@@ -1,0 +1,39 @@
+{
+  "id": "A12",
+  "role": "A",
+  "title": "Связать общую папку с экземплярами на разных устройствах",
+  "branch": "codex/a12-folder-topology",
+  "depends_on": [
+    "A11"
+  ],
+  "allow": [
+    "backend/app/api/folders.py",
+    "backend/app/api/topology.py",
+    "backend/app/topology/**",
+    "backend/app/main.py",
+    "backend/app/contracts/dto.py",
+    "backend/app/contracts/interfaces.py",
+    "backend/app/syncthing_adapter/client.py",
+    "backend/app/collection/observations.py",
+    "backend/app/collection/store.py",
+    "backend/app/models/entities.py",
+    "backend/app/models/__init__.py",
+    "backend/migrations/versions/a120_folder_topology.py",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "docs/design/a/data-model.md",
+    "tests/contract/shared/test_dto.py",
+    "tests/contract/syncthing_adapter/test_topology.py",
+    "tests/integration/topology/**",
+    "docs/design/a/folder-topology.md",
+    ".harness/tasks/A12.json",
+    "docs/agent-log/a/A12.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a12",
+  "acceptance": [
+    "Одного совпадения имени или Folder ID недостаточно для объединения разных групп. У каждой копии есть собственные node_id и folder_id. Неоднозначные связи выделены отдельно.",
+    "API различает участников, подтверждённую связь, неполные данные и режим папки. Для каждого узла передаёт возраст наблюдения, фактическую паузу, доступную статистику очереди и ошибки.",
+    "Сервер сообщает разрешённые действия и доступность файлового профиля отдельно от признака присутствия папки. При исчезновении папки сохраняется история."
+  ]
+}

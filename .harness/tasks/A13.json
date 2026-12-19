@@ -1,0 +1,38 @@
+{
+  "id": "A13",
+  "role": "A",
+  "title": "Расширить контракт и схему БД для ручной паузы и исключений",
+  "branch": "codex/a13-pause-contract",
+  "depends_on": [
+    "A0",
+    "A2",
+    "B2",
+    "A12"
+  ],
+  "allow": [
+    "backend/app/contracts/dto.py",
+    "backend/app/contracts/types.py",
+    "backend/app/contracts/interfaces.py",
+    "backend/app/contracts/errors.py",
+    "backend/app/models/entities.py",
+    "backend/app/models/__init__.py",
+    "backend/migrations/versions/a130_pause_overrides.py",
+    "docs/contracts.md",
+    "docs/design/a/data-model.md",
+    "docs/design/a/openapi.json",
+    "docs/design/a/contract-examples.json",
+    "docs/design/a/check_contract.py",
+    "tests/contract/shared/**",
+    "tests/integration/overrides/**",
+    "docs/design/a/pause-contract.md",
+    ".harness/tasks/A13.json",
+    "docs/agent-log/a/A13.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a13",
+  "acceptance": [
+    "DTO, OpenAPI и ограничения PostgreSQL допускают обе ручные цели. Действующий маршрут resume и история старых команд совместимы.",
+    "Заданы приоритеты, время окончания исключения, ключ повторного запроса и ожидаемая версия правила. Простой перевод enabled в false сохраняет состояние папки.",
+    "Есть вариант отключить правило и дать явную команду одной транзакцией в БД. Применение в Syncthing подтверждается отдельным наблюдением. Истёкшие исключения не подлежат повтору."
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "id": "B15",
+  "role": "B",
+  "title": "Объединить просмотр файлов, загрузку и статусы получателей",
+  "branch": "codex/b15-file-delivery-ui",
+  "depends_on": [
+    "A16",
+    "B13",
+    "B10"
+  ],
+  "allow": [
+    "frontend/src/App.tsx",
+    "frontend/src/chrome.tsx",
+    "frontend/src/navigation.tsx",
+    "frontend/src/files.tsx",
+    "frontend/src/files.css",
+    "frontend/src/files/**",
+    "frontend/src/deliveries/**",
+    "frontend/src/folders.tsx",
+    "frontend/src/provider.ts",
+    "frontend/src/provider.test.ts",
+    "frontend/src/types.ts",
+    "frontend/src/mock.ts",
+    "frontend/e2e/files.spec.ts",
+    "frontend/e2e/deliveries.spec.ts",
+    "tests/e2e/ui/delivery/**",
+    "docs/design/b/file-delivery-ui.md",
+    ".harness/tasks/B15.json",
+    "docs/agent-log/b/B15.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b15",
+  "acceptance": [
+    "До записи видны источник, режим хранения и участники обмена. Получатели для контроля отмечены отдельно. При неполных сведениях о доступе в закрытую группу отправка блокируется.",
+    "Для каждого файла доступны поиск, версия, очередь загрузки, отмена, обработка прерывания, безопасный просмотр поддерживаемых форматов и скачивание при наличии разрешённого источника.",
+    "В деталях видны срок, причина задержки, время и подтверждение по каждому получателю. Неизвестный прогресс показывается текстом. После смены версии переход к старой копии не выдаёт новую за исходную."
+  ]
+}

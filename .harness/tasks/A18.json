@@ -1,0 +1,45 @@
+{
+  "id": "A18",
+  "role": "A",
+  "title": "Подключать ПК и Mac через локальную службу SCC",
+  "branch": "codex/a18-device-agent",
+  "depends_on": [
+    "A11",
+    "A12",
+    "A14",
+    "A17"
+  ],
+  "allow": [
+    "agent/**",
+    "backend/app/agents/**",
+    "backend/app/api/agents.py",
+    "backend/app/syncthing_adapter/agent.py",
+    "backend/app/syncthing_adapter/factory.py",
+    "backend/app/registry/resolver.py",
+    "backend/app/main.py",
+    "backend/app/config.py",
+    "backend/app/contracts/dto.py",
+    "backend/app/contracts/interfaces.py",
+    "backend/app/models/entities.py",
+    "backend/app/models/__init__.py",
+    "backend/migrations/versions/a180_device_agent.py",
+    "deploy/agent/**",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "docs/design/a/data-model.md",
+    "tests/contract/agent/**",
+    "tests/contract/shared/test_dto.py",
+    "tests/integration/agent/**",
+    "tests/unit/agent/**",
+    "docs/design/a/device-agent.md",
+    ".harness/tasks/A18.json",
+    "docs/agent-log/a/A18.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a18",
+  "acceptance": [
+    "Одноразовое подключение имеет срок действия и требует подтверждения устройства. Повтор приглашения не создаёт вторую регистрацию. Доступ службы можно отозвать.",
+    "Служба передаёт состояние и разрешённые возможности, исполняет только явно разрешённые действия на зарегистрированных папках. Контролируется идентичность устройства. Подключение существующих узлов через закрытую сеть сохраняется.",
+    "Перезапуск и обрыв соединения не дублируют команды. На восстановлении истёкшие действия отклоняются. Пользователь видит последнее наблюдение и ограничения работы без связи с центром."
+  ]
+}
