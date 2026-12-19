@@ -40,7 +40,7 @@ function encode(bytes: Uint8Array) {
 
 const labels = {
   waiting: "Ожидаем копию",
-  available: "Копия подтверждена",
+  available: "Копия по данным Syncthing",
   paused: "На паузе",
   unknown: "Нет данных",
   offline: "Нет связи",
@@ -95,11 +95,13 @@ function Delivery({
             ? "Нет свежих данных Syncthing."
             : status.paused
               ? "Передача на паузе. Файл останется на сервере до возобновления."
-              : !status.indexed
-                ? "Syncthing ещё не подтвердил версию файла."
-                : status.peers.some((peer) => peer.state === "available")
-                  ? "Ищите файл в подпапке Uploads на устройствах с подтверждённой копией."
-                  : "Файл в индексе Syncthing. Ждём подтверждения от устройств."}
+              : status.indexed === null
+                ? "Не удалось сверить содержимое с индексом Syncthing. Доставка не подтверждена."
+                : !status.indexed
+                  ? "Syncthing ещё не подтвердил версию файла."
+                  : status.peers.some((peer) => peer.state === "available")
+                    ? "Для независимой проверки сравните SHA-256 файла из подпапки Uploads на устройстве с хешем ниже."
+                    : "Файл в индексе Syncthing. Ждём подтверждения от устройств."}
       </p>
       {status?.peers.map((peer, i) => (
         <div className="file-peer" key={i}>

@@ -6,6 +6,7 @@ test("Файлы из панели доступны после входа и п�
 }) => {
   let loggedIn = false;
   let paused = true;
+  let verified = false;
   let stored:
     | {
         id: string;
@@ -79,9 +80,9 @@ test("Файлы из панели доступны после входа и п�
     if (path.endsWith("/sync"))
       return json({
         paused,
-        indexed: !paused,
+        indexed: paused ? false : verified ? true : null,
         peers: [
-          { name: "MacBook", state: paused ? "paused" : "available" },
+          { name: "MacBook", state: paused ? "paused" : verified ? "available" : "unknown" },
           { name: "iPhone", state: "offline" },
         ],
       });
@@ -120,7 +121,7 @@ test("Файлы из панели доступны после входа и п�
   ).toBeVisible();
   expect([...offsets]).toEqual([0, 524288]);
   await expect(page.getByText("Нет связи")).toBeVisible();
-  await expect(page.getByText("Копия подтверждена")).toHaveCount(0);
+  await expect(page.getByText("Копия по данным Syncthing")).toHaveCount(0);
   for (const width of [320, 390, 540, 768, 900, 1030, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     expect(
@@ -131,9 +132,13 @@ test("Файлы из панели доступны после входа и п�
   await page.getByRole("heading", { name: "Файлы" }).waitFor();
   paused = false;
   await page.reload();
-  await expect(page.getByText("Копия подтверждена")).toBeVisible();
+  await expect(page.locator(".file-delivery")).toContainText("Доставка не подтверждена");
+  await expect(page.getByText("Копия по данным Syncthing")).toHaveCount(0);
+  verified = true;
+  await page.reload();
+  await expect(page.getByText("Копия по данным Syncthing")).toBeVisible();
   await expect(page.locator(".file-delivery")).toContainText(
-    "подпапке Uploads",
+    "подпапки Uploads",
   );
   await expect(page.locator(".file-delivery")).toContainText(
     "откройте приложение",

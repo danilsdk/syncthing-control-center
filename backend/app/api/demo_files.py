@@ -100,12 +100,13 @@ def demo_router(directory: Path):
     @router.get("/{file_id}/sync")
     def observe(request: Request, file_id: str, target: Target, sha256: Digest = None):
         expected = expected_digest(request, target[1], file_id, sha256, None)
-        item, _ = storage.version(file_id, expected)
+        item, content = storage.version(file_id, expected)
         try:
             adapter = request.app.state.adapters.for_node(target[0])
             observation = adapter.file_observation(
-                "scc-defense", "Uploads/" + item["filename"], item["size"], item["modified"]
+                "scc-defense", "Uploads/" + item["filename"], content, item["modified"]
             )
+            del content
             storage.version(file_id, expected)
             return observation
         except AdapterError:

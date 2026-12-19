@@ -1,5 +1,7 @@
 """A0 observations and safe folder commands for one server-resolved source."""
 
+import base64
+import hashlib
 import json
 import re
 from contextlib import contextmanager
@@ -222,8 +224,16 @@ class HttpSyncthingAdapter:
                 raise AdapterError("invalid_response")
             return result
 
-    def file_observation(self, folder_id: str, filename: str, size: int, modified: datetime):
-        """Read a specific version's live availability without exposing device IDs."""
+    def file_observation(self, folder_id: str, filename: str, content: bytes, modified: datetime):
+        """Bind availability to the verified source bytes, not just file metadata."""
+        # Syncthing v2.1.7 protocol.BlocksHash for files within the 15 MiB demo limit.
+        # A different block layout fails closed, even when size and mtime match.
+        block_size = 128 * 1024
+        size = len(content)
+        digest = hashlib.sha256()
+        for start in range(0, size, block_size):
+            digest.update(hashlib.sha256(content[start : start + block_size]).digest())
+        blocks_hash = base64.b64encode(digest.digest()).decode("ascii")
         with self._operation():
             folder_id = self._folder_id(folder_id)
             own, _, _ = self._status()
@@ -265,6 +275,10 @@ class HttpSyncthingAdapter:
                             and bool(local["version"])
                             and local["version"] == latest["version"]
                         )
+                        if indexed and not all(
+                            f.get("blocksHash") == blocks_hash for f in (local, latest)
+                        ):
+                            indexed = None
                         if indexed:
                             availability = {
                                 d["id"] for d in data["availability"] if d["fromTemporary"] is False
@@ -276,6 +290,8 @@ class HttpSyncthingAdapter:
                         state = "offline" if online is False else "unknown"
                     elif folder.paused:
                         state = "paused"
+                    elif indexed is None:
+                        state = "unknown"
                     elif device in availability:
                         state = "available"
                     else:

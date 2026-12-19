@@ -163,6 +163,10 @@ def test_api_is_opt_in_authorized_and_bound_to_target(tmp_path):
     "change,state",
     [
         ("none", "available"),
+        ("multi", "available"),
+        ("stale_bytes", "unknown"),
+        ("no_hash", "unknown"),
+        ("global_hash", "unknown"),
         ("temporary", "waiting"),
         ("older", "waiting"),
         ("paused", "paused"),
@@ -174,9 +178,13 @@ def test_api_is_opt_in_authorized_and_bound_to_target(tmp_path):
 )
 def test_only_current_full_copy_on_online_peer_counts(change, state):
     filename = "Uploads/photo.jpg"
+    data = b"A" * (131073 if change == "multi" else 42)
+    blocks = [data[:131072], data[131072:]] if change == "multi" else [data]
+    block_hash = hashlib.sha256(b"".join(hashlib.sha256(b).digest() for b in blocks)).digest()
     row = {
         "name": filename,
-        "size": 42,
+        "blocksHash": base64.b64encode(block_hash).decode(),
+        "size": len(data),
         "modified": "2026-12-10T00:00:00Z",
         "deleted": False,
         "ignored": False,
@@ -186,6 +194,12 @@ def test_only_current_full_copy_on_online_peer_counts(change, state):
         "version": ["v1"],
     }
     latest = {**row}
+    if change == "stale_bytes":
+        data = b"B" * len(data)
+    if change == "no_hash":
+        del row["blocksHash"]
+    if change == "global_hash":
+        latest["blocksHash"] = None
     if change == "older":
         latest["version"] = ["v2"]
     if change == "size":
@@ -218,7 +232,9 @@ def test_only_current_full_copy_on_online_peer_counts(change, state):
         transport=MagicMock(),
     )
     adapter._json = lambda path, **_: responses[path]
-    result = adapter.file_observation("f", filename, 42, datetime(2026, 12, 10, tzinfo=UTC))
+    result = adapter.file_observation("f", filename, data, datetime(2026, 12, 10, tzinfo=UTC))
+    if state == "unknown":
+        assert result["indexed"] is None
     assert result["peers"] == [{"name": "Phone", "state": state}]
 
 
@@ -310,6 +326,7 @@ def test_open_tab_without_digest_pins_first_chunk_and_observation(tmp_path):
             )
         item = client.get(path).json()["items"][0]
         assert client.get(route + "/sync").json() == observed
+        assert adapters.for_node.return_value.file_observation.call_args.args[2] == data
         assert client.get(route, params={"offset": files.CHUNK}).status_code == 409
         assert client.get(route + "?offset=0").json()["data"] == part(data).data
         assert (
@@ -324,6 +341,8 @@ def test_open_tab_without_digest_pins_first_chunk_and_observation(tmp_path):
         fresh = client.get(path).json()["items"][0]
         assert client.get(route, params={"offset": files.CHUNK}).status_code == 409
         assert client.get(route + "/sync").status_code == 409
+        client.get(route + "/sync", params={"sha256": fresh["sha256"]}).raise_for_status()
+        assert adapters.for_node.return_value.file_observation.call_args.args[2] == changed
         assert (
             client.get(route, params={"sha256": fresh["sha256"]}).json()["data"]
             == part(changed).data
