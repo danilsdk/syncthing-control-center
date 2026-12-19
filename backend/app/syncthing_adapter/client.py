@@ -283,9 +283,14 @@ class HttpSyncthingAdapter:
                         ):
                             indexed = None
                         if indexed:
-                            availability = {
-                                d["id"] for d in data["availability"] if d["fromTemporary"] is False
-                            }
+                            # Syncthing 2.1.7 returns null when no peer offers the file.
+                            copies = data["availability"]
+                            if copies is not None:
+                                if not isinstance(copies, list):
+                                    raise ValueError
+                                availability = {
+                                    d["id"] for d in copies if d["fromTemporary"] is False
+                                }
                 peers = []
                 for device, name in sorted(names.items(), key=lambda p: p[1]):
                     online = connected.get(device, {}).get("connected")

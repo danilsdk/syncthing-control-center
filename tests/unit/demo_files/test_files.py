@@ -171,6 +171,8 @@ def test_api_is_opt_in_authorized_and_bound_to_target(tmp_path):
         ("older", "waiting"),
         ("paused", "paused"),
         ("disconnected", "offline"),
+        ("null_offline", "offline"),
+        ("null_online", "waiting"),
         ("size", "waiting"),
         ("modified", "waiting"),
         ("deleted", "waiting"),
@@ -218,12 +220,14 @@ def test_only_current_full_copy_on_online_peer_counts(change, state):
         },
         "/rest/config/devices": [{"deviceID": "peer", "name": "Phone"}],
         "/rest/system/connections": {
-            "connections": {"peer": {"connected": change != "disconnected"}}
+            "connections": {"peer": {"connected": change not in ("disconnected", "null_offline")}}
         },
         "/rest/db/file?folder=f&file=Uploads%2Fphoto.jpg": {
             "local": row,
             "global": latest,
-            "availability": [{"id": "peer", "fromTemporary": change == "temporary"}],
+            "availability": None
+            if change.startswith("null_")
+            else [{"id": "peer", "fromTemporary": change == "temporary"}],
         },
     }
     adapter = HttpSyncthingAdapter(
