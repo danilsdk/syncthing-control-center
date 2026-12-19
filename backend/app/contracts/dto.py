@@ -2,7 +2,7 @@
 
 import math
 from datetime import date, timedelta
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import ConfigDict, Field, SecretStr, StrictBool, model_serializer, model_validator
@@ -113,6 +113,44 @@ class Node(DTO):
         if self.last_seen_at and self.last_checked_at and self.last_seen_at > self.last_checked_at:
             raise ValueError("Successful observation cannot be later than the last check")
         return self
+
+
+FolderMode = Literal["sendreceive", "sendonly", "receiveonly", "receiveencrypted"]
+DeviceId = Annotated[str, Field(pattern=r"^[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}$")]
+
+
+TopologyRelationship = Literal["anchor", "confirmed", "incomplete", "ambiguous"]
+
+
+class FolderParticipant(DTO):
+    relationship: TopologyRelationship
+    device_id: str | None
+    node_id: UUID | None
+    folder_id: UUID | None
+    display_name: DisplayName | None
+    mode: FolderMode | None
+    present: StrictBool | None
+    api_status: ApiStatus | None
+    topology_observed_at: UtcDateTime | None
+    observation_age_seconds: NonNegative | None
+    is_stale: StrictBool
+    actual_paused: StrictBool | None
+    config_observed_at: UtcDateTime | None
+    runtime_observed_at: UtcDateTime | None
+    runtime_state: str | None
+    need_bytes: NonNegative | None
+    pull_errors: NonNegative | None
+    runtime_error_code: str | None
+    allowed_actions: tuple[Literal["resume"], ...]
+    files_available: StrictBool
+
+
+class FolderTopology(DTO):
+    node_id: UUID
+    folder_id: UUID
+    syncthing_folder_id: SyncthingFolderId
+    label: DisplayName
+    participants: tuple[FolderParticipant, ...]
 
 
 class Folder(DTO):

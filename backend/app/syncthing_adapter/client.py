@@ -9,7 +9,7 @@ from urllib.parse import quote, urlencode
 
 from pydantic import TypeAdapter, ValidationError
 
-from app.contracts.dto import EventPayload
+from app.contracts.dto import DeviceId, EventPayload, FolderMode
 from app.contracts.interfaces import (
     AdapterError,
     Clock,
@@ -29,6 +29,26 @@ from app.contracts.types import NonEmpty, SyncthingFolderId
 from app.syncthing_adapter.transport import HttpTransport, Transport
 
 FOLDER_ID = TypeAdapter(SyncthingFolderId)
+FOLDER_MODE = TypeAdapter(FolderMode)
+FOLDER_DEVICES = TypeAdapter(tuple[DeviceId, ...])
+
+
+def _folder_mode(value):
+    try:
+        return FOLDER_MODE.validate_python(value.get("type"))
+    except ValidationError:
+        return None
+
+
+def _folder_devices(value):
+    devices = value.get("devices")
+    if not isinstance(devices, list):
+        return None
+    try:
+        device_ids = FOLDER_DEVICES.validate_python(tuple(device["deviceID"] for device in devices))
+    except (KeyError, TypeError, ValidationError):
+        return None
+    return tuple(sorted(set(device_ids)))
 
 
 def _no_duplicates(pairs):
@@ -196,6 +216,8 @@ class HttpSyncthingAdapter:
                 label=label,
                 paused=value["paused"],
                 observed_at=self._clock.now_utc(),
+                mode=_folder_mode(value),
+                device_ids=_folder_devices(value),
             )
         except (KeyError, TypeError, ValueError, ValidationError):
             raise AdapterError("invalid_response") from None

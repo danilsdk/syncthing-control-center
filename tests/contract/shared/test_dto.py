@@ -7,7 +7,14 @@ from pathlib import Path
 
 import pytest
 from app.contracts import WIRE_TYPES
-from app.contracts.dto import Analytics, NodePatch, RuleCreate, RulePatch
+from app.contracts.dto import (
+    Analytics,
+    FolderParticipant,
+    FolderTopology,
+    NodePatch,
+    RuleCreate,
+    RulePatch,
+)
 from app.contracts.types import days_to_mask, hhmm_to_time, mask_to_days, time_to_hhmm
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import TypeAdapter, ValidationError
@@ -15,7 +22,7 @@ from pydantic import TypeAdapter, ValidationError
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = json.loads((ROOT / "docs/design/a/openapi.json").read_text(encoding="utf-8"))
 EXAMPLES = json.loads((ROOT / "docs/design/a/contract-examples.json").read_text(encoding="utf-8"))
-TYPES = {item.__name__: item for item in WIRE_TYPES}
+TYPES = {item.__name__: item for item in (*WIRE_TYPES, FolderParticipant, FolderTopology)}
 
 
 def fixture_value(name):
@@ -93,7 +100,7 @@ def expand(schema, definitions):
 
 
 @pytest.mark.parametrize("name", sorted(TYPES))
-def test_all_30_wire_shapes_match_the_openapi_schema(name):
+def test_wire_shapes_match_the_openapi_schema(name):
     actual = TypeAdapter(TYPES[name]).json_schema(mode="validation")
     expected = SPEC["components"]["schemas"][name]
     assert expand(actual, actual.get("$defs", {})) == expand(

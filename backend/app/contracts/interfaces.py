@@ -11,7 +11,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, Field, SecretStr, StrictBool, field_validator, model_validator
 
-from app.contracts.dto import EventPayload
+from app.contracts.dto import DeviceId, EventPayload, FolderMode
 from app.contracts.types import (
     DTO,
     DisplayName,
@@ -180,6 +180,8 @@ class FolderConfig(DTO):
     label: DisplayName
     paused: StrictBool
     observed_at: UtcDateTime
+    mode: FolderMode | None = None
+    device_ids: tuple[DeviceId, ...] | None = None
 
 
 class FolderRuntime(DTO):

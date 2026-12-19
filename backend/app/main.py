@@ -22,6 +22,7 @@ from app.api.executions import router as executions_router
 from app.api.folders import router as folders_router
 from app.api.nodes import router as nodes_router
 from app.api.rules import router as rules_router
+from app.api.topology import router as topology_router
 from app.config import Settings
 from app.contracts.dto import Error, RuleFields
 from app.contracts.errors import AppError
@@ -253,6 +254,7 @@ def create_app(
     protected.include_router(protected_router)
     protected.include_router(nodes_router)
     protected.include_router(folders_router)
+    protected.include_router(topology_router)
     # Explicit routers remain supported for existing module tests and consumers.
     defaults = (events_router, rules_router, executions_router, analytics_router)
     for router in defaults:

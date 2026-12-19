@@ -88,6 +88,8 @@ nullable JSONB и разрешает SourceContinuityLost. Старые курс
 | config_observed_at? | timestamptz |
 | runtime_state?, runtime_observed_at? | text / timestamptz |
 | need_bytes?, pull_errors? | bigint>=0 |
+| topology_mode?, topology_device_ids?, topology_observed_at? | text, text[], timestamptz |
+| runtime_error_code?, runtime_error_at? | text, timestamptz; пара ошибки чтения реализации A12 |
 | created_at, updated_at | timestamptz |
 
 UNIQUE(node_id,syncthing_folder_id); UNIQUE(id,node_id) для составных ссылок истории.
@@ -95,6 +97,10 @@ config_observed_at и actual_paused оба null либо оба заполнен
 runtime_state/runtime_observed_at аналогично. Ошибка опроса не стирает старые поля.
 desired_paused, active_rule_id и is_stale вычисляются для DTO, не являются колонками.
 Исчезнувшая папка сохраняет UUID, правила и историю; команды ей не отправляются.
+Миграция A12 добавляет nullable-колонки. Для существующих записей связи становятся
+известны после опроса. Коллектор сохраняет наблюдение за составом папки вместе
+с остальными данными той же проверки. Ошибка чтения очереди сохраняет последнее
+успешное состояние в БД. API показывает отсутствие текущей очереди и код ошибки.
 
 ## sync_rules
 
