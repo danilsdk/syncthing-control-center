@@ -23,6 +23,7 @@ from app.contracts.interfaces import (
     SyncthingAdapter,
     SystemObservation,
 )
+from app.contracts.types import ApiStatus
 from app.db import Database, DatabaseNotReady
 from app.models import Folder, ManagedNode, SyncRule
 from app.registry.projections import DesiredState, folder_dto, node_dto
@@ -114,18 +115,21 @@ class RegistryService:
             offset=offset,
         )
 
-    def _pin_changed(self, node: ManagedNode) -> bool:
+    def _configuration_issue(self, node: ManagedNode) -> ApiStatus | None:
+        if not node.enabled:
+            return None
         configured = self.settings.connections.get(node.connection_ref)
-        return bool(
-            node.enabled
-            and configured is not None
-            and configured.expected_device_id not in (None, node.syncthing_device_id)
-        )
+        if configured is None:
+            return ApiStatus.UNKNOWN
+        if configured.expected_device_id not in (None, node.syncthing_device_id):
+            return ApiStatus.IDENTITY_MISMATCH
+        return None
 
     def _project_node(self, node: ManagedNode, now: datetime) -> dto.Node:
         view = node_dto(node, now, self.settings.stale_after_seconds)
-        if self._pin_changed(node):
-            return view.model_copy(update={"api_status": "identity_mismatch", "is_stale": True})
+        issue = self._configuration_issue(node)
+        if issue is not None:
+            return view.model_copy(update={"api_status": issue, "is_stale": True})
         configured = self.settings.connections.get(node.connection_ref)
         if (
             node.enabled
@@ -274,8 +278,9 @@ class RegistryService:
             now = self.clock.now_utc()
             if not node.enabled:
                 return
+            issue = self._configuration_issue(node)
             if (
-                not self._pin_changed(node)
+                (issue is None or issue == node.api_status)
                 and node.last_checked_at is not None
                 and 0
                 <= (now - node.last_checked_at).total_seconds()
@@ -309,6 +314,7 @@ class RegistryService:
                 or node.updated_at != revision
                 or node.connection_ref != reference
                 or node.syncthing_device_id != expected
+                or self._configuration_issue(node) != issue
             ):
                 return  # Concurrent patch/observation/cursor write invalidated our snapshot.
             if target is not None:
@@ -397,18 +403,21 @@ class RegistryService:
             ).all()
             indexed = {rule.folder_id: rule for rule in rules}
             now = self.clock.now_utc()
+            items = [
+                folder_dto(
+                    row,
+                    node,
+                    indexed.get(row.id),
+                    self.desired_state,
+                    now,
+                    self.settings.stale_after_seconds,
+                )
+                for row in rows
+            ]
+            if self._configuration_issue(node) is not None:
+                items = [folder.model_copy(update={"is_stale": True}) for folder in items]
             return dto.FolderPage(
-                items=[
-                    folder_dto(
-                        row,
-                        node,
-                        indexed.get(row.id),
-                        self.desired_state,
-                        now,
-                        self.settings.stale_after_seconds,
-                    )
-                    for row in rows
-                ],
+                items=items,
                 total=result[0][1],
                 limit=limit,
                 offset=offset,

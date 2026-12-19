@@ -109,11 +109,18 @@ class Settings(BaseSettings):
 
     @field_validator("connections")
     @classmethod
-    def validate_connection_refs(
+    def validate_connections(
         cls, value: dict[str, ConnectionSettings]
     ) -> dict[str, ConnectionSettings]:
         if any(not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", ref) for ref in value):
             raise ValueError("Connection names must be server aliases, not URLs")
+        pinned_ids = [
+            connection.expected_device_id
+            for connection in value.values()
+            if connection.expected_device_id is not None
+        ]
+        if len(pinned_ids) != len(set(pinned_ids)):
+            raise ValueError("Pinned Device IDs must be unique")
         return value
 
     @field_validator("session_secret")

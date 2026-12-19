@@ -28,7 +28,13 @@ def test_managed_profile_requires_pins_and_preserves_explicit_permissions(tmp_pa
     monkeypatch.setenv("SCC_PROJECT", project)
     monkeypatch.setenv("SCC_STACK_PROFILE", "managed")
     laptop = dict(display_name="Laptop", base_url="https://laptop.invalid", api_key="sample")
-    server = dict(laptop, display_name="Server", expected_device_id=DEVICE, allow_commands=True)
+    server = dict(
+        laptop,
+        display_name="Server",
+        base_url="https://server.invalid",
+        expected_device_id="-".join(["BBBBBBB"] * 8),
+        allow_commands=True,
+    )
     prepare(tmp_path, project, {"laptop": laptop, "server": server})
     with pytest.raises(ValueError, match="pinned Device ID"):
         entrypoint.settings(tmp_path)
@@ -38,6 +44,22 @@ def test_managed_profile_requires_pins_and_preserves_explicit_permissions(tmp_pa
     assert not configured["laptop"].allow_commands
     assert configured["server"].allow_commands
     assert configured["laptop"].expected_device_id == DEVICE
+
+
+def test_managed_profile_rejects_two_aliases_for_the_same_device(tmp_path, monkeypatch):
+    project = "scc-managed-test"
+    monkeypatch.setenv("SCC_PROJECT", project)
+    monkeypatch.setenv("SCC_STACK_PROFILE", "managed")
+    node = dict(
+        display_name="Laptop",
+        base_url="https://laptop.invalid",
+        api_key="sample",
+        expected_device_id=DEVICE,
+        allow_commands=True,
+    )
+    prepare(tmp_path, project, {"laptop": node, "other-alias": node})
+    with pytest.raises(ValueError, match="Pinned Device IDs must be unique"):
+        entrypoint.settings(tmp_path)
 
 
 def test_demo_profile_keeps_pinned_endpoints_and_command_access(tmp_path, monkeypatch):
