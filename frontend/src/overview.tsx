@@ -194,6 +194,11 @@ export function Overview({
               )}
             </div>
             <h2>{n?.display_name ?? "Нет подключённых узлов"}</h2>
+            {!n && ready && (
+              <PageLink to="/devices" className="text-link">
+                Подключить устройство <Icon name="arrow" />
+              </PageLink>
+            )}
             {n && (
               <div className="node-foot">
                 <span className="mono" title={n.syncthing_device_id ?? n.id}>

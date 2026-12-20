@@ -6,6 +6,7 @@ import type {
   ExecutionQuery,
   Folder,
   Node,
+  NodeChange,
   Page,
   Provider,
   Rule,
@@ -25,6 +26,7 @@ export class MockProvider implements Provider {
   private nodes: Node[] = [
     {
       id: nodeId,
+      allow_commands: true,
       display_name: "Демонстрационный узел A",
       enabled: true,
       syncthing_device_id: "DEMO-A",
@@ -114,6 +116,78 @@ export class MockProvider implements Provider {
   }
   async logout() {
     this.session = null;
+  }
+  async listConnections() {
+    return [
+      {
+        connection_ref: "desk",
+        display_name: "Рабочий компьютер",
+        allow_commands: true,
+      },
+      { connection_ref: "lab", display_name: "Ноутбук", allow_commands: false },
+    ];
+  }
+  async listPeerIds() {
+    return ["DEMO-PEER"];
+  }
+  async registerNode(reference: string, name: string) {
+    const source = (await this.listConnections()).find(
+      (c) => c.connection_ref === reference,
+    );
+    if (!source)
+      throw new ProviderError(
+        "Подключение недоступно.",
+        "connection_not_allowed",
+        422,
+      );
+    const device = "DEMO-" + reference.toUpperCase();
+    if (this.nodes.some((n) => n.syncthing_device_id === device))
+      throw new ProviderError(
+        "Устройство уже зарегистрировано.",
+        "connection_already_registered",
+        409,
+      );
+    const now = new Date().toISOString();
+    const node: Node = {
+      id: crypto.randomUUID(),
+      display_name: name,
+      enabled: true,
+      allow_commands: source.allow_commands,
+      syncthing_device_id: device,
+      api_status: "ok",
+      last_seen_at: now,
+      last_checked_at: now,
+      is_stale: false,
+      created_at: now,
+      updated_at: now,
+    };
+    this.nodes.push(node);
+    this.folders.push({
+      ...this.folders[0],
+      id: crypto.randomUUID(),
+      node_id: node.id,
+      actual_paused: false,
+      config_observed_at: now,
+      desired_paused: null,
+      active_rule_id: null,
+      is_stale: false,
+    });
+    return clone(node);
+  }
+  async changeNode(id: string, change: NodeChange) {
+    const node = this.nodes.find((n) => n.id === id);
+    if (!node)
+      throw new ProviderError("Устройство не найдено.", "node_not_found", 404);
+    Object.assign(node, change, { updated_at: new Date().toISOString() });
+    if ("enabled" in change) {
+      node.is_stale = !change.enabled;
+      node.api_status = change.enabled ? "ok" : "unknown";
+      if (change.enabled)
+        node.last_seen_at = node.last_checked_at = node.updated_at;
+      for (const folder of this.folders.filter((f) => f.node_id === id))
+        folder.is_stale = !change.enabled;
+    }
+    return clone(node);
   }
   async listNodes() {
     return clone(this.nodes);
