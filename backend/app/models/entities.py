@@ -5,6 +5,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    ARRAY,
     CHAR,
     BigInteger,
     Boolean,
@@ -108,6 +109,19 @@ class Folder(IdentityMixin, TimestampsMixin, Base):
             "(runtime_state IS NULL) = (runtime_observed_at IS NULL)", name="runtime_pair"
         ),
         CheckConstraint("need_bytes >= 0 AND pull_errors >= 0", name="counters_nonnegative"),
+        CheckConstraint(
+            "topology_mode IN ('sendreceive','sendonly','receiveonly','receiveencrypted')",
+            name="topology_mode",
+        ),
+        CheckConstraint(
+            "topology_observed_at IS NOT NULL OR "
+            "(topology_mode IS NULL AND topology_device_ids IS NULL)",
+            name="topology_observation",
+        ),
+        CheckConstraint(
+            "(runtime_error_code IS NULL) = (runtime_error_at IS NULL)",
+            name="runtime_error_pair",
+        ),
     )
 
     node_id: Mapped[UUID] = mapped_column(ForeignKey("managed_nodes.id", ondelete="RESTRICT"))
@@ -120,6 +134,11 @@ class Folder(IdentityMixin, TimestampsMixin, Base):
     runtime_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     need_bytes: Mapped[int | None] = mapped_column(BigInteger)
     pull_errors: Mapped[int | None] = mapped_column(BigInteger)
+    topology_mode: Mapped[str | None] = mapped_column(Text)
+    topology_device_ids: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    topology_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    runtime_error_code: Mapped[str | None] = mapped_column(Text)
+    runtime_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SyncRule(IdentityMixin, TimestampsMixin, Base):

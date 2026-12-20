@@ -256,6 +256,15 @@ class ObservationCollector(EventStore):
                             config.paused,
                             config.observed_at,
                         )
+                    if cache and (
+                        folder.topology_observed_at is None
+                        or config.observed_at >= folder.topology_observed_at
+                    ):
+                        folder.topology_observed_at = config.observed_at
+                        folder.topology_mode = config.mode
+                        folder.topology_device_ids = (
+                            None if config.device_ids is None else list(config.device_ids)
+                        )
                     runtime = probe.runtime[config.syncthing_folder_id]
                     if isinstance(runtime, tuple):
                         at, error = runtime
@@ -269,6 +278,12 @@ class ObservationCollector(EventStore):
                                 error_code="runtime_" + error,
                             )
                         )
+                        if cache and all(
+                            previous is None or at >= previous
+                            for previous in (folder.runtime_observed_at, folder.runtime_error_at)
+                        ):
+                            folder.runtime_error_at = at
+                            folder.runtime_error_code = error
                         failures += 1
                     else:
                         session.add(
@@ -295,6 +310,12 @@ class ObservationCollector(EventStore):
                                 runtime.need_bytes,
                                 runtime.pull_errors,
                             )
+                            if (
+                                folder.runtime_error_at is not None
+                                and runtime.observed_at >= folder.runtime_error_at
+                            ):
+                                folder.runtime_error_at = None
+                                folder.runtime_error_code = None
                     count += 1
         return ObservationResult(
             point.node_id, "stored", count, cache, probe.node_error, probe.config_error, failures

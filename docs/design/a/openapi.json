@@ -585,6 +585,91 @@
         ]
       }
     },
+    "/api/topology/nodes/{node_id}/folders/{folder_id}": {
+      "get": {
+        "summary": "Folder Topology",
+        "operationId": "read_folder_topology",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Node Id"
+            }
+          },
+          {
+            "name": "folder_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Folder Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderTopology"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
     "/api/rules": {
       "get": {
         "operationId": "list_rules",
@@ -2801,6 +2886,298 @@
           "offset"
         ],
         "additionalProperties": false
+      },
+      "FolderParticipant": {
+        "additionalProperties": false,
+        "properties": {
+          "relationship": {
+            "enum": [
+              "anchor",
+              "confirmed",
+              "incomplete",
+              "ambiguous"
+            ],
+            "title": "Relationship",
+            "type": "string"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Id"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "folder_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Id"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sendreceive",
+                  "sendonly",
+                  "receiveonly",
+                  "receiveencrypted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "present": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Present"
+          },
+          "api_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApiStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "topology_observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topology Observed At"
+          },
+          "observation_age_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Age Seconds"
+          },
+          "is_stale": {
+            "title": "Is Stale",
+            "type": "boolean"
+          },
+          "actual_paused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Paused"
+          },
+          "config_observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Observed At"
+          },
+          "runtime_observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime Observed At"
+          },
+          "runtime_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime State"
+          },
+          "need_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Need Bytes"
+          },
+          "pull_errors": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pull Errors"
+          },
+          "runtime_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime Error Code"
+          },
+          "allowed_actions": {
+            "items": {
+              "const": "resume",
+              "type": "string"
+            },
+            "title": "Allowed Actions",
+            "type": "array"
+          },
+          "files_available": {
+            "title": "Files Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "relationship",
+          "device_id",
+          "node_id",
+          "folder_id",
+          "display_name",
+          "mode",
+          "present",
+          "api_status",
+          "topology_observed_at",
+          "observation_age_seconds",
+          "is_stale",
+          "actual_paused",
+          "config_observed_at",
+          "runtime_observed_at",
+          "runtime_state",
+          "need_bytes",
+          "pull_errors",
+          "runtime_error_code",
+          "allowed_actions",
+          "files_available"
+        ],
+        "title": "FolderParticipant",
+        "type": "object"
+      },
+      "FolderTopology": {
+        "additionalProperties": false,
+        "properties": {
+          "node_id": {
+            "format": "uuid",
+            "title": "Node Id",
+            "type": "string"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "title": "Folder Id",
+            "type": "string"
+          },
+          "syncthing_folder_id": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Syncthing Folder Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "participants": {
+            "items": {
+              "$ref": "#/components/schemas/FolderParticipant"
+            },
+            "title": "Participants",
+            "type": "array"
+          }
+        },
+        "required": [
+          "node_id",
+          "folder_id",
+          "syncthing_folder_id",
+          "label",
+          "participants"
+        ],
+        "title": "FolderTopology",
+        "type": "object"
       }
     },
     "responses": {
