@@ -135,7 +135,10 @@ version не сбрасывается. Правило со всеми pending-к
 | rule_snapshot? | jsonb: RuleSnapshot, содержит исходный rule_id и все параметры |
 | requested_by? | UUID FK app_users, RESTRICT; обязателен для manual |
 | idempotency_key? | UUID; обязателен для manual |
-| desired_paused | boolean; для manual только false |
+| desired_paused | boolean, обе цели для явно принятой ручной команды |
+| manual_mode? | text, set, disable_rule или override. null у прежнего resume |
+| manual_rule_id?, manual_rule_version? | UUID снимка и ожидаемая версия до изменения |
+| override_expires_at? | timestamptz, срок временного исключения |
 | status | text, enum ExecutionStatus, default pending |
 | observed_paused?, restart_required? | boolean |
 | source_session_id? | char(64), lowercase hex |
@@ -147,12 +150,20 @@ CHECK/индексы:
 
 - source=rule: snapshot/version заполнены, requested_by/idempotency_key пусты.
   rule_id может стать null после удаления; snapshot остаётся неизменяемым.
-- source=manual: rule_id/version/snapshot пусты, requested_by/key заполнены,
-  desired_paused=false. UNIQUE(requested_by,idempotency_key) WHERE source='manual'.
+- source=manual: прежние rule_id/version/snapshot пусты, requested_by/key заполнены.
+  Режим set допускает обе цели с пустыми полями правила. disable_rule и override
+  хранят отдельную ссылку-снимок и ожидаемую версию. У override срок строго позже
+  created_at. Legacy resume сохраняет desired_paused=false и пустые новые поля.
+  UNIQUE(requested_by,idempotency_key) WHERE source='manual'.
+- На одно правило и ожидаемую версию приходится одно временное исключение.
+  Актуальность определяется активной версией правила и полуинтервалом
+  [created_at, override_expires_at). Старые записи остаются в истории.
 - pending: completed_at и error_code пусты; verified_at пусто.
   Терминальные статусы имеют completed_at. cancelled имеет sent_at=NULL.
   applied имеет sent_at/verified_at, совпадающий observed_paused,
   restart_required=false, непустую source_session_id и пустой error_code.
+  Для applied с режимом override verified_at строго раньше override_expires_at.
+  Позднее наблюдение может храниться в unknown.
   failed/unknown/cancelled требуют error_code.
 - created_at <= sent_at <= completed_at для заполненных полей;
   created_at <= verified_at <= completed_at; verified_at не раньше sent_at.
@@ -161,7 +172,10 @@ CHECK/индексы:
 
 Связь snapshot/version/актуальной записи проверяет сервис. После удаления правила
 сохраняется исходный ID в snapshot. Ошибка/отмена не увеличивают confirmed-команды.
-Повтор создаёт новый UUID; терминальная строка не переводится обратно в pending.
+Повтор отправки после пересчёта создаёт новую попытку с новым UUID. Повтор того же
+API-запроса по ключу возвращает исходную запись. Терминальная строка не переводится
+обратно в pending. Миграция a130 сохраняет существующие попытки. Порядок отката
+и фиксации версий описан в [контракте A13](pause-contract.md).
 
 ## sync_events
 

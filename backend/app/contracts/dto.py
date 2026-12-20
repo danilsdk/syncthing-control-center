@@ -227,12 +227,28 @@ class RulePatch(PartialDTO):
         return RuleFields.model_validate(fields | self.changes())
 
 
+class PauseOverride(DTO):
+    execution_id: UUID
+    desired_paused: StrictBool
+    starts_at: UtcDateTime
+    expires_at: UtcDateTime
+
+    @model_validator(mode="after")
+    def check_interval(self) -> Self:
+        if self.expires_at <= self.starts_at:
+            raise ValueError("An override must expire after it starts")
+        return self
+
+
 class Rule(RuleFields):
     id: UUID
     folder_id: UUID
     version: Positive
     created_at: UtcDateTime
     updated_at: UtcDateTime
+    pause_override: PauseOverride | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class RuleSnapshot(RuleFields):
@@ -244,6 +260,34 @@ class RuleSnapshot(RuleFields):
 class Resume(DTO):
     folder_id: UUID
     idempotency_key: UUID
+
+
+PauseMode = Literal["set", "disable_rule", "override"]
+
+
+class ManualPause(Resume):
+    mode: Literal["set"]
+    desired_paused: StrictBool
+
+
+class _RulePause(Resume):
+    rule_id: UUID
+    expected_version: Positive = Field(lt=2**31 - 1)
+    desired_paused: StrictBool
+
+
+class DisableRuleAndPause(_RulePause):
+    mode: Literal["disable_rule"]
+
+
+class TemporaryPause(_RulePause):
+    mode: Literal["override"]
+    expires_at: UtcDateTime
+
+
+ManualPauseRequest = Annotated[
+    ManualPause | DisableRuleAndPause | TemporaryPause, Field(discriminator="mode")
+]
 
 
 class Execution(DTO):
@@ -264,15 +308,23 @@ class Execution(DTO):
     verified_at: UtcDateTime | None
     completed_at: UtcDateTime | None
     error_code: NonEmpty | None
+    manual_mode: PauseMode | None = Field(default=None, exclude_if=lambda value: value is None)
+    override_expires_at: UtcDateTime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def check_evidence(self) -> Self:
         if self.source == "manual":
             if any(v is not None for v in (self.rule_id, self.rule_version, self.rule_snapshot)):
                 raise ValueError("Manual execution cannot contain rule fields")
-            if self.desired_paused:
-                raise ValueError("Manual execution must resume")
+            if (self.manual_mode == "override") != (self.override_expires_at is not None):
+                raise ValueError("Only a temporary override requires an expiry")
+            if self.override_expires_at is not None and self.override_expires_at <= self.created_at:
+                raise ValueError("An override must expire after it starts")
         else:
+            if self.manual_mode is not None or self.override_expires_at is not None:
+                raise ValueError("Rule execution cannot contain manual metadata")
             snapshot = self.rule_snapshot
             if snapshot is None or self.rule_version != snapshot.version:
                 raise ValueError("Rule execution requires a matching version and snapshot")
@@ -295,6 +347,11 @@ class Execution(DTO):
                 or self.error_code is not None
             ):
                 raise ValueError("Applied execution requires complete confirmation evidence")
+            if (
+                self.override_expires_at is not None
+                and self.verified_at >= self.override_expires_at
+            ):
+                raise ValueError("An applied override must be confirmed before expiry")
         elif self.status != ExecutionStatus.PENDING and not self.error_code:
             raise ValueError("Unsuccessful execution requires a reason")
         if self.status == ExecutionStatus.CANCELLED and self.sent_at is not None:

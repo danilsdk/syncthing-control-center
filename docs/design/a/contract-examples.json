@@ -393,6 +393,100 @@
           }
         ]
       }
+    },
+    {
+      "schema": "ManualPause",
+      "name": "manual_pause_requested",
+      "value": {
+        "folder_id": "22222222-2222-4222-8222-222222222222",
+        "idempotency_key": "55555555-5555-4555-8555-555555555555",
+        "mode": "set",
+        "desired_paused": true
+      }
+    },
+    {
+      "schema": "DisableRuleAndPause",
+      "name": "disable_rule_and_resume",
+      "value": {
+        "folder_id": "22222222-2222-4222-8222-222222222222",
+        "idempotency_key": "55555555-5555-4555-8555-555555555555",
+        "mode": "disable_rule",
+        "desired_paused": false,
+        "rule_id": "33333333-3333-4333-8333-333333333333",
+        "expected_version": 1
+      }
+    },
+    {
+      "schema": "TemporaryPause",
+      "name": "temporary_pause_requested",
+      "value": {
+        "folder_id": "22222222-2222-4222-8222-222222222222",
+        "idempotency_key": "55555555-5555-4555-8555-555555555555",
+        "mode": "override",
+        "desired_paused": true,
+        "rule_id": "33333333-3333-4333-8333-333333333333",
+        "expected_version": 1,
+        "expires_at": "2026-10-24T12:15:00Z"
+      }
+    },
+    {
+      "schema": "PauseOverride",
+      "name": "current_pause_override",
+      "value": {
+        "execution_id": "44444444-4444-4444-8444-444444444444",
+        "desired_paused": true,
+        "starts_at": "2026-10-24T12:00:00Z",
+        "expires_at": "2026-10-24T12:15:00Z"
+      }
+    },
+    {
+      "schema": "Execution",
+      "name": "manual_pause_pending",
+      "value": {
+        "id": "44444444-4444-4444-8444-444444444444",
+        "node_id": "11111111-1111-4111-8111-111111111111",
+        "folder_id": "22222222-2222-4222-8222-222222222222",
+        "source": "manual",
+        "rule_id": null,
+        "rule_version": null,
+        "rule_snapshot": null,
+        "desired_paused": true,
+        "status": "pending",
+        "observed_paused": null,
+        "restart_required": null,
+        "source_session_id": null,
+        "created_at": "2026-10-24T12:00:00Z",
+        "sent_at": null,
+        "verified_at": null,
+        "completed_at": null,
+        "error_code": null,
+        "manual_mode": "set"
+      }
+    },
+    {
+      "schema": "Execution",
+      "name": "override_pause_pending",
+      "value": {
+        "id": "44444444-4444-4444-8444-444444444444",
+        "node_id": "11111111-1111-4111-8111-111111111111",
+        "folder_id": "22222222-2222-4222-8222-222222222222",
+        "source": "manual",
+        "rule_id": null,
+        "rule_version": null,
+        "rule_snapshot": null,
+        "desired_paused": true,
+        "status": "pending",
+        "observed_paused": null,
+        "restart_required": null,
+        "source_session_id": null,
+        "created_at": "2026-10-24T12:00:00Z",
+        "sent_at": null,
+        "verified_at": null,
+        "completed_at": null,
+        "error_code": null,
+        "manual_mode": "override",
+        "override_expires_at": "2026-10-24T12:15:00Z"
+      }
     }
   ],
   "negative_schema": [
@@ -543,6 +637,54 @@
         "version": 1,
         "created_at": "2026-10-24T15:00:00+03:00",
         "updated_at": "2026-10-24T12:00:00Z"
+      }
+    },
+    {
+      "schema": "TemporaryPause",
+      "name": "override_without_version",
+      "value": {
+        "folder_id": "22222222-2222-4222-8222-222222222222",
+        "idempotency_key": "55555555-5555-4555-8555-555555555555",
+        "mode": "override",
+        "desired_paused": true,
+        "rule_id": "33333333-3333-4333-8333-333333333333",
+        "expires_at": "2026-10-24T12:15:00Z"
+      }
+    },
+    {
+      "schema": "TemporaryPause",
+      "name": "override_without_utc",
+      "value": {
+        "folder_id": "22222222-2222-4222-8222-222222222222",
+        "idempotency_key": "55555555-5555-4555-8555-555555555555",
+        "mode": "override",
+        "desired_paused": true,
+        "rule_id": "33333333-3333-4333-8333-333333333333",
+        "expected_version": 1,
+        "expires_at": "2026-10-24T12:15:00"
+      }
+    },
+    {
+      "schema": "ManualPause",
+      "name": "manual_set_with_rule",
+      "value": {
+        "folder_id": "22222222-2222-4222-8222-222222222222",
+        "idempotency_key": "55555555-5555-4555-8555-555555555555",
+        "mode": "set",
+        "desired_paused": true,
+        "rule_id": "33333333-3333-4333-8333-333333333333"
+      }
+    },
+    {
+      "schema": "DisableRuleAndPause",
+      "name": "disable_with_invalid_version",
+      "value": {
+        "folder_id": "22222222-2222-4222-8222-222222222222",
+        "idempotency_key": "55555555-5555-4555-8555-555555555555",
+        "mode": "disable_rule",
+        "desired_paused": false,
+        "rule_id": "33333333-3333-4333-8333-333333333333",
+        "expected_version": 2147483647
       }
     }
   ],
