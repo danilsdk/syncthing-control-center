@@ -347,6 +347,11 @@ class Execution(DTO):
                 or self.error_code is not None
             ):
                 raise ValueError("Applied execution requires complete confirmation evidence")
+            if (
+                self.override_expires_at is not None
+                and self.verified_at >= self.override_expires_at
+            ):
+                raise ValueError("An applied override must be confirmed before expiry")
         elif self.status != ExecutionStatus.PENDING and not self.error_code:
             raise ValueError("Unsuccessful execution requires a reason")
         if self.status == ExecutionStatus.CANCELLED and self.sent_at is not None:

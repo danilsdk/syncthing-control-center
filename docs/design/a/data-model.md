@@ -162,6 +162,8 @@ CHECK/индексы:
   Терминальные статусы имеют completed_at. cancelled имеет sent_at=NULL.
   applied имеет sent_at/verified_at, совпадающий observed_paused,
   restart_required=false, непустую source_session_id и пустой error_code.
+  Для applied с режимом override verified_at строго раньше override_expires_at.
+  Позднее наблюдение может храниться в unknown.
   failed/unknown/cancelled требуют error_code.
 - created_at <= sent_at <= completed_at для заполненных полей;
   created_at <= verified_at <= completed_at; verified_at не раньше sent_at.

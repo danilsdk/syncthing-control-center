@@ -2405,6 +2405,7 @@
             "title": "Manual Mode"
           },
           "override_expires_at": {
+            "description": "Для applied время verified_at строго раньше окончания исключения. Наблюдение на границе срока и позже допускается в unknown.",
             "anyOf": [
               {
                 "format": "date-time",

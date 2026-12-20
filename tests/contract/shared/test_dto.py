@@ -214,6 +214,31 @@ def test_a_successful_execution_cannot_hide_incomplete_or_mismatched_evidence(ch
         TYPES["Execution"].model_validate(fixture_value("confirmed_configuration") | changes)
 
 
+@pytest.mark.parametrize("offset_us", [-1, 0, 1], ids=["before", "at", "after"])
+def test_override_confirmation_uses_observation_time(offset_us):
+    expiry = datetime(2026, 10, 24, 12, 0, 2, tzinfo=UTC)
+    observed_at = expiry + timedelta(microseconds=offset_us)
+    execution = fixture_value("override_pause_pending") | {
+        "status": "applied",
+        "observed_paused": True,
+        "restart_required": False,
+        "source_session_id": "a" * 64,
+        "sent_at": expiry - timedelta(seconds=1),
+        "verified_at": observed_at,
+        "completed_at": expiry + timedelta(seconds=1),
+        "override_expires_at": expiry,
+    }
+    if offset_us < 0:
+        assert TYPES["Execution"].model_validate(execution).verified_at == observed_at
+    else:
+        with pytest.raises(ValidationError, match="confirmed before expiry"):
+            TYPES["Execution"].model_validate(execution)
+        unknown = TYPES["Execution"].model_validate(
+            execution | {"status": "unknown", "error_code": "override_expired"}
+        )
+        assert unknown.verified_at == observed_at and unknown.observed_paused is True
+
+
 @pytest.mark.parametrize(
     "name,changes",
     [

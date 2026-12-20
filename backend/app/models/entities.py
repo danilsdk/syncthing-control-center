@@ -217,7 +217,9 @@ class CommandExecution(IdentityMixin, Base):
             "AND manual_rule_version BETWEEN 1 AND 2147483646 AND ("
             "(manual_mode = 'disable_rule' AND override_expires_at IS NULL) OR "
             "(manual_mode = 'override' AND override_expires_at IS NOT NULL "
-            "AND override_expires_at > created_at)))))",
+            "AND override_expires_at > created_at "
+            "AND (status <> 'applied' OR (verified_at IS NOT NULL "
+            "AND verified_at < override_expires_at)))))))",
             name="manual_details",
         ),
         CheckConstraint(

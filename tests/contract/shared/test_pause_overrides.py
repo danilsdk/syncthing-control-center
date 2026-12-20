@@ -4,7 +4,12 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
-from app.contracts.dto import DisableRuleAndPause, ManualPause, TemporaryPause
+from app.contracts.dto import (
+    DisableRuleAndPause,
+    Execution,
+    ManualPause,
+    TemporaryPause,
+)
 from app.contracts.locks import AdvisoryLocks
 from app.models import CommandExecution, SyncRule
 from sqlalchemy import MetaData, Table, insert, null, select, update
@@ -276,3 +281,36 @@ def test_downgrade_refuses_to_discard_new_manual_history(pg):
         )
     with pg.begin() as connection, pytest.raises(RuntimeError, match="manual intent history"):
         migrate(connection, "downgrade", "a120_folder_topology")
+
+
+@pytest.mark.parametrize("offset_us", [-1, 0, 1], ids=["before", "at", "after"])
+def test_override_confirmation_uses_observation_time(pg, offset_us):
+    graph = seed(pg)
+    expiry = NOW + timedelta(seconds=2)
+    observed_at = expiry + timedelta(microseconds=offset_us)
+    values = applied_values(
+        graph,
+        id=uuid4(),
+        source="manual",
+        rule_id=None,
+        rule_version=None,
+        rule_snapshot=None,
+        requested_by=graph.user,
+        idempotency_key=uuid4(),
+        manual_mode="override",
+        manual_rule_id=graph.rule,
+        manual_rule_version=1,
+        override_expires_at=expiry,
+        verified_at=observed_at,
+    )
+    if offset_us >= 0:
+        rejected(pg, CommandExecution, values, "ck_command_executions_manual_details")
+        values.update(status="unknown", error_code="override_expired")
+
+    with Session(pg) as session, session.begin():
+        session.execute(insert(CommandExecution).values(**values))
+        execution = Execution.model_validate(
+            session.get(CommandExecution, values["id"]), from_attributes=True
+        )
+        assert execution.status == values["status"] and execution.verified_at == observed_at
+        assert execution.observed_paused is True and execution.completed_at > expiry
