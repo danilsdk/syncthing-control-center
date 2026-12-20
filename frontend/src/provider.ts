@@ -7,6 +7,8 @@ import type {
   Execution,
   ExecutionQuery,
   Folder,
+  FolderTopology,
+  TopologySource,
   Node,
   Page,
   Provider,
@@ -74,10 +76,24 @@ const messages: Record<string, string> = {
   service_unavailable: "Сервер временно недоступен. Повторите запрос позже.",
 };
 
+class ApiSession {
+  csrfToken: string | null = null;
+  readonly resumeKeys = new Map<string, string>();
+}
+
 export class ApiProvider implements Provider {
   readonly mode = "api" as const;
-  private csrfToken: string | null = null;
-  private resumeKeys = new Map<string, string>();
+
+  constructor(
+    private readonly fileFolderId?: string,
+    private readonly session = new ApiSession(),
+  ) {}
+
+  // Catalog retries belong to this screen. Only authentication and command
+  // keys are shared with the rest of the workspace.
+  forFileFolder(folderId: string) {
+    return new ApiProvider(folderId, this.session);
+  }
 
   private async request<T>(
     path: string,
@@ -85,8 +101,8 @@ export class ApiProvider implements Provider {
   ): Promise<T> {
     const headers = new Headers(options.headers);
     if (options.body) headers.set("Content-Type", "application/json");
-    if (options.method && options.method !== "GET" && this.csrfToken)
-      headers.set("X-CSRF-Token", this.csrfToken);
+    if (options.method && options.method !== "GET" && this.session.csrfToken)
+      headers.set("X-CSRF-Token", this.session.csrfToken);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
@@ -100,8 +116,8 @@ export class ApiProvider implements Provider {
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
         if (response.status === 401) {
-          this.csrfToken = null;
-          this.resumeKeys.clear();
+          this.session.csrfToken = null;
+          this.session.resumeKeys.clear();
         }
         const code = payload?.error?.code ?? "request_failed";
         const fallback =
@@ -132,7 +148,7 @@ export class ApiProvider implements Provider {
   }
   async currentSession() {
     const session = await this.request<Session>("/api/auth/me");
-    this.csrfToken = session.csrf_token;
+    this.session.csrfToken = session.csrf_token;
     return session;
   }
   async login(login: string, password: string) {
@@ -140,13 +156,13 @@ export class ApiProvider implements Provider {
       method: "POST",
       body: JSON.stringify({ login, password }),
     });
-    this.csrfToken = session.csrf_token;
+    this.session.csrfToken = session.csrf_token;
     return session;
   }
   async logout() {
     await this.request<void>("/api/auth/logout", { method: "POST" });
-    this.csrfToken = null;
-    this.resumeKeys.clear();
+    this.session.csrfToken = null;
+    this.session.resumeKeys.clear();
   }
   private async all<T>(path: string): Promise<T[]> {
     const items: T[] = [];
@@ -167,10 +183,18 @@ export class ApiProvider implements Provider {
   fileTarget() {
     return this.request<{ folder_id: string }>("/api/demo-files/target");
   }
-  listFiles() {
-    return this.request<{ folder_id: string; items: StoredFile[] }>(
-      "/api/demo-files",
-    );
+  async listFiles() {
+    const expected = this.fileFolderId;
+    const catalog = await this.request<{
+      folder_id: string;
+      items: StoredFile[];
+    }>("/api/demo-files");
+    if (!expected || catalog.folder_id !== expected)
+      throw new ProviderError(
+        "Изменилась папка файлов. Обновите страницу.",
+        "folder_mismatch",
+      );
+    return catalog;
   }
   fileStatus(id: string, sha256: string) {
     return this.request<SyncStatus>(
@@ -216,6 +240,40 @@ export class ApiProvider implements Provider {
       body: JSON.stringify(change),
     });
   }
+  private readTopology(folder: Pick<Folder, "node_id" | "id">) {
+    const node = encodeURIComponent(folder.node_id);
+    const id = encodeURIComponent(folder.id);
+    return this.request<FolderTopology>(
+      `/api/topology/nodes/${node}/folders/${id}`,
+    );
+  }
+  async getTopology(folder: TopologySource) {
+    const data = await this.readTopology(folder);
+    const anchors = Array.isArray(data.participants)
+      ? data.participants.filter((p) => p?.relationship === "anchor")
+      : [];
+    if (
+      data.node_id !== folder.node_id ||
+      data.folder_id !== folder.id ||
+      data.syncthing_folder_id !== folder.syncthing_folder_id ||
+      anchors.length !== 1 ||
+      data.participants.some(
+        (p) =>
+          !p ||
+          !["anchor", "confirmed", "incomplete", "ambiguous"].includes(
+            p.relationship,
+          ),
+      ) ||
+      anchors[0].node_id !== folder.node_id ||
+      anchors[0].folder_id !== folder.id
+    ) {
+      throw new ProviderError(
+        "Не удалось сверить состав обмена с выбранной папкой.",
+        "invalid_topology",
+      );
+    }
+    return data;
+  }
   async listPeerIds(
     folders: Pick<Folder, "node_id" | "id">[],
     signal?: AbortSignal,
@@ -223,18 +281,8 @@ export class ApiProvider implements Provider {
     const ids = new Set<string>();
     for (const folder of folders) {
       if (signal?.aborted) break;
-      const node = encodeURIComponent(folder.node_id);
-      const id = encodeURIComponent(folder.id);
       try {
-        const { participants } = await this.request<{
-          participants: {
-            relationship: string;
-            node_id: string | null;
-            folder_id: string | null;
-            device_id: string | null;
-            is_stale: boolean;
-          }[];
-        }>(`/api/topology/nodes/${node}/folders/${id}`);
+        const { participants } = await this.readTopology(folder);
         // A12 marks unregistered peers as stale. Check the source copy instead.
         const anchor = participants.find((p) => p.relationship === "anchor");
         if (
@@ -316,8 +364,8 @@ export class ApiProvider implements Provider {
     return this.request<AnalyticsSummary>(`/api/analytics/summary?${params}`);
   }
   async resume(folderId: string) {
-    const key = this.resumeKeys.get(folderId) ?? crypto.randomUUID();
-    this.resumeKeys.set(folderId, key);
+    const key = this.session.resumeKeys.get(folderId) ?? crypto.randomUUID();
+    this.session.resumeKeys.set(folderId, key);
     const execution = await this.request<Execution>("/api/executions/resume", {
       method: "POST",
       body: JSON.stringify({ folder_id: folderId, idempotency_key: key }),
@@ -333,7 +381,8 @@ export class ApiProvider implements Provider {
       );
     }
     // The key is only needed until the POST identifies its execution.
-    if (this.resumeKeys.get(folderId) === key) this.resumeKeys.delete(folderId);
+    if (this.session.resumeKeys.get(folderId) === key)
+      this.session.resumeKeys.delete(folderId);
     return execution;
   }
 }

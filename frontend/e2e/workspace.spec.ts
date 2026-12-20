@@ -7,6 +7,7 @@ const now = new Date().toISOString();
 const node = {
   id: nodeId,
   display_name: "Тестовый узел A",
+  allow_commands: true,
   enabled: true,
   api_status: "ok",
   is_stale: false,
@@ -139,6 +140,29 @@ async function backend(page: Page) {
           },
         ]),
       );
+    if (path === `/api/topology/nodes/${nodeId}/folders/${folderId}`)
+      return send({
+        node_id: nodeId,
+        folder_id: folderId,
+        syncthing_folder_id: folder.syncthing_folder_id,
+        label: folder.label,
+        participants: [{
+          ...folder,
+          relationship: "anchor",
+          folder_id: folderId,
+          display_name: node.display_name,
+          device_id: node.syncthing_device_id,
+          api_status: node.api_status,
+          is_stale: state.stale,
+          actual_paused: state.paused,
+          mode: "sendreceive",
+          topology_observed_at: now,
+          observation_age_seconds: 0,
+          runtime_error_code: null,
+          files_available: false,
+          allowed_actions: state.stale || state.rules.some((r) => r.enabled) ? [] : ["resume"],
+        }],
+      });
     if (path === "/api/rules" && method === "GET")
       return send(pageOf(state.rules));
     if (path.startsWith("/api/rules") && method !== "GET") {

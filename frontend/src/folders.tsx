@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Folder, Node, Rule, Provider, Execution } from "./types";
 import {
   Badge,
   ErrorNotice,
   formatTime,
+  ResourceNotice,
+  useResource,
   StateCard,
   type OnFailure,
 } from "./ui";
@@ -29,6 +31,7 @@ import {
 } from "./identity";
 import { Icon } from "./icons";
 import { desired, dayNames } from "./overview";
+import { FolderMap, copyHistory } from "./topology";
 
 export type WorkspaceData = {
   folders: Folder[];
@@ -333,6 +336,9 @@ export function FolderAppearance({ f }: { f: Folder }) {
 export function FolderDetail({
   f,
   fileFolderId,
+  folders,
+  nodes,
+  revision,
   n,
   rules,
   provider,
@@ -347,11 +353,36 @@ export function FolderDetail({
     [busy, setBusy] = useState(false),
     [attempt, setAttempt] = useState<Execution | null>(null),
     [poll, setPoll] = useState(0);
-  const fresh = isFresh(f, n),
+  const { node_id, id, syncthing_folder_id } = f;
+  const loadTopology = useCallback(
+    () => provider.getTopology({ node_id, id, syncthing_folder_id }),
+    [provider, node_id, id, syncthing_folder_id],
+  );
+  const topology = useResource(loadTopology, revision, onFailure, true);
+  const anchor = topology.data?.participants.find(
+    (p) => p.relationship === "anchor",
+  );
+  // Registry results may still contain counters from before a failed probe.
+  // A12 hides those counters and carries the current read error.
+  const observed = anchor
+    ? {
+        ...f,
+        present: anchor.present === true,
+        actual_paused: anchor.actual_paused,
+        config_observed_at: anchor.config_observed_at,
+        is_stale: anchor.is_stale || anchor.api_status !== "ok",
+      }
+    : f;
+  const fresh = isFresh(observed, n),
     canResume =
       ready &&
       !!rules &&
       fresh &&
+      n?.allow_commands === true &&
+      !topology.loading &&
+      isFresh(f, n) &&
+      anchor?.actual_paused === true &&
+      anchor.allowed_actions?.includes("resume") &&
       !r &&
       !f.active_rule_id &&
       f.actual_paused === true;
@@ -361,6 +392,12 @@ export function FolderDetail({
     const timer = setTimeout(async () => {
       try {
         const record = await provider.getExecution(attempt.id);
+        if (
+          record.id !== attempt.id ||
+          record.node_id !== node_id ||
+          record.folder_id !== id
+        )
+          throw new Error("Не удалось сверить попытку с выбранной копией.");
         if (live) {
           setAttempt(record);
           setError("");
@@ -377,13 +414,15 @@ export function FolderDetail({
       live = false;
       clearTimeout(timer);
     };
-  }, [attempt, provider, onFailure, onRefresh, poll]);
+  }, [attempt, provider, onFailure, onRefresh, poll, node_id, id]);
   async function resume() {
     if (!canResume || busy) return;
     setBusy(true);
     setError("");
     try {
       const a = await provider.resume(f.id);
+      if (a.node_id !== node_id || a.folder_id !== id)
+        throw new Error("Ответ относится к другой копии папки.");
       setAttempt({ ...a, status: "pending", verified_at: null });
       onRefresh();
     } catch (e) {
@@ -408,11 +447,19 @@ export function FolderDetail({
           </div>
         </div>
         <div className="dossier-actions">
-          {f.present && f.id === fileFolderId && (
-            <PageLink className="btn primary" to="/files">
-              <Icon name="docs" /> Открыть файлы
-            </PageLink>
-          )}
+          {/* B10 also works without the topology route. Its target is an exact folder UUID. */}
+          {f.present &&
+            n?.enabled !== false &&
+            f.id === fileFolderId &&
+            !topology.loading &&
+            (!anchor || (anchor.present && anchor.files_available)) && (
+              <PageLink
+                className="btn primary"
+                to={"/files?folder_id=" + encodeURIComponent(f.id)}
+              >
+                <Icon name="docs" /> Открыть файлы
+              </PageLink>
+            )}
           <PageLink className="quiet" to={folderPath(f) + "/appearance"}>
             <Icon name="tune" />
             Имя и значок
@@ -433,24 +480,36 @@ export function FolderDetail({
           </button>
         </div>
       </section>
+      <ResourceNotice resource={topology} onRetry={onRefresh} />
+      {topology.data && (
+        <FolderMap
+          topology={topology.data}
+          folders={folders}
+          nodes={nodes}
+          rules={rules}
+        />
+      )}
       <div className="dossier-grid">
         <section className="panel">
-          <h2>Последнее наблюдение</h2>
-          <Badge value={fresh ? "ok" : "unknown"} label={observation(f, n)} />
+          <h2>Наблюдение · {n?.display_name ?? f.node_id}</h2>
+          <Badge
+            value={fresh ? "ok" : "unknown"}
+            label={observation(observed, n)}
+          />
           <dl className="facts">
             {[
               [
                 "Фактическая пауза",
-                f.actual_paused === null
+                observed.actual_paused === null
                   ? "Неизвестна"
-                  : (f.actual_paused ? "Включена" : "Выключена") +
+                  : (observed.actual_paused ? "Включена" : "Выключена") +
                     (fresh ? "" : " · устарело"),
               ],
-              ["Конфигурация", formatTime(f.config_observed_at)],
-              ["Синхронизация", f.runtime_state ?? "Неизвестно"],
-              ["Состояние прочитано", formatTime(f.runtime_observed_at)],
-              ["Осталось байт", f.need_bytes ?? "—"],
-              ["Ошибки получения", f.pull_errors ?? "—"],
+              ["Конфигурация", formatTime(observed.config_observed_at)],
+              ["Синхронизация", anchor?.runtime_state ?? "Неизвестно"],
+              ["Последнее чтение", formatTime(anchor?.runtime_observed_at)],
+              ["Осталось байт", anchor?.need_bytes ?? "Неизвестно"],
+              ["Ошибки получения", anchor?.pull_errors ?? "Неизвестно"],
             ].map(([k, v]) => (
               <div key={k}>
                 <dt>{k}</dt>
@@ -470,9 +529,13 @@ export function FolderDetail({
             <p className="hint">
               {!fresh
                 ? "Для команды нужно свежее наблюдение."
-                : r
-                  ? "Для ручного возобновления отключите расписание."
-                  : "Возобновление не требуется."}
+                : !n?.allow_commands
+                  ? "Для этого узла доступно только наблюдение."
+                  : r
+                    ? "Для ручного возобновления отключите расписание."
+                    : observed.actual_paused
+                      ? "Возобновление сейчас недоступно."
+                      : "Возобновление не требуется."}
             </p>
           )}
         </section>
@@ -500,17 +563,14 @@ export function FolderDetail({
                 Открыть правило <Icon name="diagonal" />
               </PageLink>
             </>
-          ) : rules ? (
+          ) : rules && observed.present && n?.enabled && n.allow_commands ? (
             <PageLink className="btn" to={"/rules/new?folder=" + f.id}>
               Создать правило
             </PageLink>
           ) : (
-            <p>Правила недоступны</p>
+            <p>{rules ? "Без расписания" : "Правила недоступны"}</p>
           )}
-          <PageLink
-            className="text-link"
-            to={"/history/commands?folder_id=" + f.id}
-          >
+          <PageLink className="text-link" to={copyHistory(f.node_id, f.id)}>
             История папки →
           </PageLink>
         </section>

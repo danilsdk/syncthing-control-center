@@ -59,6 +59,42 @@ export interface Folder {
   is_stale: boolean;
 }
 
+export interface FolderParticipant {
+  relationship: "anchor" | "confirmed" | "incomplete" | "ambiguous";
+  device_id: string | null;
+  node_id: string | null;
+  folder_id: string | null;
+  display_name: string | null;
+  mode: "sendreceive" | "sendonly" | "receiveonly" | "receiveencrypted" | null;
+  present: boolean | null;
+  api_status: ApiStatus | null;
+  topology_observed_at: string | null;
+  observation_age_seconds: number | null;
+  is_stale: boolean;
+  actual_paused: boolean | null;
+  config_observed_at: string | null;
+  runtime_observed_at: string | null;
+  runtime_state: string | null;
+  need_bytes: number | null;
+  pull_errors: number | null;
+  runtime_error_code: string | null;
+  allowed_actions: "resume"[];
+  files_available: boolean;
+}
+
+export type TopologySource = Pick<
+  Folder,
+  "node_id" | "id" | "syncthing_folder_id"
+>;
+
+export interface FolderTopology {
+  node_id: string;
+  folder_id: string;
+  syncthing_folder_id: string;
+  label: string;
+  participants: FolderParticipant[];
+}
+
 export interface Rule {
   id: string;
   folder_id: string;
@@ -159,6 +195,7 @@ export interface Provider {
     folders: Pick<Folder, "node_id" | "id">[],
     signal?: AbortSignal,
   ): Promise<string[]>;
+  getTopology(folder: TopologySource): Promise<FolderTopology>;
   listFolders(nodeId: string): Promise<Folder[]>;
   listRules(): Promise<Rule[]>;
   createRule(input: RuleInput): Promise<Rule>;

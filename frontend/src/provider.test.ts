@@ -253,9 +253,7 @@ describe("device wizard", () => {
           ],
         }),
       )
-      .mockResolvedValueOnce(
-        json({ participants: [anchor("b", "f2"), peer] }),
-      );
+      .mockResolvedValueOnce(json({ participants: [anchor("b", "f2"), peer] }));
     vi.stubGlobal("fetch", fetch);
     const ids = await new ApiProvider().listPeerIds([
       { node_id: "n", id: "removed" },
@@ -292,4 +290,85 @@ describe("device wizard", () => {
       expect(ids).toEqual([]);
     }
   });
+});
+
+describe("folder topology", () => {
+  const folder = { id: "c/1", node_id: "n/1", syncthing_folder_id: "shared" };
+  const anchor = { relationship: "anchor", node_id: "n/1", folder_id: "c/1" };
+  const data = {
+    ...anchor,
+    syncthing_folder_id: "shared",
+    participants: [anchor],
+  };
+  it("addresses the pair of internal IDs and accepts a stale anchor", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      json({
+        ...data,
+        participants: [{ ...anchor, is_stale: true, need_bytes: null }],
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const result = await new ApiProvider().getTopology(folder);
+    expect(fetch.mock.calls[0][0]).toBe(
+      "/api/topology/nodes/n%2F1/folders/c%2F1",
+    );
+    expect(result.participants[0].need_bytes).toBeNull();
+  });
+  it("rejects a missing, duplicate or unrelated anchor and wrong envelope", async () => {
+    for (const change of [
+      { folder_id: "other" },
+      { node_id: "other" },
+      { syncthing_folder_id: "other" },
+      { participants: [{ ...anchor, folder_id: "other" }] },
+      { participants: [{ ...anchor, node_id: "other" }] },
+      { participants: [] },
+      { participants: [anchor, anchor] },
+    ]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(json({ ...data, ...change })),
+      );
+      await expect(new ApiProvider().getTopology(folder)).rejects.toMatchObject(
+        {
+          code: "invalid_topology",
+        },
+      );
+    }
+  });
+});
+
+it("rejects a catalog that changed between the target and file reads", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(json({ folder_id: "first" }))
+      .mockResolvedValueOnce(json({ folder_id: "other", items: [] })),
+  );
+  const provider = new ApiProvider();
+  const target = await provider.fileTarget();
+  const files = provider.forFileFolder(target.folder_id);
+  await expect(files.listFiles()).rejects.toMatchObject({
+    code: "folder_mismatch",
+  });
+});
+
+it("isolates file targets but shares session expiry across screens", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json(session))
+    .mockResolvedValueOnce(json({ folder_id: "second", items: [] }))
+    .mockResolvedValueOnce(json({ folder_id: "first", items: [] }))
+    .mockResolvedValueOnce(json({ error: { code: "authentication_required" } }, 401))
+    .mockResolvedValueOnce(json({ version: 4 }));
+  vi.stubGlobal("fetch", fetch);
+  const provider = new ApiProvider();
+  await provider.currentSession();
+  const first = provider.forFileFolder("first");
+  const second = provider.forFileFolder("second");
+  expect((await second.listFiles()).folder_id).toBe("second");
+  expect((await first.listFiles()).folder_id).toBe("first");
+  await expect(first.listFiles()).rejects.toMatchObject({ status: 401 });
+  await provider.setRuleEnabled({ id: "rule-id", version: 3 } as Rule, false);
+  expect(fetch.mock.calls[4][1].headers.has("X-CSRF-Token")).toBe(false);
 });

@@ -289,22 +289,35 @@ function Workspace({
     }
   };
   const folderItems = folders.data?.items ?? [];
-  const probeFiles =
-    view === "files" ||
-    folderItems.some(
-      (f) => f.present && f.syncthing_folder_id === "scc-defense",
-    );
+  // A folder link pins the server target. Recheck it before mounting Files,
+  // even when a previous screen already loaded a target for the main menu.
+  const requestedFolder =
+    view === "files" ? route.query.get("folder_id") : null;
+  const probeFiles = view === "files" || folderItems.some((f) => f.present);
   const loadFileTarget = useCallback(async () => {
     if (!probeFiles || !(provider instanceof ApiProvider)) return null;
     try {
-      return (await provider.fileTarget()).folder_id || null;
+      const { folder_id } = await provider.fileTarget();
+      return folder_id ? { id: folder_id, requestedFolder } : null;
     } catch (error) {
       if (isProviderError(error) && error.status === 404) return null;
       throw error;
     }
-  }, [provider, probeFiles]);
+  }, [provider, probeFiles, requestedFolder]);
   const target = useResource(loadFileTarget, revision, onFailure, true);
-  const fileFolderId = target.data ?? undefined;
+  const fileFolderId = target.data?.id;
+  const checkingTarget =
+    requestedFolder &&
+    target.data &&
+    target.data.requestedFolder !== requestedFolder;
+  const wrongTarget = requestedFolder && requestedFolder !== fileFolderId;
+  const screenProvider = useMemo(
+    () =>
+      view === "files" && fileFolderId && provider instanceof ApiProvider
+        ? provider.forFileFolder(fileFolderId)
+        : provider,
+    [view, fileFolderId, provider],
+  );
   const foldersReady =
     !nodes.loading &&
     !!nodes.data &&
@@ -312,11 +325,11 @@ function Workspace({
     !!folders.data &&
     !folders.data.failures.length;
   const data = {
-    provider,
+    provider: screenProvider,
     nodes: nodes.data ?? [],
     nodesReady: !!nodes.data,
     folders: folderItems,
-    fileFolderId,
+    fileFolderId: target.loading && view !== "files" ? undefined : fileFolderId,
     rules: rules.data,
     ready: foldersReady && !rules.loading && !rules.error,
     revision,
@@ -381,11 +394,19 @@ function Workspace({
           <ResourceNotice resource={rules} onRetry={reload} />
         )}
         <div className="route-enter" key={route.path}>
-          {view === "files" && !fileFolderId ? (
+          {checkingTarget ? (
+            <StateCard title="Проверяем папку…" loading />
+          ) : view === "files" && (!fileFolderId || wrongTarget) ? (
             target.loading || target.error ? (
               <ResourceNotice resource={target} onRetry={reload} />
             ) : (
-              <StateCard title="Раздел файлов отключён">
+              <StateCard
+                title={
+                  fileFolderId
+                    ? "Файлы этой копии недоступны"
+                    : "Раздел файлов отключён"
+                }
+              >
                 <PageLink to="/overview">На обзор</PageLink>
               </StateCard>
             )
@@ -431,7 +452,7 @@ function WorkspaceScreen({
       return route.id || !(data.provider instanceof ApiProvider) ? (
         missing
       ) : (
-        <Files {...data} provider={data.provider} />
+        <Files key={data.fileFolderId} {...data} provider={data.provider} />
       );
     case "analytics":
       return route.id ? missing : <Analytics {...data} />;
