@@ -5,6 +5,8 @@ import type {
   Execution,
   ExecutionQuery,
   Folder,
+  FolderParticipant,
+  TopologySource,
   Node,
   NodeChange,
   Page,
@@ -37,6 +39,18 @@ export class MockProvider implements Provider {
       created_at: this.now,
       updated_at: this.now,
     },
+    {
+      id: "11111111-1111-4111-8111-111111111112",
+      display_name: "Демонстрационный узел Б",
+      enabled: true,
+      syncthing_device_id: "DEMO-B",
+      api_status: "ok",
+      last_checked_at: this.now,
+      last_seen_at: this.now,
+      is_stale: false,
+      created_at: this.now,
+      updated_at: this.now,
+    },
   ];
   private folders: Folder[] = [
     {
@@ -54,6 +68,22 @@ export class MockProvider implements Provider {
       desired_paused: true,
       active_rule_id: ruleId,
       is_stale: true,
+    },
+    {
+      id: "22222222-2222-4222-8222-222222222223",
+      node_id: this.nodes[1].id,
+      syncthing_folder_id: "shared",
+      label: "Рабочие документы",
+      present: true,
+      actual_paused: false,
+      config_observed_at: this.now,
+      runtime_state: "syncing",
+      runtime_observed_at: this.now,
+      need_bytes: 4096,
+      pull_errors: 0,
+      desired_paused: null,
+      active_rule_id: null,
+      is_stale: false,
     },
   ];
   private rules: Rule[] = [
@@ -194,6 +224,63 @@ export class MockProvider implements Provider {
   }
   async listFolders(id: string) {
     return clone(this.folders.filter((folder) => folder.node_id === id));
+  }
+  async getTopology(source: TopologySource) {
+    const anchor = this.folders.find(
+      (f) => f.node_id === source.node_id && f.id === source.id,
+    );
+    if (!anchor)
+      throw new ProviderError("Папка не найдена.", "folder_not_found", 404);
+    // В демонстрации все регистрации подключены к одной общей папке.
+    const copies = [anchor, ...this.folders.filter((f) => f !== anchor)];
+    const participants = copies.map((f): FolderParticipant => {
+      const node = this.nodes.find((n) => n.id === f.node_id)!;
+      const current =
+        node.enabled && !node.is_stale && !f.is_stale && f.present;
+      const relationship =
+        f === anchor
+          ? "anchor"
+          : current && !anchor.is_stale
+            ? "confirmed"
+            : "incomplete";
+      const canResume =
+        current &&
+        node.allow_commands &&
+        !f.active_rule_id &&
+        relationship !== "incomplete" &&
+        !this.executions.some(
+          (a) => a.folder_id === f.id && a.status === "pending",
+        );
+      return {
+        relationship,
+        node_id: node.id,
+        folder_id: f.id,
+        device_id: node.syncthing_device_id,
+        display_name: node.display_name,
+        mode: f.config_observed_at ? "sendreceive" : null,
+        present: f.present,
+        api_status: node.api_status,
+        topology_observed_at: f.config_observed_at,
+        observation_age_seconds: null,
+        is_stale: !current,
+        actual_paused: f.actual_paused,
+        config_observed_at: f.config_observed_at,
+        runtime_observed_at: f.runtime_observed_at,
+        runtime_state: current ? f.runtime_state : null,
+        runtime_error_code: null,
+        need_bytes: current ? f.need_bytes : null,
+        pull_errors: current ? f.pull_errors : null,
+        allowed_actions: canResume ? ["resume"] : [],
+        files_available: false,
+      };
+    });
+    return {
+      node_id: anchor.node_id,
+      folder_id: anchor.id,
+      syncthing_folder_id: anchor.syncthing_folder_id,
+      label: anchor.label,
+      participants,
+    };
   }
   async listRules() {
     return clone(this.rules);
@@ -387,9 +474,12 @@ export class MockProvider implements Provider {
         "operation_in_progress",
         409,
       );
+    const folder = this.folders.find((f) => f.id === id);
+    if (!folder)
+      throw new ProviderError("Папка не найдена.", "folder_not_found", 404);
     const execution: Execution = {
       id: crypto.randomUUID(),
-      node_id: nodeId,
+      node_id: folder.node_id,
       folder_id: id,
       source: "manual",
       rule_id: null,

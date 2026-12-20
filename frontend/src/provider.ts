@@ -7,6 +7,8 @@ import type {
   Execution,
   ExecutionQuery,
   Folder,
+  FolderTopology,
+  TopologySource,
   Node,
   Page,
   Provider,
@@ -77,6 +79,7 @@ const messages: Record<string, string> = {
 export class ApiProvider implements Provider {
   readonly mode = "api" as const;
   private csrfToken: string | null = null;
+  private fileFolderId?: string;
   private resumeKeys = new Map<string, string>();
 
   private async request<T>(
@@ -101,6 +104,7 @@ export class ApiProvider implements Provider {
       if (!response.ok) {
         if (response.status === 401) {
           this.csrfToken = null;
+          this.fileFolderId = undefined;
           this.resumeKeys.clear();
         }
         const code = payload?.error?.code ?? "request_failed";
@@ -146,6 +150,7 @@ export class ApiProvider implements Provider {
   async logout() {
     await this.request<void>("/api/auth/logout", { method: "POST" });
     this.csrfToken = null;
+    this.fileFolderId = undefined;
     this.resumeKeys.clear();
   }
   private async all<T>(path: string): Promise<T[]> {
@@ -164,13 +169,25 @@ export class ApiProvider implements Provider {
         return items;
     }
   }
-  fileTarget() {
-    return this.request<{ folder_id: string }>("/api/demo-files/target");
-  }
-  listFiles() {
-    return this.request<{ folder_id: string; items: StoredFile[] }>(
-      "/api/demo-files",
+  async fileTarget() {
+    const target = await this.request<{ folder_id: string }>(
+      "/api/demo-files/target",
     );
+    this.fileFolderId = target.folder_id;
+    return target;
+  }
+  async listFiles() {
+    const expected = this.fileFolderId;
+    const catalog = await this.request<{
+      folder_id: string;
+      items: StoredFile[];
+    }>("/api/demo-files");
+    if (!expected || catalog.folder_id !== expected)
+      throw new ProviderError(
+        "Изменилась папка файлов. Обновите страницу.",
+        "folder_mismatch",
+      );
+    return catalog;
   }
   fileStatus(id: string, sha256: string) {
     return this.request<SyncStatus>(
@@ -216,6 +233,40 @@ export class ApiProvider implements Provider {
       body: JSON.stringify(change),
     });
   }
+  private readTopology(folder: Pick<Folder, "node_id" | "id">) {
+    const node = encodeURIComponent(folder.node_id);
+    const id = encodeURIComponent(folder.id);
+    return this.request<FolderTopology>(
+      `/api/topology/nodes/${node}/folders/${id}`,
+    );
+  }
+  async getTopology(folder: TopologySource) {
+    const data = await this.readTopology(folder);
+    const anchors = Array.isArray(data.participants)
+      ? data.participants.filter((p) => p?.relationship === "anchor")
+      : [];
+    if (
+      data.node_id !== folder.node_id ||
+      data.folder_id !== folder.id ||
+      data.syncthing_folder_id !== folder.syncthing_folder_id ||
+      anchors.length !== 1 ||
+      data.participants.some(
+        (p) =>
+          !p ||
+          !["anchor", "confirmed", "incomplete", "ambiguous"].includes(
+            p.relationship,
+          ),
+      ) ||
+      anchors[0].node_id !== folder.node_id ||
+      anchors[0].folder_id !== folder.id
+    ) {
+      throw new ProviderError(
+        "Не удалось сверить состав обмена с выбранной папкой.",
+        "invalid_topology",
+      );
+    }
+    return data;
+  }
   async listPeerIds(
     folders: Pick<Folder, "node_id" | "id">[],
     signal?: AbortSignal,
@@ -223,18 +274,8 @@ export class ApiProvider implements Provider {
     const ids = new Set<string>();
     for (const folder of folders) {
       if (signal?.aborted) break;
-      const node = encodeURIComponent(folder.node_id);
-      const id = encodeURIComponent(folder.id);
       try {
-        const { participants } = await this.request<{
-          participants: {
-            relationship: string;
-            node_id: string | null;
-            folder_id: string | null;
-            device_id: string | null;
-            is_stale: boolean;
-          }[];
-        }>(`/api/topology/nodes/${node}/folders/${id}`);
+        const { participants } = await this.readTopology(folder);
         // A12 marks unregistered peers as stale. Check the source copy instead.
         const anchor = participants.find((p) => p.relationship === "anchor");
         if (
