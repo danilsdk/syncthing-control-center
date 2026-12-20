@@ -503,6 +503,50 @@ test.describe("manual override during a local clock change", () => {
       "2026-03-08T07:30:00.000Z",
     ]);
   });
+
+  for (const [scenario, current, choice, expected] of [
+    ["the first occurrence", "2026-11-01T05:15:00Z", "Первое, до перевода часов", "2026-11-01T05:45:00.000Z"],
+    ["the second occurrence", "2026-11-01T05:15:00Z", "Второе, после перевода часов", "2026-11-01T06:45:00.000Z"],
+    ["the only future occurrence", "2026-11-01T06:15:00Z", null, "2026-11-01T06:45:00.000Z"],
+  ] as const) {
+    test(`manual override accepts ${scenario} of a repeated minute`, async ({ page }) => {
+      const state = await backend(page);
+      state.rules = [{ ...rule }];
+      await page.clock.setFixedTime(new Date(current));
+      state.sessionNow = () => Date.parse(current);
+      const posted: Record<string, unknown>[] = [];
+      await page.route("**/api/executions/manual", async (route) => {
+        const body = route.request().postDataJSON();
+        posted.push(body);
+        return route.fulfill({
+          status: 202,
+          json: {
+            ...execution,
+            desired_paused: body.desired_paused,
+            manual_mode: "override",
+            override_expires_at: body.expires_at,
+          },
+        });
+      });
+
+      await page.goto("/#/folders/" + folderId);
+      await page.getByText("Ручное управление этой копией").click();
+      await page.getByLabel("Окончание исключения по местному времени").fill("2026-11-01T01:45");
+      const occurrence = page.getByLabel("Время окончания в повторившийся час");
+      const submit = page.getByRole("button", { name: "Отправить запрос", exact: true });
+
+      if (choice) {
+        await submit.click();
+        expect(posted).toEqual([]);
+        await occurrence.selectOption({ label: choice });
+      } else {
+        await expect(occurrence).toHaveCount(0);
+      }
+
+      await submit.click();
+      await expect.poll(() => posted.map((body) => body.expires_at)).toEqual([expected]);
+    });
+  }
 });
 test("a new pause after navigation gets a new resume attempt", async ({
   page,

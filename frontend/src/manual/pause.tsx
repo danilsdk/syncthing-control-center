@@ -3,6 +3,23 @@ import type { ManualPause, Rule } from "../types";
 import { formatTime } from "../ui";
 import "./pause.css";
 
+const minute = 60_000;
+const day = 24 * 60 * minute;
+
+function localExpiryInstants(value: string): number[] | null {
+  const wallTime = Date.parse(value + "Z");
+  if (Number.isNaN(wallTime)) return null;
+
+  // Sample both sides of a clock change, then keep offsets valid at the resulting instant.
+  const offsets = new Set(
+    [-day, 0, day].map((delta) => new Date(wallTime + delta).getTimezoneOffset()),
+  );
+  return [...offsets].flatMap((offset) => {
+    const instant = wallTime + offset * minute;
+    return new Date(instant).getTimezoneOffset() === offset ? [instant] : [];
+  }).sort((a, b) => a - b);
+}
+
 export function OverrideStatus({ rule }: { rule: Rule }) {
   const override = rule.pause_override;
   if (!override || Date.parse(override.expires_at) <= Date.now()) return null;
@@ -28,7 +45,14 @@ export function ManualScheduleActions({
   const [mode, setMode] = useState<"override" | "disable_rule" | "keep">("override");
   const [paused, setPaused] = useState(true);
   const [expiry, setExpiry] = useState("");
+  const [chosenExpiry, setChosenExpiry] = useState<number | null>(null);
   const [expiryError, setExpiryError] = useState("");
+  const expiryInstants = localExpiryInstants(expiry);
+  const now = Date.now();
+  const showExpiryChoice =
+    (expiryInstants?.filter((instant) => instant > now).length ?? 0) > 1 ||
+    chosenExpiry !== null;
+
   return (
     <details className="manual-pause">
       <summary>Ручное управление этой копией</summary>
@@ -50,23 +74,23 @@ export function ManualScheduleActions({
             void submit({ ...target, mode });
             return;
           }
-          const date = new Date(expiry);
-          const millis = date.getTime();
-          if (Number.isNaN(millis)) {
+          if (expiryInstants === null) {
             setExpiryError("Укажите корректные дату и время.");
             return;
           }
-          // Date normalizes nonexistent wall times to after the DST jump.
-          const local = new Date(millis - date.getTimezoneOffset() * 60_000);
-          if (local.toISOString().slice(0, expiry.length) !== expiry) {
+          if (expiryInstants.length === 0) {
             setExpiryError("Этого местного времени нет из-за перевода часов. Выберите другое время.");
             return;
           }
-          if (millis <= Date.now()) {
+          const submittedAt = Date.now();
+          const instant = expiryInstants.find((value) =>
+            value > submittedAt && (chosenExpiry === null || value === chosenExpiry),
+          );
+          if (instant === undefined) {
             setExpiryError("Укажите время в будущем.");
             return;
           }
-          void submit({ ...target, mode, expires_at: date.toISOString() });
+          void submit({ ...target, mode, expires_at: new Date(instant).toISOString() });
         }}
       >
         <fieldset disabled={disabled}>
@@ -98,8 +122,25 @@ export function ManualScheduleActions({
               <input required type="datetime-local" value={expiry}
                 onChange={(event) => {
                   setExpiry(event.currentTarget.value);
+                  setChosenExpiry(null);
                   setExpiryError("");
                 }} />
+            </label>
+          )}
+          {mode === "override" && showExpiryChoice && (
+            <label>
+              Время окончания в повторившийся час
+              <select required value={chosenExpiry ?? ""} onChange={(event) => {
+                setChosenExpiry(Number(event.currentTarget.value));
+                setExpiryError("");
+              }}>
+                <option value="" disabled>Выберите время</option>
+                {expiryInstants?.map((instant, index) => (
+                  <option key={instant} value={instant} disabled={instant <= now}>
+                    {index === 0 ? "Первое, до перевода часов" : "Второе, после перевода часов"}
+                  </option>
+                ))}
+              </select>
             </label>
           )}
           {mode === "override" && expiryError && <p role="alert">{expiryError}</p>}
