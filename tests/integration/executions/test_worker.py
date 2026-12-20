@@ -14,6 +14,7 @@ from app.db import Database
 from app.models import CommandExecution, SyncRule
 from app.reconciliation.service import ReconciliationService
 from app.scheduling.rules import update_rule
+from app.syncthing_adapter import WriteAborted
 from sqlalchemy import insert, select, text
 from sqlalchemy.orm import sessionmaker
 
@@ -27,6 +28,7 @@ class Adapter:
         self.writes = []
         self.on_read = lambda: None
         self.on_write = lambda: None
+        self.on_prepare_write = lambda: None
         self.on_confirm = lambda: None
 
     def read_system(self):
@@ -43,6 +45,12 @@ class Adapter:
         self.on_write()
         self.writes.append((folder_id, paused))
         self.paused = paused
+
+    def set_paused_guarded(self, folder_id, paused, *, can_write):
+        self.on_prepare_write()
+        if not can_write():
+            raise WriteAborted()
+        self.set_paused(folder_id, paused)
 
     def restart_required(self):
         return False
@@ -149,7 +157,14 @@ def test_override_queued_after_rule_scan_does_not_create_second_pending(
 
 
 @pytest.mark.parametrize(
-    "expire", ["after", "during_observation", "before_send", "during_lease_check"]
+    "expire",
+    [
+        "after",
+        "during_observation",
+        "before_send",
+        "during_lease_check",
+        "during_adapter_preflight",
+    ],
 )
 def test_worker_applies_override_then_resumes_schedule(
     worker, client, graph, postgres_engine, expire
@@ -169,6 +184,8 @@ def test_worker_applies_override_then_resumes_schedule(
         adapter.on_confirm = advance_clock
     if expire == "before_send":
         adapter.on_read = advance_clock
+    if expire == "during_adapter_preflight":
+        adapter.on_prepare_write = advance_clock
     if expire == "during_lease_check":
         calls = 0
 
@@ -181,7 +198,7 @@ def test_worker_applies_override_then_resumes_schedule(
         service.ensure_active = check_lease
     service.run_once()
     execution = client.get(f"/api/executions/{execution_id}").json()
-    if expire in {"before_send", "during_lease_check"}:
+    if expire in {"before_send", "during_lease_check", "during_adapter_preflight"}:
         assert adapter.writes == []
         assert execution["status"] == "cancelled" and execution["sent_at"] is None
         assert execution["error_code"] == "override_expired"

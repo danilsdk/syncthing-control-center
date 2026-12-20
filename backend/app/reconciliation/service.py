@@ -20,6 +20,7 @@ from app.contracts.types import ExecutionStatus, mask_to_days, time_to_hhmm
 from app.db import Database
 from app.models import AppUser, CommandExecution, Folder, ManagedNode, SyncRule
 from app.scheduling.engine import calculate_desired_paused
+from app.syncthing_adapter import WriteAborted
 from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
@@ -416,7 +417,7 @@ class ReconciliationService:
         session.commit()
         try:
             return True, self._send(target, lease)
-        except _OverrideExpired:
+        except (_OverrideExpired, WriteAborted):
             row.sent_at = None
             self._complete_without_confirmation(
                 session, row, ExecutionStatus.CANCELLED, "override_expired", self.clock.now_utc()
@@ -429,13 +430,23 @@ class ReconciliationService:
         # adapter resolution and reads, immediately before the external call.
         self.ensure_active()
         lease.ensure_held()
-        if (
-            target.override_expires_at is not None
-            and self.clock.now_utc() >= target.override_expires_at
-        ):
+        expiry = target.override_expires_at
+        if expiry is not None and self.clock.now_utc() >= expiry:
             raise _OverrideExpired
         try:
-            target.adapter.set_paused(target.external_folder_id, target.desired_paused)
+            if expiry is None:
+                target.adapter.set_paused(target.external_folder_id, target.desired_paused)
+            else:
+                write = getattr(target.adapter, "set_paused_guarded", None)
+                if write is None:
+                    return AdapterError(
+                        "write_not_allowed", operation="write", write_outcome="not_applied"
+                    )
+                write(
+                    target.external_folder_id,
+                    target.desired_paused,
+                    can_write=lambda: self.clock.now_utc() < expiry,
+                )
         except AdapterError as error:
             return error
         return None
