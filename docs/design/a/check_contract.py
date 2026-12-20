@@ -63,8 +63,13 @@ def check_execution(value):
         assert value["sent_at"] is None and value["verified_at"] is None
     if value["source"] == "manual":
         assert value["rule_id"] is None and value["rule_version"] is None
-        assert value["rule_snapshot"] is None and value["desired_paused"] is False
+        assert value["rule_snapshot"] is None
+        expiry = value.get("override_expires_at")
+        assert (value.get("manual_mode") == "override") == (expiry is not None)
+        if expiry is not None:
+            assert datetime.fromisoformat(expiry) > datetime.fromisoformat(value["created_at"])
     else:
+        assert value.get("manual_mode") is None and value.get("override_expires_at") is None
         assert value["rule_snapshot"]["version"] == value["rule_version"]
         assert value["rule_snapshot"]["folder_id"] == value["folder_id"]
     for stamp in ["sent_at", "verified_at", "completed_at"]:

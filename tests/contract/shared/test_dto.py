@@ -9,11 +9,16 @@ import pytest
 from app.contracts import WIRE_TYPES
 from app.contracts.dto import (
     Analytics,
+    DisableRuleAndPause,
     FolderParticipant,
     FolderTopology,
+    ManualPause,
+    ManualPauseRequest,
     NodePatch,
+    PauseOverride,
     RuleCreate,
     RulePatch,
+    TemporaryPause,
 )
 from app.contracts.types import days_to_mask, hhmm_to_time, mask_to_days, time_to_hhmm
 from app.main import create_app
@@ -23,7 +28,18 @@ from pydantic import TypeAdapter, ValidationError
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = json.loads((ROOT / "docs/design/a/openapi.json").read_text(encoding="utf-8"))
 EXAMPLES = json.loads((ROOT / "docs/design/a/contract-examples.json").read_text(encoding="utf-8"))
-TYPES = {item.__name__: item for item in (*WIRE_TYPES, FolderParticipant, FolderTopology)}
+TYPES = {
+    item.__name__: item
+    for item in (
+        *WIRE_TYPES,
+        FolderParticipant,
+        FolderTopology,
+        ManualPause,
+        DisableRuleAndPause,
+        TemporaryPause,
+        PauseOverride,
+    )
+}
 
 
 def fixture_value(name):
@@ -116,6 +132,19 @@ def test_topology_operation_matches_the_protected_api_contract():
     assert actual["security"] == [{"adminSession": []}]
 
 
+def test_manual_operation_publishes_the_same_discriminated_request_contract():
+    operation = SPEC["paths"]["/api/executions/manual"]["post"]
+    expected = operation["requestBody"]["content"]["application/json"]["schema"]
+    adapter = TypeAdapter(ManualPauseRequest)
+    actual = adapter.json_schema(ref_template="#/components/schemas/{model}")
+    assert expand(actual, actual["$defs"]) == expand(expected, SPEC["components"]["schemas"])
+    for name in ("manual_pause_requested", "disable_rule_and_resume", "temporary_pause_requested"):
+        input_value = fixture_value(name)
+        assert adapter.dump_python(adapter.validate_python(input_value), mode="json") == input_value
+    with pytest.raises(ValidationError):
+        adapter.validate_python(fixture_value("manual_pause_requested") | {"mode": "invented"})
+
+
 def test_wire_registry_covers_every_published_type():
     assert set(TYPES) == set(SPEC["components"]["schemas"])
 
@@ -188,7 +217,10 @@ def test_a_successful_execution_cannot_hide_incomplete_or_mismatched_evidence(ch
 @pytest.mark.parametrize(
     "name,changes",
     [
-        ("manual_pending", {"desired_paused": True}),
+        ("manual_pending", {"rule_version": 1}),
+        ("manual_pending", {"manual_mode": "override"}),
+        ("override_pause_pending", {"override_expires_at": "2026-10-24T12:00:00Z"}),
+        ("confirmed_configuration", {"manual_mode": "set"}),
         ("cancelled_before_send", {"sent_at": "2026-10-24T12:00:00Z"}),
         ("manual_pending", {"completed_at": "2026-10-24T12:00:00Z"}),
         ("unknown_after_send", {"error_code": None}),
