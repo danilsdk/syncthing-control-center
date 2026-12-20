@@ -1,8 +1,9 @@
-"""Opt-in B14 pilot on the two owned, loopback-only A1 Syncthing instances."""
+"""Explicit B14 pilot on the two owned, loopback-only A1 Syncthing instances."""
 
 import os
 import secrets
 import time
+import warnings
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -33,7 +34,15 @@ def bench_nodes(monkeypatch):
 
     with bench.operation_lock():
         assert not any(bench.owned(node) for node in bench.read_state()["nodes"])
-        state = bench.start()
+        # A1 transfers process ownership to its runtime state before releasing the Popen handles.
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message=r"subprocess \d+ is still running",
+                category=ResourceWarning,
+                module="subprocess",
+            )
+            state = bench.start()
         try:
             yield bench, state["nodes"]
         finally:

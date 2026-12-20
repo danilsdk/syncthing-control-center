@@ -93,23 +93,20 @@ def main() -> int:
             database="scc_a03_tests",
         ).render_as_string(hide_password=False)
         env["SCC_TEST_PRIVATE_CLUSTER"] = "a03-private-cluster"
+        pytest = [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            "backend/pyproject.toml",
+            "-q",
+            "-o",
+            f"cache_dir={directory / 'pytest-cache'}",
+        ]
+        run(pytest + ["tests/unit/reconciliation", "tests/integration/executions"], timeout=180)
         if args.live_manual:
             env["SCC_TEST_LIVE_MANUAL"] = "1"
-        run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-c",
-                "backend/pyproject.toml",
-                "tests/unit/reconciliation",
-                "tests/integration/executions",
-                "-q",
-                "-o",
-                f"cache_dir={directory / 'pytest-cache'}",
-            ],
-            timeout=180,
-        )
+            run(pytest + ["tests/integration/executions/live_manual.py"], timeout=180)
     finally:
         if (data / "postmaster.pid").exists():
             run([pg_ctl, "-D", data, "-w", "-t", "30", "-m", "fast", "stop"])
