@@ -291,6 +291,40 @@ def test_registry_refresh_invalidates_topology_and_recovers_runtime_before_colle
     assert seen.mode == "sendonly"
 
 
+def test_registry_timeout_hides_last_known_queue_before_collection(realm):
+    root = realm.observe("a", "ab")
+    peer = realm.observe("b", "ab")
+    previous = realm.topology("a", root)[1][DEVICES["b"]]
+    assert (previous.runtime_state, previous.need_bytes, previous.pull_errors) == ("idle", 0, 0)
+    assert previous.runtime_error_code is None
+
+    realm.clock.current += timedelta(seconds=31)
+    source = realm.adapter("b", "ab", runtime_error="timeout")
+    create_administrator(realm.database, "a12-admin", "only-for-private-test-1234")
+    with TestClient(
+        create_app(realm.settings, database=realm.database, clock=realm.clock, adapters=source),
+        base_url=ORIGIN,
+    ) as client:
+        login(client)
+        response = client.get(f"/api/nodes/{realm.nodes['b']}/folders")
+        assert response.status_code == 200
+        (observed,) = response.json()["items"]
+        assert observed["id"] == str(peer) and observed["need_bytes"] == 0
+
+        refreshed = realm.topology("a", root)[1][DEVICES["b"]]
+        assert refreshed.folder_id == peer and refreshed.relationship == "incomplete"
+        assert refreshed.config_observed_at == realm.clock.now_utc()
+        assert refreshed.runtime_observed_at == previous.runtime_observed_at
+        assert refreshed.runtime_state is refreshed.need_bytes is refreshed.pull_errors is None
+        assert refreshed.runtime_error_code is None
+
+    realm.clock.current += timedelta(seconds=1)
+    assert realm.observe("b", "ab", runtime_error="timeout") == peer
+    seen = realm.topology("a", root)[1][DEVICES["b"]]
+    assert seen.runtime_state is seen.need_bytes is seen.pull_errors is None
+    assert seen.runtime_error_code == "timeout"
+
+
 @pytest.mark.parametrize("enabled", [False, True])
 def test_files_availability_matches_the_enabled_profile_and_exact_copy(realm, tmp_path, enabled):
     realm.settings.connections["demo-a"] = realm.settings.connections["a"]

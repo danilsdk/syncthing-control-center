@@ -33,13 +33,9 @@ class Member:
         return set(self.folder.topology_device_ids or ()) - {self.node.syncthing_device_id}
 
 
-def _superseded(folder: Folder) -> bool:
-    # The registry can refresh ordinary folder fields without writing topology.
-    return (
-        folder.config_observed_at is not None
-        and folder.topology_observed_at is not None
-        and folder.config_observed_at > folder.topology_observed_at
-    )
+def _topology_covers_config(folder: Folder) -> bool:
+    config_at, topology_at = folder.config_observed_at, folder.topology_observed_at
+    return config_at is None or (topology_at is not None and topology_at >= config_at)
 
 
 def _member(
@@ -68,7 +64,7 @@ def _member(
         present
         and folder.topology_device_ids is not None
         and not stale(folder.topology_observed_at, now, threshold)
-        and not _superseded(folder)
+        and _topology_covers_config(folder)
     )
     resume_allowed = (
         present
@@ -132,6 +128,11 @@ def _participant(
         and folder.present
         and runtime_error is None
         and not stale(folder.runtime_observed_at, now, threshold)
+        # A registry refresh can advance config while its runtime read fails.
+        and (
+            _topology_covers_config(folder)
+            or folder.runtime_observed_at >= folder.config_observed_at
+        )
     )
     allowed = (
         ("resume",)
@@ -144,7 +145,7 @@ def _participant(
         node_id=node.id if node else None,
         folder_id=folder.id if folder else None,
         display_name=node.display_name if node else None,
-        mode=folder.topology_mode if folder and not _superseded(folder) else None,
+        mode=folder.topology_mode if folder and _topology_covers_config(folder) else None,
         present=folder.present if folder else None,
         api_status=member.status if member else None,
         topology_observed_at=observed_at,
