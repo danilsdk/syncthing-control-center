@@ -9,8 +9,9 @@ from uuid import uuid4
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from app.config import Settings
-from app.db import Database, DatabaseNotReady
+from app.db import MIGRATIONS_DIRECTORY, Database, DatabaseNotReady
 from app.main import create_app
 from app.models import (
     AppUser,
@@ -148,7 +149,8 @@ def test_migration_roundtrip_and_metadata_agree(pg):
         migrate(connection)
         migrate(connection)  # Reapplying head is a no-op.
         context = MigrationContext.configure(connection, opts={"compare_server_default": True})
-        assert context.get_current_revision() == "a101_stream_anchor"
+        head = ScriptDirectory(str(MIGRATIONS_DIRECTORY)).get_current_head()
+        assert head is not None and context.get_current_revision() == head
         assert compare_metadata(context, Base.metadata) == []
 
 
