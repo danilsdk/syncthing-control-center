@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Devices } from "./devices";
 import { MockProvider } from "./mock";
 import { ApiProvider, isProviderError } from "./provider";
 import type { Folder, Provider, Session } from "./types";
@@ -179,6 +180,7 @@ export default function App() {
       );
     if (session && route.section === "login") {
       const next = route.query.get("next") ?? "/overview";
+      if (next === "/devices") return navigate(next, { replace: true });
       navigate(
         /^\/(overview|folders|files|rules|history|analytics)([/?]|$)/.test(next)
           ? next
@@ -312,6 +314,7 @@ function Workspace({
   const data = {
     provider,
     nodes: nodes.data ?? [],
+    nodesReady: !!nodes.data,
     folders: folderItems,
     fileFolderId,
     rules: rules.data,
@@ -405,7 +408,7 @@ function WorkspaceScreen({
   foldersReady,
 }: {
   route: ReturnType<typeof useRoute>;
-  data: import("./folders").WorkspaceData;
+  data: import("./folders").WorkspaceData & { nodesReady: boolean };
   foldersReady: boolean;
 }) {
   const missing = (
@@ -415,6 +418,13 @@ function WorkspaceScreen({
   );
   if (route.path.split("/").length > 4) return missing;
   switch (route.section) {
+    case "devices":
+      if (!data.nodesReady) return null;
+      return route.id ? (
+        missing
+      ) : (
+        <Devices {...data} foldersReady={foldersReady} />
+      );
     case "overview":
       return route.id ? missing : <Overview {...data} />;
     case "files":

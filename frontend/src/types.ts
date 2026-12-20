@@ -20,7 +20,16 @@ export interface Session {
   expires_at: string;
 }
 
+export interface Connection {
+  connection_ref: string;
+  display_name: string;
+  allow_commands?: boolean;
+}
+
+export type NodeChange = { display_name: string } | { enabled: boolean };
+
 export interface Node {
+  allow_commands?: boolean;
   id: string;
   display_name: string;
   enabled: boolean;
@@ -143,6 +152,13 @@ export interface Provider {
   login(login: string, password: string): Promise<Session>;
   logout(): Promise<void>;
   listNodes(): Promise<Node[]>;
+  listConnections(): Promise<Connection[]>;
+  registerNode(reference: string, name: string): Promise<Node>;
+  changeNode(id: string, change: NodeChange): Promise<Node>;
+  listPeerIds(
+    folders: Pick<Folder, "node_id" | "id">[],
+    signal?: AbortSignal,
+  ): Promise<string[]>;
   listFolders(nodeId: string): Promise<Folder[]>;
   listRules(): Promise<Rule[]>;
   createRule(input: RuleInput): Promise<Rule>;

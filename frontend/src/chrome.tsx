@@ -3,6 +3,7 @@ import { Icon } from "./icons";
 import { PageLink } from "./navigation";
 const items = [
   ["overview", "Обзор", "home"],
+  ["devices", "Устройства", "server"],
   ["folders", "Папки", "folder"],
   ["files", "Файлы", "docs"],
   ["rules", "Правила", "calendar"],

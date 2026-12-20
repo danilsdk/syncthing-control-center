@@ -1,5 +1,7 @@
 import type {
   AnalyticsSummary,
+  Connection,
+  NodeChange,
   AnalyticsQuery,
   EventQuery,
   Execution,
@@ -51,6 +53,19 @@ const messages: Record<string, string> = {
   version_conflict: "Правило уже изменено. Перечитайте данные перед повтором.",
   active_rule_conflict: "У папки уже есть активное правило.",
   operation_in_progress: "Для этой папки уже выполняется операция.",
+  connection_not_allowed: "Подключение больше недоступно. Обновите список.",
+  connection_already_registered:
+    "Устройство уже зарегистрировано. Проверьте список устройств, включая отключённые.",
+  upstream_timeout:
+    "Устройство не ответило вовремя. Проверьте связь и повторите попытку.",
+  upstream_unreachable:
+    "Устройство недоступно. Проверьте сеть и запуск Syncthing.",
+  upstream_auth_error:
+    "Syncthing отклонил подключение. Проверьте доступ на сервере.",
+  upstream_invalid_response:
+    "Не удалось проверить устройство. Сверьте Device ID и настройки подключения на сервере.",
+  identity_mismatch:
+    "Идентификатор устройства изменился. Сверьте Device ID на сервере.",
   node_disabled: "Узел отключён от управления.",
   invalid_timezone: "Укажите существующий часовой пояс IANA.",
   invalid_window: "Начало и конец окна должны различаться.",
@@ -185,6 +200,59 @@ export class ApiProvider implements Provider {
   }
   listFolders(nodeId: string) {
     return this.all<Folder>(`/api/nodes/${encodeURIComponent(nodeId)}/folders`);
+  }
+  listConnections() {
+    return this.all<Connection>("/api/connections");
+  }
+  registerNode(reference: string, name: string) {
+    return this.request<Node>("/api/nodes", {
+      method: "POST",
+      body: JSON.stringify({ connection_ref: reference, display_name: name }),
+    });
+  }
+  changeNode(id: string, change: NodeChange) {
+    return this.request<Node>(`/api/nodes/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(change),
+    });
+  }
+  async listPeerIds(
+    folders: Pick<Folder, "node_id" | "id">[],
+    signal?: AbortSignal,
+  ) {
+    const ids = new Set<string>();
+    for (const folder of folders) {
+      if (signal?.aborted) break;
+      const node = encodeURIComponent(folder.node_id);
+      const id = encodeURIComponent(folder.id);
+      try {
+        const { participants } = await this.request<{
+          participants: {
+            relationship: string;
+            node_id: string | null;
+            folder_id: string | null;
+            device_id: string | null;
+            is_stale: boolean;
+          }[];
+        }>(`/api/topology/nodes/${node}/folders/${id}`);
+        // A12 marks unregistered peers as stale. Check the source copy instead.
+        const anchor = participants.find((p) => p.relationship === "anchor");
+        if (
+          anchor?.node_id !== folder.node_id ||
+          anchor.folder_id !== folder.id ||
+          anchor.is_stale !== false
+        )
+          continue;
+        for (const peer of participants) {
+          if (peer.node_id === null && peer.device_id) ids.add(peer.device_id);
+        }
+      } catch (e) {
+        if (!isProviderError(e) || e.status !== 404) throw e;
+        // A folder may disappear between reads. A11 alone has no topology route.
+        if (e.code !== "folder_not_found") break;
+      }
+    }
+    return [...ids];
   }
   listRules() {
     return this.all<Rule>("/api/rules");
