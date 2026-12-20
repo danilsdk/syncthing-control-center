@@ -585,7 +585,7 @@
         ]
       }
     },
-    "/api/nodes/{node_id}/folders/{folder_id}/topology": {
+    "/api/topology/nodes/{node_id}/folders/{folder_id}": {
       "get": {
         "summary": "Folder Topology",
         "operationId": "read_folder_topology",

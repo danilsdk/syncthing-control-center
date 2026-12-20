@@ -11,7 +11,7 @@ router = APIRouter()
 
 
 @router.get(
-    "/nodes/{node_id}/folders/{folder_id}/topology",
+    "/topology/nodes/{node_id}/folders/{folder_id}",
     response_model=dto.FolderTopology,
     operation_id="read_folder_topology",
     responses={code: {"model": dto.Error} for code in (401, 404, 422, 503)},

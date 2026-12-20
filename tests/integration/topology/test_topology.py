@@ -226,7 +226,7 @@ def test_api_is_private_and_validates_the_uuid_pair(realm):
     with TestClient(
         create_app(realm.settings, database=realm.database, clock=realm.clock), base_url=ORIGIN
     ) as client:
-        route = f"/api/nodes/{realm.nodes['a']}/folders/{root}/topology"
+        route = f"/api/topology/nodes/{realm.nodes['a']}/folders/{root}"
         assert client.get(route).status_code == 401
         auth = client.post(
             "/api/auth/login",

@@ -96,7 +96,7 @@ API не принимает произвольные адреса и не сле
 | GET, POST `/api/nodes` | Список / Node, 201 после проверки подключения | A2 |
 | GET, PATCH `/api/nodes/{node_id}` | Чтение / изменение имени и enabled | A2 |
 | GET `/api/nodes/{node_id}/folders` | Папки данного экземпляра | A2 |
-| GET `/api/nodes/{node_id}/folders/{folder_id}/topology` | Копии общей папки и достоверность связей | A12 |
+| GET `/api/topology/nodes/{node_id}/folders/{folder_id}` | Копии общей папки и достоверность связей | A12 |
 | GET, POST `/api/rules` | Список / Rule, 201 | B1 |
 | GET, PATCH, DELETE `/api/rules/{rule_id}` | Чтение / Rule / 204 | B1 |
 | GET `/api/executions`, GET `/api/executions/{execution_id}` | История / Execution | B2 |

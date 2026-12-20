@@ -16,6 +16,7 @@ from app.contracts.dto import (
     RulePatch,
 )
 from app.contracts.types import days_to_mask, hhmm_to_time, mask_to_days, time_to_hhmm
+from app.main import create_app
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import TypeAdapter, ValidationError
 
@@ -106,6 +107,13 @@ def test_wire_shapes_match_the_openapi_schema(name):
     assert expand(actual, actual.get("$defs", {})) == expand(
         expected, SPEC["components"]["schemas"]
     )
+
+
+def test_topology_operation_matches_the_protected_api_contract():
+    path = "/api/topology/nodes/{node_id}/folders/{folder_id}"
+    actual = create_app().openapi()["paths"][path]["get"]
+    assert actual == SPEC["paths"][path]["get"]
+    assert actual["security"] == [{"adminSession": []}]
 
 
 def test_wire_registry_covers_every_published_type():
