@@ -393,6 +393,60 @@ test("resume remains pending until a separate GET confirms it", async ({
     timeout: 8000,
   });
 });
+
+test("manual override retries the same intent and waits for separate evidence", async ({ page }) => {
+  const state = await backend(page);
+  state.rules = [{ ...rule }];
+  const posted: Record<string, unknown>[] = [];
+  const confirmed = Promise.withResolvers<void>();
+  const current = "2026-10-29T10:00:00Z";
+  await page.clock.setFixedTime(new Date(current));
+  state.sessionNow = () => Date.parse(current);
+
+  await page.route("**/api/executions/manual", async (route) => {
+    const body = route.request().postDataJSON();
+    posted.push(body);
+    if (posted.length === 1) {
+      return route.fulfill({ json: { error: { code: "service_unavailable" } }, status: 503 });
+    }
+    return route.fulfill({
+      status: 202,
+      json: {
+        ...execution, desired_paused: false, manual_mode: "override",
+        override_expires_at: body.expires_at,
+      },
+    });
+  });
+  await page.route("**/api/executions/" + execution.id, async (route) => {
+    await confirmed.promise;
+    await route.fulfill({
+      json: {
+        ...execution, desired_paused: false, status: "applied",
+        manual_mode: "override", override_expires_at: posted.at(-1)?.expires_at,
+        observed_paused: false, restart_required: false, verified_at: current,
+        completed_at: current,
+      },
+    });
+  });
+  await page.goto("/#/folders/" + folderId);
+  await page.getByText("Ручное управление этой копией").click();
+  await page.getByLabel("Цель для этой копии").selectOption("resume");
+  await page.getByLabel("Окончание исключения по местному времени").fill("2026-11-02T18:00");
+  const submit = page.getByRole("button", { name: "Отправить запрос", exact: true });
+  await submit.click();
+  await expect(page.getByRole("alert")).toContainText("Сервер временно недоступен");
+  await submit.click();
+  const result = page.getByRole("status", { name: "Результат команды" });
+  await expect(result).toContainText("Ожидает подтверждения");
+  expect(posted).toHaveLength(2);
+  expect(posted[0]).toEqual(posted[1]);
+  expect(posted[1]).toMatchObject({
+    folder_id: folderId, rule_id: ruleId, expected_version: 1,
+    desired_paused: false, mode: "override", expires_at: expect.stringMatching(/Z$/),
+  });
+  confirmed.resolve();
+  await expect(result).toContainText("Подтверждено");
+});
 test("a new pause after navigation gets a new resume attempt", async ({
   page,
 }) => {

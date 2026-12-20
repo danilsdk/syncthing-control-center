@@ -1,29 +1,40 @@
-"""Protected history and manual-resume endpoints for command executions."""
+"""Protected history and manual commands for specific folder copies."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy import func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
-from app.api.auth import require_admin
-from app.api.dependencies import get_folder_locks, get_session
-from app.contracts.dto import Execution, ExecutionPage, Resume, User
+from app.api.auth import CSRF_PARAMETER, ORIGIN_PARAMETER, require_admin
+from app.api.dependencies import get_clock, get_folder_locks, get_session
+from app.config import Settings
+from app.contracts.dto import (
+    Error,
+    Execution,
+    ExecutionPage,
+    ManualPause,
+    ManualPauseRequest,
+    Resume,
+    User,
+)
 from app.contracts.errors import AppError
+from app.contracts.interfaces import Clock
 from app.contracts.locks import AdvisoryLocks
 from app.contracts.types import ExecutionStatus, UtcDateTime
-from app.models import CommandExecution, Folder, ManagedNode, SyncRule
+from app.models import AppUser, CommandExecution, Folder, ManagedNode, SyncRule
 from app.reconciliation.service import execution_to_dto
 
 router = APIRouter(prefix="/executions", tags=["executions"])
 SessionDep = Annotated[Session, Depends(get_session)]
 LocksDep = Annotated[AdvisoryLocks, Depends(get_folder_locks)]
 AdminDep = Annotated[User, Depends(require_admin)]
+ClockDep = Annotated[Clock, Depends(get_clock)]
 FromParam = Annotated[UtcDateTime | None, Query(alias="from")]
 
 
@@ -85,30 +96,58 @@ def list_executions(
     )
 
 
-@router.post("/resume", response_model=Execution, status_code=status.HTTP_202_ACCEPTED)
-def resume_folder(
-    data: Resume,
-    response: Response,
-    admin: AdminDep,
-    locks: LocksDep,
-) -> Execution:
-    """Create an idempotent resume intent; the singleton worker sends it later."""
+def _find_manual(session: Session, data: ManualPauseRequest, admin_id: UUID):
+    row = session.scalar(
+        select(CommandExecution).where(
+            CommandExecution.requested_by == admin_id,
+            CommandExecution.idempotency_key == data.idempotency_key,
+        )
+    )
+    if row is not None and not row.matches_manual(data):
+        raise AppError(409, "idempotency_conflict", "Idempotency key belongs to another intent")
+    return row
 
+
+def _advance_manual_rule(session: Session, data: ManualPauseRequest, now: datetime) -> None:
+    if data.mode == "set":
+        active = session.scalar(
+            select(SyncRule.id).where(
+                SyncRule.folder_id == data.folder_id, SyncRule.enabled.is_(True)
+            )
+        )
+        if active is not None:
+            raise AppError(409, "operation_in_progress", "An active rule controls this folder")
+        return
+    rule = session.get(SyncRule, data.rule_id)
+    if rule is None or rule.folder_id != data.folder_id:
+        raise _not_found("rule_not_found", "Rule was not found on this folder")
+    if rule.version != data.expected_version:
+        raise AppError(409, "version_conflict", "Rule version is stale")
+    if not rule.enabled:
+        raise AppError(409, "rule_disabled", "Rule is disabled")
+    if data.mode == "override" and data.expires_at <= now:
+        raise AppError(422, "invalid_expiry", "Override expiry must be in the future")
+    if session.scalar(SyncRule.advance_for_manual(data)) is None:
+        raise AppError(409, "version_conflict", "Rule changed before the intent was accepted")
+
+
+def _queue_manual(
+    data: ManualPauseRequest,
+    response: Response,
+    admin: User,
+    locks: AdvisoryLocks,
+    clock: Clock,
+    settings: Settings,
+    *,
+    legacy: bool = False,
+) -> Execution:
     with locks.folder(data.folder_id) as lease:
         with lease.session() as session:
-            existing = session.scalar(
-                select(CommandExecution).where(
-                    CommandExecution.requested_by == admin.id,
-                    CommandExecution.idempotency_key == data.idempotency_key,
-                )
-            )
+            account = session.get(AppUser, admin.id)
+            if account is None or not account.is_active:
+                raise AppError(401, "unauthenticated", "Authentication required")
+            existing = _find_manual(session, data, admin.id)
             if existing is not None:
-                if existing.folder_id != data.folder_id:
-                    raise AppError(
-                        409,
-                        "idempotency_conflict",
-                        "Idempotency key belongs to another folder",
-                    )
                 response.status_code = status.HTTP_200_OK
                 return execution_to_dto(existing)
             folder = session.get(Folder, data.folder_id)
@@ -119,13 +158,9 @@ def resume_folder(
                 raise _not_found("node_not_found", "Node was not found")
             if not node.enabled:
                 raise AppError(409, "node_disabled", "The node is disabled")
-            active = session.scalar(
-                select(SyncRule.id).where(
-                    SyncRule.folder_id == data.folder_id, SyncRule.enabled.is_(True)
-                )
-            )
-            if active is not None:
-                raise AppError(409, "operation_in_progress", "An active rule controls this folder")
+            connection = settings.connections.get(node.connection_ref)
+            if connection is None or not connection.allow_commands:
+                raise AppError(403, "commands_disabled", "Commands are disabled for this node")
             pending = session.scalar(
                 select(CommandExecution.id).where(
                     CommandExecution.folder_id == data.folder_id,
@@ -134,30 +169,62 @@ def resume_folder(
             )
             if pending is not None:
                 raise AppError(409, "operation_in_progress", "A command is already pending")
-            row = CommandExecution(
-                id=uuid4(),
-                node_id=node.id,
-                folder_id=folder.id,
-                source="manual",
-                requested_by=admin.id,
-                idempotency_key=data.idempotency_key,
-                desired_paused=False,
-                status=ExecutionStatus.PENDING,
-                created_at=datetime.now(UTC),
-            )
+            now = clock.now_utc()
+            _advance_manual_rule(session, data, now)
+            row = CommandExecution.pending_manual(data, node_id=node.id, user_id=admin.id, now=now)
+            if legacy:
+                row.manual_mode = None
             session.add(row)
             try:
                 session.flush()
-                session.refresh(row)
                 result = execution_to_dto(row)
                 session.commit()
-            except IntegrityError:
+            except IntegrityError as error:
                 session.rollback()
-                raise AppError(
-                    409, "idempotency_conflict", "Idempotency key was already used"
-                ) from None
-            response.status_code = status.HTTP_202_ACCEPTED
+                constraint = getattr(getattr(error.orig, "diag", None), "constraint_name", None)
+                if constraint != "uq_command_executions_manual_key":
+                    raise
+                existing = _find_manual(session, data, admin.id)
+                if existing is None:
+                    raise
+                response.status_code = status.HTTP_200_OK
+                return execution_to_dto(existing)
             return result
+
+
+@router.post(
+    "/manual",
+    operation_id="create_manual_execution",
+    openapi_extra={"parameters": [ORIGIN_PARAMETER, CSRF_PARAMETER]},
+    response_model=Execution,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={200: {"model": Execution}}
+    | {code: {"model": Error} for code in (401, 403, 404, 409, 422, 503)},
+)
+def request_manual(
+    data: ManualPauseRequest,
+    request: Request,
+    response: Response,
+    admin: AdminDep,
+    locks: LocksDep,
+    clock: ClockDep,
+) -> Execution:
+    return _queue_manual(data, response, admin, locks, clock, request.app.state.settings)
+
+
+@router.post("/resume", response_model=Execution, status_code=status.HTTP_202_ACCEPTED)
+def resume_folder(
+    data: Resume,
+    request: Request,
+    response: Response,
+    admin: AdminDep,
+    locks: LocksDep,
+    clock: ClockDep,
+) -> Execution:
+    command = ManualPause(mode="set", desired_paused=False, **data.model_dump())
+    return _queue_manual(
+        command, response, admin, locks, clock, request.app.state.settings, legacy=True
+    ).model_copy(update={"manual_mode": None})
 
 
 @router.get("/{execution_id}", response_model=Execution)

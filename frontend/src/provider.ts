@@ -8,6 +8,7 @@ import type {
   ExecutionQuery,
   Folder,
   FolderTopology,
+  ManualPause,
   TopologySource,
   Node,
   Page,
@@ -69,6 +70,9 @@ const messages: Record<string, string> = {
   identity_mismatch:
     "Идентификатор устройства изменился. Сверьте Device ID на сервере.",
   node_disabled: "Узел отключён от управления.",
+  commands_disabled: "Для этого узла доступно только наблюдение.",
+  invalid_expiry: "Укажите время окончания в будущем.",
+  rule_disabled: "Правило уже выключено. Обновите данные.",
   invalid_timezone: "Укажите существующий часовой пояс IANA.",
   invalid_window: "Начало и конец окна должны различаться.",
   invalid_period: "Начало периода должно быть раньше конца.",
@@ -79,6 +83,7 @@ const messages: Record<string, string> = {
 class ApiSession {
   csrfToken: string | null = null;
   readonly resumeKeys = new Map<string, string>();
+  readonly manualKeys = new Map<string, string>();
 }
 
 export class ApiProvider implements Provider {
@@ -118,6 +123,7 @@ export class ApiProvider implements Provider {
         if (response.status === 401) {
           this.session.csrfToken = null;
           this.session.resumeKeys.clear();
+          this.session.manualKeys.clear();
         }
         const code = payload?.error?.code ?? "request_failed";
         const fallback =
@@ -163,6 +169,7 @@ export class ApiProvider implements Provider {
     await this.request<void>("/api/auth/logout", { method: "POST" });
     this.session.csrfToken = null;
     this.session.resumeKeys.clear();
+    this.session.manualKeys.clear();
   }
   private async all<T>(path: string): Promise<T[]> {
     const items: T[] = [];
@@ -363,6 +370,36 @@ export class ApiProvider implements Provider {
     if (query.source) params.set("source", query.source);
     return this.request<AnalyticsSummary>(`/api/analytics/summary?${params}`);
   }
+  async requestManual(command: ManualPause) {
+    const identity = JSON.stringify([
+      command.folder_id,
+      command.mode,
+      command.desired_paused,
+      command.mode !== "set" && command.rule_id,
+      command.mode !== "set" && command.expected_version,
+      command.mode === "override" && command.expires_at,
+    ]);
+    const keys = this.session.manualKeys;
+    const key = keys.get(identity) ?? crypto.randomUUID();
+    keys.set(identity, key);
+    const attempt = await this.request<Execution>("/api/executions/manual", {
+      method: "POST",
+      body: JSON.stringify({ ...command, idempotency_key: key }),
+    });
+    if (
+      !attempt.id ||
+      attempt.folder_id !== command.folder_id ||
+      attempt.desired_paused !== command.desired_paused ||
+      (attempt.manual_mode ?? "set") !== command.mode ||
+      (command.mode === "override" &&
+        Date.parse(attempt.override_expires_at ?? "") !== Date.parse(command.expires_at))
+    ) {
+      throw new ProviderError("Не удалось сверить принятую команду.", "invalid_response");
+    }
+    if (keys.get(identity) === key) keys.delete(identity);
+    return attempt;
+  }
+
   async resume(folderId: string) {
     const key = this.session.resumeKeys.get(folderId) ?? crypto.randomUUID();
     this.session.resumeKeys.set(folderId, key);

@@ -1,0 +1,30 @@
+.manual-pause {
+  margin-block: 12px;
+}
+
+.manual-pause summary {
+  cursor: pointer;
+}
+
+.manual-pause fieldset {
+  border: 0;
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 0;
+  min-inline-size: 0;
+  padding: 0;
+}
+
+.manual-pause label {
+  display: grid;
+  gap: 4px;
+}
+
+.manual-pause :is(input, select) {
+  width: 100%;
+  min-inline-size: 0;
+}
+
+.manual-pause button {
+  justify-self: start;
+}

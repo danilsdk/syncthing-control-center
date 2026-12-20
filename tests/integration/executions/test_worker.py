@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 from app.config import Settings
 from app.contracts.dto import RulePatch
+from app.contracts.interfaces import AdapterError
 from app.contracts.locks import AdvisoryLocks, LockBusy, LockLost
 from app.db import Database
 from app.models import CommandExecution, SyncRule
@@ -101,6 +102,83 @@ def add_rule(engine, graph):
             )
         )
     return identifier
+
+
+@pytest.mark.parametrize("expire", ["after", "during_observation", "before_send"])
+def test_worker_applies_override_then_resumes_schedule(
+    worker, client, graph, postgres_engine, expire
+):
+    service, adapter, _locks = worker
+    rule_id = add_rule(postgres_engine, graph)
+    end = NOW + timedelta(seconds=1)
+    accepted = client.post(
+        "/api/executions/manual",
+        json={
+            "folder_id": str(graph[2]),
+            "rule_id": str(rule_id),
+            "expected_version": 1,
+            "idempotency_key": str(uuid4()),
+            "mode": "override",
+            "desired_paused": True,
+            "expires_at": end.isoformat().replace("+00:00", "Z"),
+        },
+    )
+    assert accepted.status_code == 202, accepted.text
+    adapter.paused = False
+    instant = [NOW]
+    service.clock = SimpleNamespace(now_utc=lambda: instant[0])
+
+    def advance_clock():
+        instant[0] = end
+
+    if expire == "during_observation":
+        adapter.on_confirm = advance_clock
+    if expire == "before_send":
+        adapter.on_read = advance_clock
+    service.run_once()
+    execution = client.get(f"/api/executions/{accepted.json()['id']}").json()
+    if expire == "before_send":
+        assert adapter.writes == []
+        assert execution["status"] == "cancelled" and execution["sent_at"] is None
+        assert execution["error_code"] == "override_expired"
+    else:
+        if expire == "after":
+            assert adapter.writes == [("shared", True)]
+            assert execution["status"] == "applied"
+            instant[0] = end
+            service.run_once()
+        else:
+            assert execution["status"] == "unknown"
+            assert execution["error_code"] == "override_expired"
+            assert datetime.fromisoformat(execution["verified_at"]) == end
+        assert adapter.writes == [("shared", True), ("shared", False)]
+
+
+def test_lost_write_response_uses_separate_observation_without_replaying(worker, client, graph):
+    service, adapter, _locks = worker
+    adapter.paused = False
+    accepted = client.post(
+        "/api/executions/manual",
+        json={
+            "folder_id": str(graph[2]),
+            "idempotency_key": str(uuid4()),
+            "mode": "set",
+            "desired_paused": True,
+        },
+    )
+    assert accepted.status_code == 202, accepted.text
+    write = adapter.set_paused
+
+    def lose_response(folder_id, desired):
+        write(folder_id, desired)
+        raise AdapterError("timeout", operation="write", write_outcome="unknown")
+
+    adapter.set_paused = lose_response
+    assert service.run_once() == 1
+    assert service.run_once() == 0
+    execution = client.get(f"/api/executions/{accepted.json()['id']}").json()
+    assert execution["status"] == "applied" and execution["verified_at"] is not None
+    assert adapter.writes == [("shared", True)]
 
 
 @pytest.mark.parametrize("paused", [False, True])

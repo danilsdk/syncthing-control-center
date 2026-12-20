@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Folder, Node, Rule, Provider, Execution } from "./types";
+import type { Folder, Node, Rule, Provider, Execution, ManualPause } from "./types";
 import {
   Badge,
   ErrorNotice,
@@ -32,6 +32,7 @@ import {
 import { Icon } from "./icons";
 import { desired, dayNames } from "./overview";
 import { FolderMap, copyHistory } from "./topology";
+import { ManualScheduleActions, OverrideStatus } from "./manual/pause";
 
 export type WorkspaceData = {
   folders: Folder[];
@@ -353,6 +354,7 @@ export function FolderDetail({
     [busy, setBusy] = useState(false),
     [attempt, setAttempt] = useState<Execution | null>(null),
     [poll, setPoll] = useState(0);
+  const requestInFlight = useRef(false);
   const { node_id, id, syncthing_folder_id } = f;
   const loadTopology = useCallback(
     () => provider.getTopology({ node_id, id, syncthing_folder_id }),
@@ -373,14 +375,12 @@ export function FolderDetail({
         is_stale: anchor.is_stale || anchor.api_status !== "ok",
       }
     : f;
-  const fresh = isFresh(observed, n),
-    canResume =
-      ready &&
-      !!rules &&
-      fresh &&
-      n?.allow_commands === true &&
-      !topology.loading &&
-      isFresh(f, n) &&
+  const fresh = isFresh(observed, n);
+  const canControl =
+    ready && !!rules && fresh && n?.allow_commands === true &&
+    !topology.loading && isFresh(f, n) && anchor?.present === true;
+  const canResume =
+      canControl &&
       anchor?.actual_paused === true &&
       anchor.allowed_actions?.includes("resume") &&
       !r &&
@@ -415,20 +415,26 @@ export function FolderDetail({
       clearTimeout(timer);
     };
   }, [attempt, provider, onFailure, onRefresh, poll, node_id, id]);
-  async function resume() {
-    if (!canResume || busy) return;
+  async function runManual(action: () => Promise<Execution> | Promise<Rule>) {
+    if (!canControl || requestInFlight.current || attempt?.status === "pending") return;
+    requestInFlight.current = true;
     setBusy(true);
     setError("");
     try {
-      const a = await provider.resume(f.id);
-      if (a.node_id !== node_id || a.folder_id !== id)
-        throw new Error("Ответ относится к другой копии папки.");
-      setAttempt({ ...a, status: "pending", verified_at: null });
+      const a = await action();
+      if ("status" in a) {
+        if (a.node_id !== node_id || a.folder_id !== id)
+          throw new Error("Ответ относится к другой копии папки.");
+        setAttempt({ ...a, status: "pending", verified_at: null });
+      } else {
+        setAttempt(null);
+      }
       onRefresh();
     } catch (e) {
       onFailure(e);
       setError(e instanceof Error ? e.message : "Запрос не подтверждён.");
     } finally {
+      requestInFlight.current = false;
       setBusy(false);
     }
   }
@@ -521,9 +527,17 @@ export function FolderDetail({
             <button
               className="btn primary"
               disabled={busy || attempt?.status === "pending"}
-              onClick={resume}
+              onClick={() => void runManual(() => provider.resume(f.id))}
             >
               Возобновить
+            </button>
+          ) : canControl && !r && !f.active_rule_id && observed.actual_paused === false ? (
+            <button type="button" className="btn primary"
+              disabled={busy || attempt?.status === "pending"}
+              onClick={() => void runManual(() => provider.requestManual({
+                folder_id: id, mode: "set", desired_paused: true,
+              }))}>
+              Поставить на паузу
             </button>
           ) : (
             <p className="hint">
@@ -532,7 +546,7 @@ export function FolderDetail({
                 : !n?.allow_commands
                   ? "Для этого узла доступно только наблюдение."
                   : r
-                    ? "Для ручного возобновления отключите расписание."
+                    ? "Действующее расписание показано в соседней панели."
                     : observed.actual_paused
                       ? "Возобновление сейчас недоступно."
                       : "Возобновление не требуется."}
@@ -559,6 +573,16 @@ export function FolderDetail({
                   ? "По расписанию сейчас · " + desired(f.desired_paused)
                   : "Расписание выключено"}
               </p>
+              <OverrideStatus rule={related} />
+              {canControl && r?.id === f.active_rule_id && r && (
+                <ManualScheduleActions
+                  key={r.id}
+                  rule={r}
+                  disabled={busy || attempt?.status === "pending"}
+                  submit={(command: ManualPause) => runManual(() => provider.requestManual(command))}
+                  turnOff={() => runManual(() => provider.setRuleEnabled(r, false))}
+                />
+              )}
               <PageLink to={rulePath(related.id)} className="btn">
                 Открыть правило <Icon name="diagonal" />
               </PageLink>
@@ -590,7 +614,9 @@ export function FolderDetail({
           <p>
             {attempt.status === "pending"
               ? "Ожидаем отдельной проверки исполнителя."
-              : formatTime(attempt.verified_at)}
+                : attempt.status === "unknown"
+                  ? "Не удалось подтвердить применение команды."
+                  : attempt.error_code ?? formatTime(attempt.verified_at)}
           </p>
           <PageLink className="text-link" to={attemptPath(attempt.id)}>
             Открыть попытку

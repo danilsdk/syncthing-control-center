@@ -6,6 +6,7 @@ import type {
   ExecutionQuery,
   Folder,
   FolderParticipant,
+  ManualPause,
   TopologySource,
   Node,
   NodeChange,
@@ -283,7 +284,13 @@ export class MockProvider implements Provider {
     };
   }
   async listRules() {
-    return clone(this.rules);
+    const now = Date.now();
+    return this.rules.map((rule) => ({
+      ...clone(rule),
+      pause_override: rule.enabled && Date.parse(rule.pause_override?.expires_at ?? "") > now
+        ? clone(rule.pause_override)
+        : undefined,
+    }));
   }
   async listExecutions(query: ExecutionQuery = {}): Promise<Page<Execution>> {
     const { limit = 20, offset = 0 } = query;
@@ -306,6 +313,26 @@ export class MockProvider implements Provider {
   async getExecution(id: string) {
     const item = this.executions.find((value) => value.id === id);
     if (!item) throw new ProviderError("Попытка не найдена");
+    const folder = this.folders.find((value) => value.id === item.folder_id);
+    if (item.manual_mode && item.status === "pending" && folder) {
+      const now = new Date().toISOString();
+      if (item.override_expires_at && item.override_expires_at <= now) {
+        item.status = "cancelled";
+        item.error_code = "override_expired";
+      } else if (folder.actual_paused === item.desired_paused) {
+        item.status = "cancelled";
+        item.error_code = "already_satisfied";
+      } else {
+        folder.actual_paused = item.desired_paused;
+        folder.config_observed_at = now;
+        item.status = "applied";
+        item.sent_at = now;
+        item.verified_at = now;
+        item.observed_paused = folder.actual_paused;
+        item.restart_required = false;
+      }
+      item.completed_at = now;
+    }
     return clone(item);
   }
   async listEvents(query: EventQuery = {}): Promise<Page<SyncEvent>> {
@@ -453,6 +480,7 @@ export class MockProvider implements Provider {
     Object.assign(current, clone(input), {
       version: current.version + 1,
       updated_at: this.now,
+      pause_override: undefined,
     });
     this.syncFolder(current.folder_id);
     return clone(current);
@@ -467,32 +495,58 @@ export class MockProvider implements Provider {
     this.rules = this.rules.filter((item) => item.id !== rule.id);
     this.syncFolder(rule.folder_id);
   }
-  async resume(id: string) {
-    if (this.rules.some((rule) => rule.folder_id === id && rule.enabled))
-      throw new ProviderError(
-        "Папкой управляет активное правило.",
-        "operation_in_progress",
-        409,
-      );
-    const folder = this.folders.find((f) => f.id === id);
+  async requestManual(command: ManualPause) {
+    const folder = this.folders.find((f) => f.id === command.folder_id && f.present);
     if (!folder)
       throw new ProviderError("Папка не найдена.", "folder_not_found", 404);
+    const node = this.nodes.find((item) => item.id === folder.node_id);
+    if (!node?.enabled || !node.allow_commands)
+      throw new ProviderError("Для узла доступно только наблюдение.", "commands_disabled", 403);
+    const rule = this.rules.find((item) => item.folder_id === folder.id && item.enabled);
+    if (command.mode === "set" && rule)
+      throw new ProviderError("Папкой управляет правило.", "operation_in_progress", 409);
+    if (command.mode !== "set" &&
+        (rule?.id !== command.rule_id || rule.version !== command.expected_version))
+      throw new ProviderError("Правило уже изменилось.", "version_conflict", 409);
+    const now = new Date().toISOString();
+    if (command.mode === "override" && Date.parse(command.expires_at) <= Date.parse(now))
+      throw new ProviderError("Укажите время окончания в будущем.", "invalid_expiry", 422);
     const execution: Execution = {
       id: crypto.randomUUID(),
       node_id: folder.node_id,
-      folder_id: id,
+      folder_id: folder.id,
       source: "manual",
       rule_id: null,
       rule_version: null,
-      desired_paused: false,
+      desired_paused: command.desired_paused,
+      manual_mode: command.mode,
+      override_expires_at: command.mode === "override" ? command.expires_at : undefined,
       status: "pending",
       observed_paused: null,
       restart_required: null,
-      created_at: this.now,
+      created_at: now,
       completed_at: null,
       error_code: null,
     };
+    if (rule && command.mode !== "set") {
+      rule.version++;
+      rule.updated_at = now;
+      rule.enabled = command.mode === "override";
+      rule.pause_override = command.mode === "override"
+        ? {
+            execution_id: execution.id,
+            desired_paused: command.desired_paused,
+            starts_at: now,
+            expires_at: command.expires_at,
+          }
+        : undefined;
+      this.syncFolder(folder.id);
+    }
     this.executions.unshift(execution);
     return clone(execution);
+  }
+
+  resume(folderId: string) {
+    return this.requestManual({ folder_id: folderId, mode: "set", desired_paused: false });
   }
 }
