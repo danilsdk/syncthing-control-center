@@ -227,8 +227,22 @@ export class ApiProvider implements Provider {
       const id = encodeURIComponent(folder.id);
       try {
         const { participants } = await this.request<{
-          participants: { node_id: string | null; device_id: string | null }[];
-        }>(`/api/nodes/${node}/folders/${id}/topology`);
+          participants: {
+            relationship: string;
+            node_id: string | null;
+            folder_id: string | null;
+            device_id: string | null;
+            is_stale: boolean;
+          }[];
+        }>(`/api/topology/nodes/${node}/folders/${id}`);
+        // A12 marks unregistered peers as stale. Check the source copy instead.
+        const anchor = participants.find((p) => p.relationship === "anchor");
+        if (
+          anchor?.node_id !== folder.node_id ||
+          anchor.folder_id !== folder.id ||
+          anchor.is_stale !== false
+        )
+          continue;
         for (const peer of participants) {
           if (peer.node_id === null && peer.device_id) ids.add(peer.device_id);
         }

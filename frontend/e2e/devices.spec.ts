@@ -35,6 +35,7 @@ const folder = {
 async function backend(page: Page) {
   const state = {
     nodes: [] as Node[],
+    peerIds: ["NEIGHBOUR"],
     submits: 0,
     patches: 0,
     status: 201,
@@ -62,11 +63,23 @@ async function backend(page: Page) {
           allow_commands: true,
         },
       ]);
-    if (path === "/api/nodes/node-1/folders/folder-1/topology")
+    if (path === "/api/topology/nodes/node-1/folders/folder-1")
       return respond({
         participants: [
-          { node_id: node.id, device_id: node.syncthing_device_id },
-          { node_id: null, device_id: "NEIGHBOUR" },
+          {
+            relationship: "anchor",
+            node_id: node.id,
+            folder_id: folder.id,
+            device_id: node.syncthing_device_id,
+            is_stale: false,
+          },
+          ...state.peerIds.map((device_id) => ({
+            relationship: "incomplete",
+            node_id: null,
+            folder_id: null,
+            device_id,
+            is_stale: true,
+          })),
         ],
       });
     if (path === "/api/nodes" && req.method() === "POST") {
@@ -134,6 +147,26 @@ for (const width of [390, 1366])
     expect(state.patches).toBe(3);
     expect(state.submits).toBe(1);
   });
+test("зарегистрированный сосед больше не показывается как неподключённый", async ({
+  page,
+}) => {
+  const state = await backend(page);
+  state.nodes = [node];
+  await page.goto("/#/devices");
+  const nearby = page.locator("section.device-row code");
+  await expect(nearby).toHaveText(["NEIGHBOUR"]);
+  state.nodes.push({
+    ...node,
+    id: "node-2",
+    display_name: "Ноутбук",
+    syncthing_device_id: "NEIGHBOUR",
+  });
+  // The registry can update before topology catches up.
+  state.peerIds.push("SECOND-PEER");
+  await page.getByRole("button", { name: "Обновить", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Ноутбук" })).toBeVisible();
+  await expect(nearby).toHaveText(["SECOND-PEER"]);
+});
 test("повтор чтения папок не отправляет регистрацию заново", async ({
   page,
 }) => {

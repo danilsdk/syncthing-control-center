@@ -233,20 +233,28 @@ describe("device wizard", () => {
     });
   });
   it("uses both local UUIDs and lists unregistered peers once", async () => {
+    const anchor = (node_id: string, folder_id: string) => ({
+      relationship: "anchor",
+      node_id,
+      folder_id,
+      is_stale: false,
+    });
+    const peer = { node_id: null, device_id: "PEER", is_stale: true };
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(json({ error: { code: "folder_not_found" } }, 404))
       .mockResolvedValueOnce(
         json({
           participants: [
-            { node_id: "a", device_id: "MANAGED" },
-            { node_id: null, device_id: "PEER" },
+            anchor("a", "f/1"),
+            { node_id: "b", device_id: "MANAGED" },
+            peer,
             { node_id: null, device_id: null },
           ],
         }),
       )
       .mockResolvedValueOnce(
-        json({ participants: [{ node_id: null, device_id: "PEER" }] }),
+        json({ participants: [anchor("b", "f2"), peer] }),
       );
     vi.stubGlobal("fetch", fetch);
     const ids = await new ApiProvider().listPeerIds([
@@ -256,9 +264,32 @@ describe("device wizard", () => {
     ]);
     expect(ids).toEqual(["PEER"]);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      "/api/nodes/n/folders/removed/topology",
-      "/api/nodes/a/folders/f%2F1/topology",
-      "/api/nodes/b/folders/f2/topology",
+      "/api/topology/nodes/n/folders/removed",
+      "/api/topology/nodes/a/folders/f%2F1",
+      "/api/topology/nodes/b/folders/f2",
     ]);
+  });
+  it("ignores neighbours from stale or unrelated topology observations", async () => {
+    const anchor = {
+      relationship: "anchor",
+      node_id: "n",
+      folder_id: "f",
+      is_stale: false,
+    };
+    for (const change of [
+      { is_stale: true },
+      { node_id: "other" },
+      { folder_id: "other" },
+    ]) {
+      const participants = [
+        { ...anchor, ...change },
+        { node_id: null, device_id: "PEER" },
+      ];
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ participants })));
+      const ids = await new ApiProvider().listPeerIds([
+        { node_id: "n", id: "f" },
+      ]);
+      expect(ids).toEqual([]);
+    }
   });
 });
