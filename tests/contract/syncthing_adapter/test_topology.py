@@ -3,7 +3,6 @@
 from copy import deepcopy
 
 import pytest
-
 from app.syncthing_adapter import HttpSyncthingAdapter
 
 from .test_client import DEVICE, Clock, Source, connection
