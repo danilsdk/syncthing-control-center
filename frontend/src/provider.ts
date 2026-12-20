@@ -76,11 +76,24 @@ const messages: Record<string, string> = {
   service_unavailable: "Сервер временно недоступен. Повторите запрос позже.",
 };
 
+class ApiSession {
+  csrfToken: string | null = null;
+  readonly resumeKeys = new Map<string, string>();
+}
+
 export class ApiProvider implements Provider {
   readonly mode = "api" as const;
-  private csrfToken: string | null = null;
-  private fileFolderId?: string;
-  private resumeKeys = new Map<string, string>();
+
+  constructor(
+    private readonly fileFolderId?: string,
+    private readonly session = new ApiSession(),
+  ) {}
+
+  // Catalog retries belong to this screen. Only authentication and command
+  // keys are shared with the rest of the workspace.
+  forFileFolder(folderId: string) {
+    return new ApiProvider(folderId, this.session);
+  }
 
   private async request<T>(
     path: string,
@@ -88,8 +101,8 @@ export class ApiProvider implements Provider {
   ): Promise<T> {
     const headers = new Headers(options.headers);
     if (options.body) headers.set("Content-Type", "application/json");
-    if (options.method && options.method !== "GET" && this.csrfToken)
-      headers.set("X-CSRF-Token", this.csrfToken);
+    if (options.method && options.method !== "GET" && this.session.csrfToken)
+      headers.set("X-CSRF-Token", this.session.csrfToken);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
@@ -103,9 +116,8 @@ export class ApiProvider implements Provider {
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
         if (response.status === 401) {
-          this.csrfToken = null;
-          this.fileFolderId = undefined;
-          this.resumeKeys.clear();
+          this.session.csrfToken = null;
+          this.session.resumeKeys.clear();
         }
         const code = payload?.error?.code ?? "request_failed";
         const fallback =
@@ -136,7 +148,7 @@ export class ApiProvider implements Provider {
   }
   async currentSession() {
     const session = await this.request<Session>("/api/auth/me");
-    this.csrfToken = session.csrf_token;
+    this.session.csrfToken = session.csrf_token;
     return session;
   }
   async login(login: string, password: string) {
@@ -144,14 +156,13 @@ export class ApiProvider implements Provider {
       method: "POST",
       body: JSON.stringify({ login, password }),
     });
-    this.csrfToken = session.csrf_token;
+    this.session.csrfToken = session.csrf_token;
     return session;
   }
   async logout() {
     await this.request<void>("/api/auth/logout", { method: "POST" });
-    this.csrfToken = null;
-    this.fileFolderId = undefined;
-    this.resumeKeys.clear();
+    this.session.csrfToken = null;
+    this.session.resumeKeys.clear();
   }
   private async all<T>(path: string): Promise<T[]> {
     const items: T[] = [];
@@ -169,12 +180,8 @@ export class ApiProvider implements Provider {
         return items;
     }
   }
-  async fileTarget() {
-    const target = await this.request<{ folder_id: string }>(
-      "/api/demo-files/target",
-    );
-    this.fileFolderId = target.folder_id;
-    return target;
+  fileTarget() {
+    return this.request<{ folder_id: string }>("/api/demo-files/target");
   }
   async listFiles() {
     const expected = this.fileFolderId;
@@ -357,8 +364,8 @@ export class ApiProvider implements Provider {
     return this.request<AnalyticsSummary>(`/api/analytics/summary?${params}`);
   }
   async resume(folderId: string) {
-    const key = this.resumeKeys.get(folderId) ?? crypto.randomUUID();
-    this.resumeKeys.set(folderId, key);
+    const key = this.session.resumeKeys.get(folderId) ?? crypto.randomUUID();
+    this.session.resumeKeys.set(folderId, key);
     const execution = await this.request<Execution>("/api/executions/resume", {
       method: "POST",
       body: JSON.stringify({ folder_id: folderId, idempotency_key: key }),
@@ -374,7 +381,8 @@ export class ApiProvider implements Provider {
       );
     }
     // The key is only needed until the POST identifies its execution.
-    if (this.resumeKeys.get(folderId) === key) this.resumeKeys.delete(folderId);
+    if (this.session.resumeKeys.get(folderId) === key)
+      this.session.resumeKeys.delete(folderId);
     return execution;
   }
 }

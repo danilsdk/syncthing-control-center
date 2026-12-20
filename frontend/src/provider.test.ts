@@ -346,8 +346,29 @@ it("rejects a catalog that changed between the target and file reads", async () 
       .mockResolvedValueOnce(json({ folder_id: "other", items: [] })),
   );
   const provider = new ApiProvider();
-  await provider.fileTarget();
-  await expect(provider.listFiles()).rejects.toMatchObject({
+  const target = await provider.fileTarget();
+  const files = provider.forFileFolder(target.folder_id);
+  await expect(files.listFiles()).rejects.toMatchObject({
     code: "folder_mismatch",
   });
+});
+
+it("isolates file targets but shares session expiry across screens", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json(session))
+    .mockResolvedValueOnce(json({ folder_id: "second", items: [] }))
+    .mockResolvedValueOnce(json({ folder_id: "first", items: [] }))
+    .mockResolvedValueOnce(json({ error: { code: "authentication_required" } }, 401))
+    .mockResolvedValueOnce(json({ version: 4 }));
+  vi.stubGlobal("fetch", fetch);
+  const provider = new ApiProvider();
+  await provider.currentSession();
+  const first = provider.forFileFolder("first");
+  const second = provider.forFileFolder("second");
+  expect((await second.listFiles()).folder_id).toBe("second");
+  expect((await first.listFiles()).folder_id).toBe("first");
+  await expect(first.listFiles()).rejects.toMatchObject({ status: 401 });
+  await provider.setRuleEnabled({ id: "rule-id", version: 3 } as Rule, false);
+  expect(fetch.mock.calls[4][1].headers.has("X-CSRF-Token")).toBe(false);
 });

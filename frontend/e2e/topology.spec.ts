@@ -345,3 +345,51 @@ test("подтверждённая копия открывается по сво
   expect(state.catalogReads).toBeGreaterThan(0);
   expect(state.writes).toEqual([]);
 });
+
+test("запоздалая проверка цели не меняет каталог при повторе чтения", async ({
+  page,
+}) => {
+  const state = await setup(page);
+  const target = "**/api/demo-files/target";
+  const previous = Promise.withResolvers<void>();
+  await page.route(
+    target,
+    async (route) => {
+      await previous.promise;
+      await route.fulfill({ json: { folder_id: uuid(12) } });
+    },
+    { times: 1 },
+  );
+  await page.route("**/api/demo-files", (route) =>
+    route.fulfill({
+      status: 503,
+      json: { error: { code: "service_unavailable" } },
+    }),
+  );
+
+  // Hold the menu probe while the folder link verifies its own target.
+  const started = page.waitForRequest(target);
+  await page.goto(folderUrl(2));
+  await started;
+  const path = "/#/files?folder_id=" + uuid(10);
+  await page.goto(path);
+  const retry = page.getByRole("button", { name: "Перечитать данные" });
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Сервер временно недоступен");
+  await page.unroute("**/api/demo-files");
+
+  const late = page.waitForResponse(target);
+  previous.resolve();
+  await (await late).finished();
+  state.target = uuid(12);
+  await retry.click();
+  await expect(alert).toContainText("Изменилась папка файлов");
+  await expect(page).toHaveURL(path);
+  const picker = page.getByRole("button", { name: "Выбрать файл" });
+  await expect(picker).toBeDisabled();
+
+  state.target = uuid(10);
+  await retry.click();
+  await expect(picker).toBeEnabled();
+  expect(state.catalogReads).toBe(2);
+});

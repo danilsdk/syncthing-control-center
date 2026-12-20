@@ -311,6 +311,13 @@ function Workspace({
     target.data &&
     target.data.requestedFolder !== requestedFolder;
   const wrongTarget = requestedFolder && requestedFolder !== fileFolderId;
+  const screenProvider = useMemo(
+    () =>
+      view === "files" && fileFolderId && provider instanceof ApiProvider
+        ? provider.forFileFolder(fileFolderId)
+        : provider,
+    [view, fileFolderId, provider],
+  );
   const foldersReady =
     !nodes.loading &&
     !!nodes.data &&
@@ -318,11 +325,11 @@ function Workspace({
     !!folders.data &&
     !folders.data.failures.length;
   const data = {
-    provider,
+    provider: screenProvider,
     nodes: nodes.data ?? [],
     nodesReady: !!nodes.data,
     folders: folderItems,
-    fileFolderId: target.loading ? undefined : fileFolderId,
+    fileFolderId: target.loading && view !== "files" ? undefined : fileFolderId,
     rules: rules.data,
     ready: foldersReady && !rules.loading && !rules.error,
     revision,
@@ -445,7 +452,7 @@ function WorkspaceScreen({
       return route.id || !(data.provider instanceof ApiProvider) ? (
         missing
       ) : (
-        <Files {...data} provider={data.provider} />
+        <Files key={data.fileFolderId} {...data} provider={data.provider} />
       );
     case "analytics":
       return route.id ? missing : <Analytics {...data} />;
