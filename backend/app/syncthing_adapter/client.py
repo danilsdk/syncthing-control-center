@@ -355,6 +355,17 @@ class HttpSyncthingAdapter:
             return value["requiresRestart"]
 
     def set_paused(self, folder_id: str, paused: bool) -> None:
+        self._set_paused(folder_id, paused)
+
+    def set_paused_guarded(
+        self, folder_id: str, paused: bool, *, can_write: Callable[[], bool]
+    ) -> None:
+        """Check the caller's guard after identity and connection checks, before sending."""
+        self._set_paused(folder_id, paused, can_write=can_write)
+
+    def _set_paused(
+        self, folder_id: str, paused: bool, *, can_write: Callable[[], bool] | None = None
+    ) -> None:
         try:
             with self._operation():
                 if not self._connection.allow_commands:
@@ -371,6 +382,7 @@ class HttpSyncthingAdapter:
                         "/rest/config/folders/" + quote(folder_id, safe=""),
                         body=json.dumps({"paused": paused}, separators=(",", ":")).encode(),
                         timeout=5,
+                        **({"can_write": can_write} if can_write is not None else {}),
                     )
                     self._identity_header(response, write=True)
                 except AdapterError as error:

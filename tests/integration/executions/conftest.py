@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -12,7 +13,7 @@ from alembic import command
 from alembic.config import Config
 from app.api.auth import require_admin
 from app.api.executions import router
-from app.config import Settings
+from app.config import ConnectionSettings, Settings
 from app.contracts.dto import User
 from app.db import Database
 from app.main import create_app
@@ -91,10 +92,25 @@ def graph(postgres_engine: Engine):
 @pytest.fixture
 def client(postgres_engine: Engine, graph):
     admin_id, _node_id, _folder_id = graph
-    database = Database(Settings())
+    settings = Settings(
+        connections={
+            "demo-node": ConnectionSettings(
+                display_name="Demo node",
+                base_url="http://127.0.0.1:8384",
+                api_key="fixture",
+                allow_commands=True,
+            )
+        }
+    )
+    database = Database(settings)
     database.engine = postgres_engine
     database._sessions = sessionmaker(bind=postgres_engine, expire_on_commit=False)
-    app = create_app(database=database, routers=[router])
+    app = create_app(
+        settings,
+        database=database,
+        routers=[router],
+        clock=SimpleNamespace(now_utc=lambda: NOW),
+    )
     app.dependency_overrides[require_admin] = lambda: User(id=admin_id, login="admin")
     with TestClient(app) as test_client:
         yield test_client
