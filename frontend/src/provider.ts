@@ -1,5 +1,7 @@
 import type {
   AnalyticsSummary,
+  Connection,
+  NodeChange,
   AnalyticsQuery,
   EventQuery,
   Execution,
@@ -16,6 +18,19 @@ import type {
 import { ProviderError } from "./types";
 
 const messages: Record<string, string> = {
+  connection_not_allowed: "Подключение больше недоступно. Обновите список.",
+  connection_already_registered:
+    "Устройство уже зарегистрировано. Проверьте список устройств, включая отключённые.",
+  upstream_timeout:
+    "Устройство не ответило вовремя. Проверьте связь и повторите попытку.",
+  upstream_unreachable:
+    "Устройство недоступно. Проверьте сеть и запуск Syncthing.",
+  upstream_auth_error:
+    "Syncthing отклонил подключение. Проверьте доступ на сервере.",
+  upstream_invalid_response:
+    "Не удалось проверить устройство. Сверьте Device ID и настройки подключения на сервере.",
+  identity_mismatch:
+    "Идентификатор устройства изменился. Сверьте Device ID на сервере.",
   invalid_credentials: "Неверный логин или пароль.",
   authentication_required: "Сессия завершена. Войдите снова.",
   auth_not_configured: "Администратор ещё не настроен на сервере.",
@@ -122,6 +137,45 @@ export class ApiProvider implements Provider {
       if (!page.items.length || offset + page.items.length >= page.total)
         return items;
     }
+  }
+  listConnections() {
+    return this.all<Connection>("/api/connections");
+  }
+  registerNode(reference: string, name: string) {
+    return this.request<Node>("/api/nodes", {
+      method: "POST",
+      body: JSON.stringify({ connection_ref: reference, display_name: name }),
+    });
+  }
+  changeNode(id: string, change: NodeChange) {
+    return this.request<Node>(`/api/nodes/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(change),
+    });
+  }
+  async listPeerIds(
+    folders: Pick<Folder, "node_id" | "id">[],
+    signal?: AbortSignal,
+  ) {
+    const ids = new Set<string>();
+    for (const folder of folders) {
+      if (signal?.aborted) break;
+      const node = encodeURIComponent(folder.node_id);
+      const id = encodeURIComponent(folder.id);
+      try {
+        const { participants } = await this.request<{
+          participants: { node_id: string | null; device_id: string | null }[];
+        }>(`/api/nodes/${node}/folders/${id}/topology`);
+        for (const peer of participants) {
+          if (peer.node_id === null && peer.device_id) ids.add(peer.device_id);
+        }
+      } catch (e) {
+        if (!isProviderError(e) || e.status !== 404) throw e;
+        // A folder may disappear between reads. A11 alone has no topology route.
+        if (e.code !== "folder_not_found") break;
+      }
+    }
+    return [...ids];
   }
   listNodes() {
     return this.all<Node>("/api/nodes");

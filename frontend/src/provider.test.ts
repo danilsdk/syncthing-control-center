@@ -185,3 +185,80 @@ describe("isolated demo provider", () => {
     });
   });
 });
+
+describe("device wizard", () => {
+  it("uses the prepared alias, local UUID and session token for writes", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json(session))
+      .mockResolvedValueOnce(json({ id: "n" }, 201))
+      .mockResolvedValueOnce(json({ id: "n", enabled: false }));
+    vi.stubGlobal("fetch", fetch);
+    const provider = new ApiProvider();
+    await provider.currentSession();
+    await provider.registerNode("office", "Сервер");
+    await provider.changeNode("internal/id", { enabled: false });
+    expect(
+      fetch.mock.calls
+        .slice(1)
+        .map(([url, r]) => [
+          url,
+          r.method,
+          r.headers.get("X-CSRF-Token"),
+          JSON.parse(r.body),
+        ]),
+    ).toEqual([
+      [
+        "/api/nodes",
+        "POST",
+        "test-csrf",
+        { connection_ref: "office", display_name: "Сервер" },
+      ],
+      ["/api/nodes/internal%2Fid", "PATCH", "test-csrf", { enabled: false }],
+    ]);
+  });
+  it("accepts a server without A12 but propagates expired sessions", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(json({}, 404))
+        .mockResolvedValueOnce(json({}, 401)),
+    );
+    const provider = new ApiProvider();
+    const folders = [{ node_id: "n", id: "f" }];
+    expect(await provider.listPeerIds(folders)).toEqual([]);
+    await expect(provider.listPeerIds(folders)).rejects.toMatchObject({
+      status: 401,
+    });
+  });
+  it("uses both local UUIDs and lists unregistered peers once", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ error: { code: "folder_not_found" } }, 404))
+      .mockResolvedValueOnce(
+        json({
+          participants: [
+            { node_id: "a", device_id: "MANAGED" },
+            { node_id: null, device_id: "PEER" },
+            { node_id: null, device_id: null },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(
+        json({ participants: [{ node_id: null, device_id: "PEER" }] }),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const ids = await new ApiProvider().listPeerIds([
+      { node_id: "n", id: "removed" },
+      { node_id: "a", id: "f/1" },
+      { node_id: "b", id: "f2" },
+    ]);
+    expect(ids).toEqual(["PEER"]);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/nodes/n/folders/removed/topology",
+      "/api/nodes/a/folders/f%2F1/topology",
+      "/api/nodes/b/folders/f2/topology",
+    ]);
+  });
+});

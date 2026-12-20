@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Devices } from "./devices";
 import { MockProvider } from "./mock";
 import { ApiProvider, isProviderError } from "./provider";
 import type { Folder, Provider, Session } from "./types";
@@ -179,7 +180,9 @@ export default function App() {
     if (session && route.section === "login") {
       const next = route.query.get("next") ?? "/overview";
       navigate(
-        /^\/(overview|folders|rules|history|analytics)([/?]|$)/.test(next)
+        /^\/(overview|devices|folders|rules|history|analytics)([/?]|$)/.test(
+          next,
+        )
           ? next
           : "/overview",
         { replace: true },
@@ -359,11 +362,13 @@ function Workspace({
           <ResourceNotice resource={rules} onRetry={reload} />
         )}
         <div className="route-enter" key={route.path}>
-          <WorkspaceScreen
-            route={route}
-            data={data}
-            foldersReady={foldersReady}
-          />
+          {(view !== "devices" || nodes.data) && (
+            <WorkspaceScreen
+              route={route}
+              data={data}
+              foldersReady={foldersReady}
+            />
+          )}
         </div>
       </main>
     </div>
@@ -386,6 +391,12 @@ function WorkspaceScreen({
   );
   if (route.path.split("/").length > 4) return missing;
   switch (route.section) {
+    case "devices":
+      return route.id ? (
+        missing
+      ) : (
+        <Devices {...data} foldersReady={foldersReady} />
+      );
     case "overview":
       return route.id ? missing : <Overview {...data} />;
     case "analytics":
