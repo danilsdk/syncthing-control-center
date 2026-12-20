@@ -8,11 +8,13 @@ from uuid import uuid4
 import pytest
 from app.config import Settings
 from app.contracts.dto import RulePatch
+from app.contracts.interfaces import AdapterError
 from app.contracts.locks import AdvisoryLocks, LockBusy, LockLost
 from app.db import Database
 from app.models import CommandExecution, SyncRule
 from app.reconciliation.service import ReconciliationService
 from app.scheduling.rules import update_rule
+from app.syncthing_adapter import WriteAborted
 from sqlalchemy import insert, select, text
 from sqlalchemy.orm import sessionmaker
 
@@ -26,6 +28,7 @@ class Adapter:
         self.writes = []
         self.on_read = lambda: None
         self.on_write = lambda: None
+        self.on_prepare_write = lambda: None
         self.on_confirm = lambda: None
 
     def read_system(self):
@@ -42,6 +45,12 @@ class Adapter:
         self.on_write()
         self.writes.append((folder_id, paused))
         self.paused = paused
+
+    def set_paused_guarded(self, folder_id, paused, *, can_write):
+        self.on_prepare_write()
+        if not can_write():
+            raise WriteAborted()
+        self.set_paused(folder_id, paused)
 
     def restart_required(self):
         return False
@@ -101,6 +110,136 @@ def add_rule(engine, graph):
             )
         )
     return identifier
+
+
+def request_override(client, folder_id, rule_id, end):
+    accepted = client.post(
+        "/api/executions/manual",
+        json={
+            "folder_id": str(folder_id),
+            "rule_id": str(rule_id),
+            "expected_version": 1,
+            "idempotency_key": str(uuid4()),
+            "mode": "override",
+            "desired_paused": True,
+            "expires_at": end.isoformat().replace("+00:00", "Z"),
+        },
+    )
+    assert accepted.status_code == 202, accepted.text
+    return accepted.json()["id"]
+
+
+def test_override_queued_after_rule_scan_does_not_create_second_pending(
+    worker, client, graph, postgres_engine, monkeypatch
+):
+    service, adapter, _locks = worker
+    adapter.paused = False
+    rule_id = add_rule(postgres_engine, graph)
+    original_scan = service._active_rule_ids
+    ids = []
+
+    def scan_with_queued_override():
+        candidates = original_scan()
+        assert candidates == [(graph[2], rule_id)]
+        ids.append(request_override(client, graph[2], rule_id, NOW + timedelta(seconds=1)))
+        return candidates
+
+    monkeypatch.setattr(service, "_active_rule_ids", scan_with_queued_override)
+    assert service.run_once() == 0
+    assert adapter.writes == []
+    assert client.get("/api/executions").json()["total"] == 1
+    assert client.get(f"/api/executions/{ids[0]}").json()["status"] == "pending"
+
+    monkeypatch.setattr(service, "_active_rule_ids", original_scan)
+    assert service.run_once() == 1
+    assert adapter.writes == [("shared", True)]
+    assert client.get(f"/api/executions/{ids[0]}").json()["status"] == "applied"
+
+
+@pytest.mark.parametrize(
+    "expire",
+    [
+        "after",
+        "during_observation",
+        "before_send",
+        "during_lease_check",
+        "during_adapter_preflight",
+    ],
+)
+def test_worker_applies_override_then_resumes_schedule(
+    worker, client, graph, postgres_engine, expire
+):
+    service, adapter, _locks = worker
+    rule_id = add_rule(postgres_engine, graph)
+    end = NOW + timedelta(seconds=1)
+    execution_id = request_override(client, graph[2], rule_id, end)
+    adapter.paused = False
+    instant = [NOW]
+    service.clock = SimpleNamespace(now_utc=lambda: instant[0])
+
+    def advance_clock():
+        instant[0] = end
+
+    if expire == "during_observation":
+        adapter.on_confirm = advance_clock
+    if expire == "before_send":
+        adapter.on_read = advance_clock
+    if expire == "during_adapter_preflight":
+        adapter.on_prepare_write = advance_clock
+    if expire == "during_lease_check":
+        calls = 0
+
+        def check_lease():
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                advance_clock()
+
+        service.ensure_active = check_lease
+    service.run_once()
+    execution = client.get(f"/api/executions/{execution_id}").json()
+    if expire in {"before_send", "during_lease_check", "during_adapter_preflight"}:
+        assert adapter.writes == []
+        assert execution["status"] == "cancelled" and execution["sent_at"] is None
+        assert execution["error_code"] == "override_expired"
+    else:
+        if expire == "after":
+            assert adapter.writes == [("shared", True)]
+            assert execution["status"] == "applied"
+            instant[0] = end
+            service.run_once()
+        else:
+            assert execution["status"] == "unknown"
+            assert execution["error_code"] == "override_expired"
+            assert datetime.fromisoformat(execution["verified_at"]) == end
+        assert adapter.writes == [("shared", True), ("shared", False)]
+
+
+def test_lost_write_response_uses_separate_observation_without_replaying(worker, client, graph):
+    service, adapter, _locks = worker
+    adapter.paused = False
+    accepted = client.post(
+        "/api/executions/manual",
+        json={
+            "folder_id": str(graph[2]),
+            "idempotency_key": str(uuid4()),
+            "mode": "set",
+            "desired_paused": True,
+        },
+    )
+    assert accepted.status_code == 202, accepted.text
+    write = adapter.set_paused
+
+    def lose_response(folder_id, desired):
+        write(folder_id, desired)
+        raise AdapterError("timeout", operation="write", write_outcome="unknown")
+
+    adapter.set_paused = lose_response
+    assert service.run_once() == 1
+    assert service.run_once() == 0
+    execution = client.get(f"/api/executions/{accepted.json()['id']}").json()
+    assert execution["status"] == "applied" and execution["verified_at"] is not None
+    assert adapter.writes == [("shared", True)]
 
 
 @pytest.mark.parametrize("paused", [False, True])

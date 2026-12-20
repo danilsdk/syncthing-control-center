@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiProvider } from "./provider";
 import { MockProvider } from "./mock";
-import type { Rule, RuleInput } from "./types";
+import type { ManualPause, Rule, RuleInput } from "./types";
 const session = {
   user: { id: "admin-id", login: "admin" },
   csrf_token: "test-csrf",
@@ -84,6 +84,67 @@ describe("API boundary", () => {
     expect(JSON.parse(fetch.mock.calls[2][1].body).idempotency_key).not.toBe(
       JSON.parse(fetch.mock.calls[1][1].body).idempotency_key,
     );
+  });
+  it("keeps the original manual command with its key across screens", async () => {
+    const command: ManualPause = {
+      folder_id: "folder-id",
+      desired_paused: true,
+      mode: "override",
+      rule_id: "rule-id",
+      expected_version: 1,
+      expires_at: "2027-01-15T12:00:00Z",
+    };
+    const receipt = {
+      id: "original-execution",
+      folder_id: command.folder_id,
+      desired_paused: command.desired_paused,
+      manual_mode: command.mode,
+      override_expires_at: command.expires_at,
+    };
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("response lost"))
+      .mockResolvedValueOnce(json(receipt))
+      .mockResolvedValueOnce(json({ ...receipt, id: "next-execution" }, 202));
+    vi.stubGlobal("fetch", fetch);
+    const provider = new ApiProvider();
+    const anotherScreen = provider.forFileFolder("catalog");
+    const failed = expect(provider.requestManual(command)).rejects.toMatchObject({
+      code: "network_error",
+    });
+    expect(anotherScreen.manualRequestState(command.folder_id)).toBe("sending");
+    expect(anotherScreen.manualRequestState("other-uuid")).toBe("idle");
+    await failed;
+    expect(anotherScreen.manualRequestState(command.folder_id)).toBe("unconfirmed");
+    await expect(
+      anotherScreen.requestManual({ ...command, expected_version: 2 }),
+    ).rejects.toMatchObject({ code: "manual_retry_required" });
+    await expect(anotherScreen.retryManual(command.folder_id)).resolves.toEqual(receipt);
+
+    const originalBody = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual(originalBody);
+    expect(provider.manualRequestState(command.folder_id)).toBe("idle");
+    await provider.requestManual({ ...command, expected_version: 2 });
+    const newBody = JSON.parse(fetch.mock.calls[2][1].body);
+    expect(newBody.expected_version).toBe(2);
+    expect(newBody.idempotency_key).not.toBe(originalBody.idempotency_key);
+  });
+  it("drops retained manual commands when the session is lost", async () => {
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("response lost"))
+      .mockResolvedValueOnce(json({ error: { code: "authentication_required" } }, 401));
+    vi.stubGlobal("fetch", fetch);
+    const provider = new ApiProvider();
+    const folderId = "folder-id";
+    await expect(provider.requestManual({ folder_id: folderId, mode: "set", desired_paused: true }))
+      .rejects.toMatchObject({ code: "network_error" });
+    await expect(provider.listRules()).rejects.toMatchObject({ status: 401 });
+    expect(provider.manualRequestState(folderId)).toBe("idle");
+    await expect(provider.retryManual(folderId)).rejects.toMatchObject({
+      code: "manual_retry_unavailable",
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
   it("clears CSRF on auth loss and never shows an upstream error body", async () => {
     const fetch = vi
