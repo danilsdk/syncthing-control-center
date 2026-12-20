@@ -13,7 +13,7 @@ from uuid import UUID
 
 import pytest
 from app.contracts.interfaces import AdapterError, NodeConnection
-from app.syncthing_adapter import HttpSyncthingAdapter
+from app.syncthing_adapter import HttpSyncthingAdapter, WriteAborted
 from app.syncthing_adapter import transport as transport_module
 from app.syncthing_adapter.transport import HttpTransport
 
@@ -146,6 +146,54 @@ def test_connection_close_response_can_complete_without_reusing_a_closed_socket(
         client = HttpSyncthingAdapter(connection(port), expected_device_id=DEVICE)
         assert client.read_system().device_id == DEVICE
         client.close()
+
+
+@pytest.mark.parametrize("permitted_after_connect", [True, False])
+def test_pause_guard_runs_after_preflight_and_connect(monkeypatch, permitted_after_connect):
+    authorized = False
+    connected_for_write = False
+    guard_calls = []
+    establish = http.client.HTTPConnection.connect
+
+    def authorize():
+        nonlocal authorized
+        authorized = True
+
+    def connect(client):
+        nonlocal connected_for_write
+        establish(client)
+        if authorized:
+            connected_for_write = True
+
+    def can_write():
+        guard_calls.append((authorized, connected_for_write))
+        return permitted_after_connect
+
+    def action(handler):
+        if handler.command == "PATCH":
+            respond(handler, status=204, body=b"")
+        else:
+            respond(handler)
+
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", connect)
+    with server(action) as (port, calls):
+        adapter = HttpSyncthingAdapter(
+            connection(port), expected_device_id=DEVICE, authorize_write=authorize
+        )
+        try:
+            if permitted_after_connect:
+                adapter.set_paused_guarded("demo", True, can_write=can_write)
+            else:
+                with pytest.raises(WriteAborted):
+                    adapter.set_paused_guarded("demo", True, can_write=can_write)
+        finally:
+            adapter.close()
+    assert guard_calls == [(True, True)]
+    assert any(method == "GET" for method, *_fields in calls)
+    writes = [(path, body) for method, path, _, body in calls if method == "PATCH"]
+    assert writes == (
+        [("/rest/config/folders/demo", b'{"paused":true}')] if permitted_after_connect else []
+    )
 
 
 @pytest.mark.parametrize("content", [b"not JSON", b'{"myID":"one","myID":"two"}'])
