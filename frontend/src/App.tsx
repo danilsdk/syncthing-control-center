@@ -8,6 +8,7 @@ import { Overview, PaperFront } from "./overview";
 import { FolderCatalog, FolderAppearance, FolderDetail } from "./folders";
 import { Rules } from "./rules";
 import { RecordDetail } from "./records";
+import { Files } from "./files";
 import { Icon } from "./icons";
 import { Brand, Mast, sectionName } from "./chrome";
 import { PageLink, navigate, useRoute } from "./navigation";
@@ -179,7 +180,7 @@ export default function App() {
     if (session && route.section === "login") {
       const next = route.query.get("next") ?? "/overview";
       navigate(
-        /^\/(overview|folders|rules|history|analytics)([/?]|$)/.test(next)
+        /^\/(overview|folders|files|rules|history|analytics)([/?]|$)/.test(next)
           ? next
           : "/overview",
         { replace: true },
@@ -286,6 +287,22 @@ function Workspace({
     }
   };
   const folderItems = folders.data?.items ?? [];
+  const probeFiles =
+    view === "files" ||
+    folderItems.some(
+      (f) => f.present && f.syncthing_folder_id === "scc-defense",
+    );
+  const loadFileTarget = useCallback(async () => {
+    if (!probeFiles || !(provider instanceof ApiProvider)) return null;
+    try {
+      return (await provider.fileTarget()).folder_id || null;
+    } catch (error) {
+      if (isProviderError(error) && error.status === 404) return null;
+      throw error;
+    }
+  }, [provider, probeFiles]);
+  const target = useResource(loadFileTarget, revision, onFailure, true);
+  const fileFolderId = target.data ?? undefined;
   const foldersReady =
     !nodes.loading &&
     !!nodes.data &&
@@ -296,6 +313,7 @@ function Workspace({
     provider,
     nodes: nodes.data ?? [],
     folders: folderItems,
+    fileFolderId,
     rules: rules.data,
     ready: foldersReady && !rules.loading && !rules.error,
     revision,
@@ -324,6 +342,7 @@ function Workspace({
       </a>
       <Mast
         section={view}
+        files={!!fileFolderId}
         user={session.user.login}
         logout={() => void logout()}
         busy={loggingOut}
@@ -359,11 +378,21 @@ function Workspace({
           <ResourceNotice resource={rules} onRetry={reload} />
         )}
         <div className="route-enter" key={route.path}>
-          <WorkspaceScreen
-            route={route}
-            data={data}
-            foldersReady={foldersReady}
-          />
+          {view === "files" && !fileFolderId ? (
+            target.loading || target.error ? (
+              <ResourceNotice resource={target} onRetry={reload} />
+            ) : (
+              <StateCard title="Раздел файлов отключён">
+                <PageLink to="/overview">На обзор</PageLink>
+              </StateCard>
+            )
+          ) : (
+            <WorkspaceScreen
+              route={route}
+              data={data}
+              foldersReady={foldersReady}
+            />
+          )}
         </div>
       </main>
     </div>
@@ -388,6 +417,12 @@ function WorkspaceScreen({
   switch (route.section) {
     case "overview":
       return route.id ? missing : <Overview {...data} />;
+    case "files":
+      return route.id || !(data.provider instanceof ApiProvider) ? (
+        missing
+      ) : (
+        <Files {...data} provider={data.provider} />
+      );
     case "analytics":
       return route.id ? missing : <Analytics {...data} />;
     case "rules":

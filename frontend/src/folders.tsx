@@ -32,6 +32,7 @@ import { desired, dayNames } from "./overview";
 
 export type WorkspaceData = {
   folders: Folder[];
+  fileFolderId?: string;
   nodes: Node[];
   rules?: Rule[];
   ready: boolean;
@@ -83,11 +84,14 @@ export function FolderCatalog({ folders, nodes, ready }: WorkspaceData) {
     });
     return () => cancelAnimationFrame(frame);
   }, [ready]);
-  const groups = nodes
+  const presentFolders = folders.filter((f) => f.present);
+  const nodeIdsWithFolders = new Set(presentFolders.map((f) => f.node_id));
+  const catalogNodes = nodes.filter((n) => nodeIdsWithFolders.has(n.id));
+  const groups = catalogNodes
     .filter((n) => !node || n.id === node)
     .map((n) => ({
       n,
-      items: folders.filter(
+      items: presentFolders.filter(
         (f) =>
           f.node_id === n.id &&
           (!state || (state === "fresh") === isFresh(f, n)) &&
@@ -126,7 +130,7 @@ export function FolderCatalog({ folders, nodes, ready }: WorkspaceData) {
             onChange={(e) => update({ node: e.target.value })}
           >
             <option value="">Все узлы</option>
-            {nodes.map((n) => (
+            {catalogNodes.map((n) => (
               <option key={n.id} value={n.id}>
                 {n.display_name}
               </option>
@@ -199,10 +203,12 @@ export function FolderCatalog({ folders, nodes, ready }: WorkspaceData) {
       {ready && !groups.length && (
         <StateCard
           title={
-            folders.length ? "Папок по этим условиям нет" : "Папок пока нет"
+            presentFolders.length
+              ? "Папок по этим условиям нет"
+              : "Папок пока нет"
           }
         >
-          {folders.length > 0 && (
+          {presentFolders.length > 0 && (
             <button
               className="text-link"
               onClick={() => update({ search: "", node: "", state: "" })}
@@ -326,6 +332,7 @@ export function FolderAppearance({ f }: { f: Folder }) {
 }
 export function FolderDetail({
   f,
+  fileFolderId,
   n,
   rules,
   provider,
@@ -401,6 +408,11 @@ export function FolderDetail({
           </div>
         </div>
         <div className="dossier-actions">
+          {f.present && f.id === fileFolderId && (
+            <PageLink className="btn primary" to="/files">
+              <Icon name="docs" /> Открыть файлы
+            </PageLink>
+          )}
           <PageLink className="quiet" to={folderPath(f) + "/appearance"}>
             <Icon name="tune" />
             Имя и значок
