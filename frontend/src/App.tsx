@@ -179,10 +179,9 @@ export default function App() {
       );
     if (session && route.section === "login") {
       const next = route.query.get("next") ?? "/overview";
+      if (next === "/devices") return navigate(next, { replace: true });
       navigate(
-        /^\/(overview|devices|folders|rules|history|analytics)([/?]|$)/.test(
-          next,
-        )
+        /^\/(overview|folders|rules|history|analytics)([/?]|$)/.test(next)
           ? next
           : "/overview",
         { replace: true },
@@ -298,6 +297,7 @@ function Workspace({
   const data = {
     provider,
     nodes: nodes.data ?? [],
+    nodesReady: !!nodes.data,
     folders: folderItems,
     rules: rules.data,
     ready: foldersReady && !rules.loading && !rules.error,
@@ -362,13 +362,11 @@ function Workspace({
           <ResourceNotice resource={rules} onRetry={reload} />
         )}
         <div className="route-enter" key={route.path}>
-          {(view !== "devices" || nodes.data) && (
-            <WorkspaceScreen
-              route={route}
-              data={data}
-              foldersReady={foldersReady}
-            />
-          )}
+          <WorkspaceScreen
+            route={route}
+            data={data}
+            foldersReady={foldersReady}
+          />
         </div>
       </main>
     </div>
@@ -381,7 +379,7 @@ function WorkspaceScreen({
   foldersReady,
 }: {
   route: ReturnType<typeof useRoute>;
-  data: import("./folders").WorkspaceData;
+  data: import("./folders").WorkspaceData & { nodesReady: boolean };
   foldersReady: boolean;
 }) {
   const missing = (
@@ -392,6 +390,7 @@ function WorkspaceScreen({
   if (route.path.split("/").length > 4) return missing;
   switch (route.section) {
     case "devices":
+      if (!data.nodesReady) return null;
       return route.id ? (
         missing
       ) : (

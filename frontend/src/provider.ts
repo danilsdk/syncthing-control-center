@@ -18,6 +18,15 @@ import type {
 import { ProviderError } from "./types";
 
 const messages: Record<string, string> = {
+  invalid_credentials: "Неверный логин или пароль.",
+  authentication_required: "Сессия завершена. Войдите снова.",
+  auth_not_configured: "Администратор ещё не настроен на сервере.",
+  csrf_invalid: "Сессия изменилась. Войдите снова перед сохранением.",
+  origin_forbidden: "Адрес интерфейса не разрешён сервером.",
+  login_rate_limited: "Слишком много попыток входа. Повторите через минуту.",
+  version_conflict: "Правило уже изменено. Перечитайте данные перед повтором.",
+  active_rule_conflict: "У папки уже есть активное правило.",
+  operation_in_progress: "Для этой папки уже выполняется операция.",
   connection_not_allowed: "Подключение больше недоступно. Обновите список.",
   connection_already_registered:
     "Устройство уже зарегистрировано. Проверьте список устройств, включая отключённые.",
@@ -31,15 +40,6 @@ const messages: Record<string, string> = {
     "Не удалось проверить устройство. Сверьте Device ID и настройки подключения на сервере.",
   identity_mismatch:
     "Идентификатор устройства изменился. Сверьте Device ID на сервере.",
-  invalid_credentials: "Неверный логин или пароль.",
-  authentication_required: "Сессия завершена. Войдите снова.",
-  auth_not_configured: "Администратор ещё не настроен на сервере.",
-  csrf_invalid: "Сессия изменилась. Войдите снова перед сохранением.",
-  origin_forbidden: "Адрес интерфейса не разрешён сервером.",
-  login_rate_limited: "Слишком много попыток входа. Повторите через минуту.",
-  version_conflict: "Правило уже изменено. Перечитайте данные перед повтором.",
-  active_rule_conflict: "У папки уже есть активное правило.",
-  operation_in_progress: "Для этой папки уже выполняется операция.",
   node_disabled: "Узел отключён от управления.",
   invalid_timezone: "Укажите существующий часовой пояс IANA.",
   invalid_window: "Начало и конец окна должны различаться.",
@@ -138,6 +138,12 @@ export class ApiProvider implements Provider {
         return items;
     }
   }
+  listNodes() {
+    return this.all<Node>("/api/nodes");
+  }
+  listFolders(nodeId: string) {
+    return this.all<Folder>(`/api/nodes/${encodeURIComponent(nodeId)}/folders`);
+  }
   listConnections() {
     return this.all<Connection>("/api/connections");
   }
@@ -176,12 +182,6 @@ export class ApiProvider implements Provider {
       }
     }
     return [...ids];
-  }
-  listNodes() {
-    return this.all<Node>("/api/nodes");
-  }
-  listFolders(nodeId: string) {
-    return this.all<Folder>(`/api/nodes/${encodeURIComponent(nodeId)}/folders`);
   }
   listRules() {
     return this.all<Rule>("/api/rules");

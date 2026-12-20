@@ -171,7 +171,7 @@
   border-top: 1px solid var(--hair);
   padding-top: 16px;
 }
-@container (max-width: 1150px) {
+@container (max-width: 1220px) {
   .objects .mast:has(a[href="#/devices"]) {
     gap: 10px;
   }
