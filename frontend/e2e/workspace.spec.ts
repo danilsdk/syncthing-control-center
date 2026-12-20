@@ -407,7 +407,8 @@ test("manual override retries the same intent and waits for separate evidence", 
     const body = route.request().postDataJSON();
     posted.push(body);
     if (posted.length === 1) {
-      return route.fulfill({ json: { error: { code: "service_unavailable" } }, status: 503 });
+      state.rules = [{ ...rule, version: 2 }];
+      return route.abort("connectionreset");
     }
     return route.fulfill({
       status: 202,
@@ -434,8 +435,14 @@ test("manual override retries the same intent and waits for separate evidence", 
   await page.getByLabel("Окончание исключения по местному времени").fill("2026-11-02T18:00");
   const submit = page.getByRole("button", { name: "Отправить запрос", exact: true });
   await submit.click();
-  await expect(page.getByRole("alert")).toContainText("Сервер временно недоступен");
-  await submit.click();
+  await expect(page.getByRole("alert")).toContainText("Нет ответа сервера");
+  const updatedRules = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/api/rules",
+  );
+  await page.getByRole("button", { name: "Перечитать данные" }).click();
+  expect((await (await updatedRules).json()).items[0].version).toBe(2);
+  await expect(submit).toBeDisabled();
+  await page.getByRole("button", { name: "Повторить исходный запрос" }).click();
   const result = page.getByRole("status", { name: "Результат команды" });
   await expect(result).toContainText("Ожидает подтверждения");
   expect(posted).toHaveLength(2);

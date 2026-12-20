@@ -382,10 +382,16 @@ export class ApiProvider implements Provider {
     const keys = this.session.manualKeys;
     const key = keys.get(identity) ?? crypto.randomUUID();
     keys.set(identity, key);
-    const attempt = await this.request<Execution>("/api/executions/manual", {
-      method: "POST",
-      body: JSON.stringify({ ...command, idempotency_key: key }),
-    });
+    let attempt: Execution;
+    try {
+      attempt = await this.request<Execution>("/api/executions/manual", {
+        method: "POST",
+        body: JSON.stringify({ ...command, idempotency_key: key }),
+      });
+    } catch (error) {
+      if (!manualOutcomeUncertain(error) && keys.get(identity) === key) keys.delete(identity);
+      throw error;
+    }
     if (
       !attempt.id ||
       attempt.folder_id !== command.folder_id ||
@@ -425,4 +431,7 @@ export class ApiProvider implements Provider {
 }
 export function isProviderError(error: unknown): error is ProviderError {
   return error instanceof ProviderError;
+}
+export function manualOutcomeUncertain(error: unknown): boolean {
+  return !isProviderError(error) || error.status === 0 || error.status === 408 || error.status >= 500;
 }

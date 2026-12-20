@@ -41,6 +41,19 @@ class _Target:
     override_expires_at: datetime | None = None
 
 
+class _OverrideExpired(Exception):
+    """The write was stopped before the adapter sent it."""
+
+
+def _pending_for_folder(folder_id):
+    return exists(
+        select(CommandExecution.id).where(
+            CommandExecution.folder_id == folder_id,
+            CommandExecution.status == ExecutionStatus.PENDING,
+        )
+    )
+
+
 def _rule_fields(row: SyncRule) -> RuleFields:
     return RuleFields(
         timezone=row.timezone,
@@ -146,12 +159,7 @@ class ReconciliationService:
                         SyncRule.enabled.is_(True),
                         Folder.present.is_(True),
                         ManagedNode.enabled.is_(True),
-                        ~exists(
-                            select(CommandExecution.id).where(
-                                CommandExecution.folder_id == SyncRule.folder_id,
-                                CommandExecution.status == ExecutionStatus.PENDING,
-                            )
-                        ),
+                        ~_pending_for_folder(SyncRule.folder_id),
                     )
                 ).all()
             )
@@ -232,6 +240,10 @@ class ReconciliationService:
                 rule = session.get(SyncRule, rule_id)
                 folder = session.get(Folder, folder_id)
                 if rule is None or folder is None or not rule.enabled or not folder.present:
+                    return False
+                # The API can queue an override after _active_rule_ids() returns.
+                # Revalidate under the same lease the API uses for the pending row.
+                if session.scalar(select(_pending_for_folder(folder_id))):
                     return False
                 node = session.get(ManagedNode, folder.node_id)
                 if node is None or not node.enabled or not self._commands_allowed(node):
@@ -402,14 +414,14 @@ class ReconciliationService:
         row.sent_at = now
         row.source_session_id = target.source_session_id
         session.commit()
-        now = self.clock.now_utc()
-        if expiry is not None and now >= expiry:
+        try:
+            return True, self._send(target, lease)
+        except _OverrideExpired:
             row.sent_at = None
             self._complete_without_confirmation(
-                session, row, ExecutionStatus.CANCELLED, "override_expired", now
+                session, row, ExecutionStatus.CANCELLED, "override_expired", self.clock.now_utc()
             )
             return False, None
-        return True, self._send(target, lease)
 
     def _send(self, target: _Target, lease: LockLease) -> AdapterError | None:
         # sent_at is durable, but the same folder lease still serializes this
@@ -417,6 +429,11 @@ class ReconciliationService:
         # adapter resolution and reads, immediately before the external call.
         self.ensure_active()
         lease.ensure_held()
+        if (
+            target.override_expires_at is not None
+            and self.clock.now_utc() >= target.override_expires_at
+        ):
+            raise _OverrideExpired
         try:
             target.adapter.set_paused(target.external_folder_id, target.desired_paused)
         except AdapterError as error:

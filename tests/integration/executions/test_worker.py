@@ -104,17 +104,11 @@ def add_rule(engine, graph):
     return identifier
 
 
-@pytest.mark.parametrize("expire", ["after", "during_observation", "before_send"])
-def test_worker_applies_override_then_resumes_schedule(
-    worker, client, graph, postgres_engine, expire
-):
-    service, adapter, _locks = worker
-    rule_id = add_rule(postgres_engine, graph)
-    end = NOW + timedelta(seconds=1)
+def request_override(client, folder_id, rule_id, end):
     accepted = client.post(
         "/api/executions/manual",
         json={
-            "folder_id": str(graph[2]),
+            "folder_id": str(folder_id),
             "rule_id": str(rule_id),
             "expected_version": 1,
             "idempotency_key": str(uuid4()),
@@ -124,6 +118,46 @@ def test_worker_applies_override_then_resumes_schedule(
         },
     )
     assert accepted.status_code == 202, accepted.text
+    return accepted.json()["id"]
+
+
+def test_override_queued_after_rule_scan_does_not_create_second_pending(
+    worker, client, graph, postgres_engine, monkeypatch
+):
+    service, adapter, _locks = worker
+    adapter.paused = False
+    rule_id = add_rule(postgres_engine, graph)
+    original_scan = service._active_rule_ids
+    ids = []
+
+    def scan_with_queued_override():
+        candidates = original_scan()
+        assert candidates == [(graph[2], rule_id)]
+        ids.append(request_override(client, graph[2], rule_id, NOW + timedelta(seconds=1)))
+        return candidates
+
+    monkeypatch.setattr(service, "_active_rule_ids", scan_with_queued_override)
+    assert service.run_once() == 0
+    assert adapter.writes == []
+    assert client.get("/api/executions").json()["total"] == 1
+    assert client.get(f"/api/executions/{ids[0]}").json()["status"] == "pending"
+
+    monkeypatch.setattr(service, "_active_rule_ids", original_scan)
+    assert service.run_once() == 1
+    assert adapter.writes == [("shared", True)]
+    assert client.get(f"/api/executions/{ids[0]}").json()["status"] == "applied"
+
+
+@pytest.mark.parametrize(
+    "expire", ["after", "during_observation", "before_send", "during_lease_check"]
+)
+def test_worker_applies_override_then_resumes_schedule(
+    worker, client, graph, postgres_engine, expire
+):
+    service, adapter, _locks = worker
+    rule_id = add_rule(postgres_engine, graph)
+    end = NOW + timedelta(seconds=1)
+    execution_id = request_override(client, graph[2], rule_id, end)
     adapter.paused = False
     instant = [NOW]
     service.clock = SimpleNamespace(now_utc=lambda: instant[0])
@@ -135,9 +169,19 @@ def test_worker_applies_override_then_resumes_schedule(
         adapter.on_confirm = advance_clock
     if expire == "before_send":
         adapter.on_read = advance_clock
+    if expire == "during_lease_check":
+        calls = 0
+
+        def check_lease():
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                advance_clock()
+
+        service.ensure_active = check_lease
     service.run_once()
-    execution = client.get(f"/api/executions/{accepted.json()['id']}").json()
-    if expire == "before_send":
+    execution = client.get(f"/api/executions/{execution_id}").json()
+    if expire in {"before_send", "during_lease_check"}:
         assert adapter.writes == []
         assert execution["status"] == "cancelled" and execution["sent_at"] is None
         assert execution["error_code"] == "override_expired"
