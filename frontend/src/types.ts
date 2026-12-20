@@ -124,6 +124,8 @@ export type ManualPause =
   | (VersionedPauseGoal & { mode: "disable_rule" })
   | (VersionedPauseGoal & { mode: "override"; expires_at: string });
 
+export type ManualRequestState = "idle" | "sending" | "unconfirmed";
+
 export interface Execution {
   id: string;
   node_id: string;
@@ -224,7 +226,10 @@ export interface Provider {
   listEvents(query?: EventQuery): Promise<Page<SyncEvent>>;
   getExecution(id: string): Promise<Execution>;
   analytics(query?: AnalyticsQuery): Promise<AnalyticsSummary>;
+  manualRequestState(folderId: string): ManualRequestState;
+  subscribeManualRequests(listener: () => void): () => void;
   requestManual(command: ManualPause): Promise<Execution>;
+  retryManual(folderId: string): Promise<Execution>;
   resume(folderId: string): Promise<Execution>;
 }
 

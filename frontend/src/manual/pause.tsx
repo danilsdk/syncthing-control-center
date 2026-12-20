@@ -28,7 +28,7 @@ export function ManualScheduleActions({
   const [mode, setMode] = useState<"override" | "disable_rule" | "keep">("override");
   const [paused, setPaused] = useState(true);
   const [expiry, setExpiry] = useState("");
-  const [invalid, setInvalid] = useState(false);
+  const [expiryError, setExpiryError] = useState("");
   return (
     <details className="manual-pause">
       <summary>Ручное управление этой копией</summary>
@@ -50,12 +50,23 @@ export function ManualScheduleActions({
             void submit({ ...target, mode });
             return;
           }
-          const time = new Date(expiry).getTime();
-          if (!(time > Date.now())) {
-            setInvalid(true);
+          const date = new Date(expiry);
+          const millis = date.getTime();
+          if (Number.isNaN(millis)) {
+            setExpiryError("Укажите корректные дату и время.");
             return;
           }
-          void submit({ ...target, mode, expires_at: new Date(time).toISOString() });
+          // Date normalizes nonexistent wall times to after the DST jump.
+          const local = new Date(millis - date.getTimezoneOffset() * 60_000);
+          if (local.toISOString().slice(0, expiry.length) !== expiry) {
+            setExpiryError("Этого местного времени нет из-за перевода часов. Выберите другое время.");
+            return;
+          }
+          if (millis <= Date.now()) {
+            setExpiryError("Укажите время в будущем.");
+            return;
+          }
+          void submit({ ...target, mode, expires_at: date.toISOString() });
         }}
       >
         <fieldset disabled={disabled}>
@@ -87,11 +98,11 @@ export function ManualScheduleActions({
               <input required type="datetime-local" value={expiry}
                 onChange={(event) => {
                   setExpiry(event.currentTarget.value);
-                  setInvalid(false);
+                  setExpiryError("");
                 }} />
             </label>
           )}
-          {mode === "override" && invalid && <p role="alert">Укажите время в будущем.</p>}
+          {mode === "override" && expiryError && <p role="alert">{expiryError}</p>}
           <button type="submit" className="btn">
             {mode === "keep" ? "Отключить без команды" : "Отправить запрос"}
           </button>

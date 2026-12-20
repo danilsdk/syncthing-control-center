@@ -9,6 +9,7 @@ import type {
   Folder,
   FolderTopology,
   ManualPause,
+  ManualRequestState,
   TopologySource,
   Node,
   Page,
@@ -56,6 +57,7 @@ const messages: Record<string, string> = {
   version_conflict: "Правило уже изменено. Перечитайте данные перед повтором.",
   active_rule_conflict: "У папки уже есть активное правило.",
   operation_in_progress: "Для этой папки уже выполняется операция.",
+  manual_retry_required: "Сначала повторите исходный запрос для этой папки.",
   connection_not_allowed: "Подключение больше недоступно. Обновите список.",
   connection_already_registered:
     "Устройство уже зарегистрировано. Проверьте список устройств, включая отключённые.",
@@ -80,10 +82,29 @@ const messages: Record<string, string> = {
   service_unavailable: "Сервер временно недоступен. Повторите запрос позже.",
 };
 
+type ManualRequest = {
+  body: ManualPause & { idempotency_key: string };
+  state: Exclude<ManualRequestState, "idle">;
+};
+
 class ApiSession {
   csrfToken: string | null = null;
   readonly resumeKeys = new Map<string, string>();
-  readonly manualKeys = new Map<string, string>();
+  readonly manualRequests = new Map<string, ManualRequest>();
+  readonly manualListeners = new Set<() => void>();
+
+  setManualRequest(folderId: string, value: ManualRequest | null) {
+    if (value) this.manualRequests.set(folderId, value);
+    else this.manualRequests.delete(folderId);
+    this.manualListeners.forEach((listener) => listener());
+  }
+
+  clearAuthentication() {
+    this.csrfToken = null;
+    this.resumeKeys.clear();
+    this.manualRequests.clear();
+    this.manualListeners.forEach((listener) => listener());
+  }
 }
 
 export class ApiProvider implements Provider {
@@ -94,8 +115,8 @@ export class ApiProvider implements Provider {
     private readonly session = new ApiSession(),
   ) {}
 
-  // Catalog retries belong to this screen. Only authentication and command
-  // keys are shared with the rest of the workspace.
+  // Catalog reads belong to this screen. Authentication and manual requests
+  // are shared across the workspace.
   forFileFolder(folderId: string) {
     return new ApiProvider(folderId, this.session);
   }
@@ -120,11 +141,7 @@ export class ApiProvider implements Provider {
       if (response.status === 204) return undefined as T;
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
-        if (response.status === 401) {
-          this.session.csrfToken = null;
-          this.session.resumeKeys.clear();
-          this.session.manualKeys.clear();
-        }
+        if (response.status === 401) this.session.clearAuthentication();
         const code = payload?.error?.code ?? "request_failed";
         const fallback =
           response.status === 404
@@ -162,14 +179,13 @@ export class ApiProvider implements Provider {
       method: "POST",
       body: JSON.stringify({ login, password }),
     });
+    this.session.clearAuthentication();
     this.session.csrfToken = session.csrf_token;
     return session;
   }
   async logout() {
     await this.request<void>("/api/auth/logout", { method: "POST" });
-    this.session.csrfToken = null;
-    this.session.resumeKeys.clear();
-    this.session.manualKeys.clear();
+    this.session.clearAuthentication();
   }
   private async all<T>(path: string): Promise<T[]> {
     const items: T[] = [];
@@ -370,40 +386,66 @@ export class ApiProvider implements Provider {
     if (query.source) params.set("source", query.source);
     return this.request<AnalyticsSummary>(`/api/analytics/summary?${params}`);
   }
+  manualRequestState(folderId: string): ManualRequestState {
+    return this.session.manualRequests.get(folderId)?.state ?? "idle";
+  }
+
+  subscribeManualRequests(listener: () => void): () => void {
+    this.session.manualListeners.add(listener);
+    return () => {
+      this.session.manualListeners.delete(listener);
+    };
+  }
+
   async requestManual(command: ManualPause) {
-    const identity = JSON.stringify([
-      command.folder_id,
-      command.mode,
-      command.desired_paused,
-      command.mode !== "set" && command.rule_id,
-      command.mode !== "set" && command.expected_version,
-      command.mode === "override" && command.expires_at,
-    ]);
-    const keys = this.session.manualKeys;
-    const key = keys.get(identity) ?? crypto.randomUUID();
-    keys.set(identity, key);
-    let attempt: Execution;
+    if (this.manualRequestState(command.folder_id) !== "idle")
+      throw new ProviderError(messages.manual_retry_required, "manual_retry_required", 409);
+    return this.sendManual({ ...command, idempotency_key: crypto.randomUUID() });
+  }
+
+  async retryManual(folderId: string) {
+    const saved = this.session.manualRequests.get(folderId);
+    if (saved?.state !== "unconfirmed") {
+      throw new ProviderError(
+        "Исходный запрос недоступен для повтора.",
+        "manual_retry_unavailable",
+        409,
+      );
+    }
+    return this.sendManual(saved.body);
+  }
+
+  private async sendManual(body: ManualRequest["body"]) {
+    const folderId = body.folder_id;
+    const sending: ManualRequest = { body, state: "sending" };
+    this.session.setManualRequest(folderId, sending);
     try {
-      attempt = await this.request<Execution>("/api/executions/manual", {
+      const attempt = await this.request<Execution>("/api/executions/manual", {
         method: "POST",
-        body: JSON.stringify({ ...command, idempotency_key: key }),
+        body: JSON.stringify(body),
       });
+      if (
+        !attempt.id ||
+        attempt.folder_id !== folderId ||
+        attempt.desired_paused !== body.desired_paused ||
+        (attempt.manual_mode ?? "set") !== body.mode ||
+        (body.mode === "override" &&
+          Date.parse(attempt.override_expires_at ?? "") !== Date.parse(body.expires_at))
+      ) {
+        throw new ProviderError("Не удалось сверить принятую команду.", "invalid_response");
+      }
+      if (this.session.manualRequests.get(folderId) === sending)
+        this.session.setManualRequest(folderId, null);
+      return attempt;
     } catch (error) {
-      if (!manualOutcomeUncertain(error) && keys.get(identity) === key) keys.delete(identity);
+      if (this.session.manualRequests.get(folderId) === sending) {
+        this.session.setManualRequest(
+          folderId,
+          manualOutcomeUncertain(error) ? { ...sending, state: "unconfirmed" } : null,
+        );
+      }
       throw error;
     }
-    if (
-      !attempt.id ||
-      attempt.folder_id !== command.folder_id ||
-      attempt.desired_paused !== command.desired_paused ||
-      (attempt.manual_mode ?? "set") !== command.mode ||
-      (command.mode === "override" &&
-        Date.parse(attempt.override_expires_at ?? "") !== Date.parse(command.expires_at))
-    ) {
-      throw new ProviderError("Не удалось сверить принятую команду.", "invalid_response");
-    }
-    if (keys.get(identity) === key) keys.delete(identity);
-    return attempt;
   }
 
   async resume(folderId: string) {
@@ -432,6 +474,6 @@ export class ApiProvider implements Provider {
 export function isProviderError(error: unknown): error is ProviderError {
   return error instanceof ProviderError;
 }
-export function manualOutcomeUncertain(error: unknown): boolean {
+function manualOutcomeUncertain(error: unknown): boolean {
   return !isProviderError(error) || error.status === 0 || error.status === 408 || error.status >= 500;
 }

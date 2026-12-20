@@ -495,6 +495,15 @@ export class MockProvider implements Provider {
     this.rules = this.rules.filter((item) => item.id !== rule.id);
     this.syncFolder(rule.folder_id);
   }
+  manualRequestState(): "idle" {
+    return "idle";
+  }
+  subscribeManualRequests() {
+    return () => {};
+  }
+  async retryManual(): Promise<Execution> {
+    throw new ProviderError("Исходный запрос недоступен для повтора.", "manual_retry_unavailable", 409);
+  }
   async requestManual(command: ManualPause) {
     const folder = this.folders.find((f) => f.id === command.folder_id && f.present);
     if (!folder)

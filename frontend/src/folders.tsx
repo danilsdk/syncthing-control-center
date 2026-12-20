@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Folder, Node, Rule, Provider, Execution, ManualPause } from "./types";
 import {
   Badge,
@@ -33,7 +33,6 @@ import { Icon } from "./icons";
 import { desired, dayNames } from "./overview";
 import { FolderMap, copyHistory } from "./topology";
 import { ManualScheduleActions, OverrideStatus } from "./manual/pause";
-import { manualOutcomeUncertain } from "./provider";
 
 export type WorkspaceData = {
   folders: Folder[];
@@ -356,8 +355,12 @@ export function FolderDetail({
     [attempt, setAttempt] = useState<Execution | null>(null),
     [poll, setPoll] = useState(0);
   const requestInFlight = useRef(false);
-  const [unconfirmedCommand, setUnconfirmedCommand] = useState<ManualPause | null>(null);
   const { node_id, id, syncthing_folder_id } = f;
+  const manualState = useSyncExternalStore(
+    useCallback((listener) => provider.subscribeManualRequests(listener), [provider]),
+    useCallback(() => provider.manualRequestState(id), [provider, id]),
+  );
+  const commandDisabled = busy || manualState !== "idle" || attempt?.status === "pending";
   const loadTopology = useCallback(
     () => provider.getTopology({ node_id, id, syncthing_folder_id }),
     [provider, node_id, id, syncthing_folder_id],
@@ -419,11 +422,10 @@ export function FolderDetail({
   }, [attempt, provider, onFailure, onRefresh, poll, node_id, id]);
   async function runManual(
     action: () => Promise<Execution> | Promise<Rule>,
-    command?: ManualPause,
+    retrying = false,
   ) {
-    const retrying = command != null && command === unconfirmedCommand;
     if ((!canControl && !retrying) || requestInFlight.current || attempt?.status === "pending") return;
-    if (unconfirmedCommand && !retrying) return;
+    if (provider.manualRequestState(id) !== (retrying ? "unconfirmed" : "idle")) return;
     requestInFlight.current = true;
     setBusy(true);
     setError("");
@@ -436,10 +438,8 @@ export function FolderDetail({
       } else {
         setAttempt(null);
       }
-      if (command) setUnconfirmedCommand(null);
       onRefresh();
     } catch (e) {
-      if (command) setUnconfirmedCommand(manualOutcomeUncertain(e) ? command : null);
       onFailure(e);
       setError(e instanceof Error ? e.message : "Запрос не подтверждён.");
     } finally {
@@ -448,7 +448,7 @@ export function FolderDetail({
     }
   }
   function submitManual(command: ManualPause) {
-    return runManual(() => provider.requestManual(command), command);
+    return runManual(() => provider.requestManual(command));
   }
   return (
     <>
@@ -538,14 +538,14 @@ export function FolderDetail({
           {canResume ? (
             <button
               className="btn primary"
-              disabled={busy || !!unconfirmedCommand || attempt?.status === "pending"}
+              disabled={commandDisabled}
               onClick={() => void runManual(() => provider.resume(f.id))}
             >
               Возобновить
             </button>
           ) : canControl && !r && !f.active_rule_id && observed.actual_paused === false ? (
             <button type="button" className="btn primary"
-              disabled={busy || !!unconfirmedCommand || attempt?.status === "pending"}
+              disabled={commandDisabled}
               onClick={() => void submitManual({
                 folder_id: id, mode: "set", desired_paused: true,
               })}>
@@ -590,7 +590,7 @@ export function FolderDetail({
                 <ManualScheduleActions
                   key={r.id}
                   rule={r}
-                  disabled={!canControl || busy || !!unconfirmedCommand || attempt?.status === "pending"}
+                  disabled={!canControl || commandDisabled}
                   submit={submitManual}
                   turnOff={() => runManual(() => provider.setRuleEnabled(r, false))}
                 />
@@ -620,11 +620,15 @@ export function FolderDetail({
           }}
         />
       )}
-      {unconfirmedCommand && (
-        <button type="button" className="btn" disabled={busy}
-          onClick={() => void submitManual(unconfirmedCommand)}>
-          Повторить исходный запрос
-        </button>
+      {manualState === "sending" && <p role="status">Отправляем запрос…</p>}
+      {manualState === "unconfirmed" && (
+        <div>
+          <p>Ответ на предыдущую команду не подтверждён.</p>
+          <button type="button" className="btn" disabled={busy}
+            onClick={() => void runManual(() => provider.retryManual(id), true)}>
+            Повторить исходный запрос
+          </button>
+        </div>
       )}
       {attempt && (
         <section className="panel" role="status" aria-label="Результат команды">
