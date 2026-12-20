@@ -1,0 +1,42 @@
+{
+  "id": "A11",
+  "role": "A",
+  "title": "Подключить собственные экземпляры Syncthing в отдельном профиле",
+  "branch": "codex/a11-managed-nodes",
+  "depends_on": [
+    "A2",
+    "A3",
+    "A4"
+  ],
+  "allow": [
+    "deploy/compose/image/entrypoint.py",
+    "deploy/compose/managed.yaml",
+    "deploy/compose/managed/**",
+    "deploy/compose/README.md",
+    "scripts/managed_stack.py",
+    "backend/app/config.py",
+    "backend/app/registry/resolver.py",
+    "backend/app/registry/service.py",
+    "backend/app/syncthing_adapter/factory.py",
+    "backend/app/syncthing_adapter/client.py",
+    "backend/app/contracts/interfaces.py",
+    "tests/contract/syncthing_adapter/test_managed_nodes.py",
+    "backend/app/api/nodes.py",
+    "backend/app/contracts/dto.py",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "tests/contract/shared/test_dto.py",
+    "tests/integration/registry/**",
+    "tests/integration/system/test_managed_nodes.py",
+    "docs/design/a/managed-nodes.md",
+    ".harness/tasks/A11.json",
+    "docs/agent-log/a/A11.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a11",
+  "acceptance": [
+    "Рабочий профиль запускается без демонстрационных контейнеров и принимает произвольные имена разрешённых подключений. Старый профиль сохраняет строгую проверку своей пары адресов.",
+    "Список подключений, регистрация и отключение работают через /api/connections и /api/nodes. Ключи и адреса API не попадают в браузер и логи. Изменение Device ID требует повторной проверки.",
+    "Новый узел доступен для наблюдения. Выполнение команд требует явного разрешения в серверной конфигурации. Отключение управления оставляет файлы, настройки Syncthing и историю на месте."
+  ]
+}
