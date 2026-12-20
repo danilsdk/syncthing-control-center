@@ -17,7 +17,33 @@ import type {
 } from "./types";
 import { ProviderError } from "./types";
 
+export type StoredFile = {
+  id: string;
+  name: string;
+  filename: string;
+  size: number;
+  type: string;
+  modified: string;
+  sha256: string;
+};
+export type SyncStatus = {
+  paused: boolean | null;
+  indexed: boolean | null;
+  peers: {
+    name: string;
+    state: "available" | "waiting" | "unknown" | "offline" | "paused";
+  }[];
+};
+
 const messages: Record<string, string> = {
+  storage_full: "Для новых файлов на стенде нет места.",
+  folder_unavailable: "Тестовая папка отключена или недоступна.",
+  storage_unavailable: "Папка на сервере временно недоступна.",
+  file_changed: "Файл изменился. Обновите список и откройте копию заново.",
+  file_missing: "Файл больше не доступен. Обновите список.",
+  invalid_file: "Не удалось проверить содержимое файла. Выберите другой файл.",
+  upload_conflict: "Передача прервалась. Обновите список и повторите загрузку.",
+  upload_busy: "Слишком много одновременных загрузок. Попробуйте позже.",
   invalid_credentials: "Неверный логин или пароль.",
   authentication_required: "Сессия завершена. Войдите снова.",
   auth_not_configured: "Администратор ещё не настроен на сервере.",
@@ -137,6 +163,37 @@ export class ApiProvider implements Provider {
       if (!page.items.length || offset + page.items.length >= page.total)
         return items;
     }
+  }
+  fileTarget() {
+    return this.request<{ folder_id: string }>("/api/demo-files/target");
+  }
+  listFiles() {
+    return this.request<{ folder_id: string; items: StoredFile[] }>(
+      "/api/demo-files",
+    );
+  }
+  fileStatus(id: string, sha256: string) {
+    return this.request<SyncStatus>(
+      `/api/demo-files/${encodeURIComponent(id)}/sync?sha256=${encodeURIComponent(sha256)}`,
+    );
+  }
+  filePart(id: string, offset: number, sha256: string) {
+    return this.request<{ data: string }>(
+      `/api/demo-files/${encodeURIComponent(id)}?offset=${offset}&sha256=${encodeURIComponent(sha256)}`,
+    );
+  }
+  uploadPart(part: {
+    id: string;
+    name: string;
+    size: number;
+    offset: number;
+    sha256: string;
+    data: string;
+  }) {
+    return this.request<{ saved: StoredFile | null }>("/api/demo-files", {
+      method: "POST",
+      body: JSON.stringify(part),
+    });
   }
   listNodes() {
     return this.all<Node>("/api/nodes");

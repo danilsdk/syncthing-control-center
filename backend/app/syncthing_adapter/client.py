@@ -1,9 +1,12 @@
 """A0 observations and safe folder commands for one server-resolved source."""
 
+import base64
+import hashlib
 import json
 import re
 from collections.abc import Callable
 from contextlib import contextmanager
+from datetime import datetime
 from threading import RLock
 from urllib.parse import quote, urlencode
 
@@ -223,6 +226,88 @@ class HttpSyncthingAdapter:
             if result.syncthing_folder_id != folder_id:
                 raise AdapterError("invalid_response")
             return result
+
+    def file_observation(self, folder_id: str, filename: str, content: bytes, modified: datetime):
+        """Bind availability to the verified source bytes, not just file metadata."""
+        # Syncthing v2.1.7 protocol.BlocksHash for files within the 15 MiB demo limit.
+        # A different block layout fails closed, even when size and mtime match.
+        block_size = 128 * 1024
+        size = len(content)
+        digest = hashlib.sha256()
+        for start in range(0, size, block_size):
+            digest.update(hashlib.sha256(content[start : start + block_size]).digest())
+        blocks_hash = base64.b64encode(digest.digest()).decode("ascii")
+        with self._operation():
+            folder_id = self._folder_id(folder_id)
+            own, _, _ = self._status()
+            config = self._json("/rest/config/folders/" + quote(folder_id, safe=""), timeout=2)
+            folder = self._folder(config)
+            if folder.syncthing_folder_id != folder_id:
+                raise AdapterError("invalid_response")
+            try:
+                members = {d["deviceID"] for d in config["devices"]} - {own}
+                devices = self._json("/rest/config/devices", timeout=2)
+                names = {d["deviceID"]: d["name"] for d in devices if d["deviceID"] in members}
+                if names.keys() != members or not all(isinstance(n, str) for n in names.values()):
+                    raise ValueError
+                connected = self._json("/rest/system/connections", timeout=2)["connections"]
+                availability = set()
+                indexed = False
+                if not folder.paused:
+                    query = urlencode({"folder": folder_id, "file": filename})
+                    try:
+                        data = self._json("/rest/db/file?" + query, timeout=2)
+                    except AdapterError as exc:
+                        if exc.code != "not_found":
+                            raise
+                    else:
+                        local, latest = data["local"], data["global"]
+                        indexed = (
+                            all(
+                                f["name"] == filename
+                                and f["size"] == size
+                                and f["deleted"] is False
+                                and f["invalid"] is False
+                                and f["ignored"] is False
+                                and f["mustRescan"] is False
+                                and f["type"] == "FILE_INFO_TYPE_FILE"
+                                for f in (local, latest)
+                            )
+                            and datetime.fromisoformat(local["modified"]) == modified
+                            and isinstance(local["version"], list)
+                            and bool(local["version"])
+                            and local["version"] == latest["version"]
+                        )
+                        if indexed and not all(
+                            f.get("blocksHash") == blocks_hash for f in (local, latest)
+                        ):
+                            indexed = None
+                        if indexed:
+                            # Syncthing 2.1.7 returns null when no peer offers the file.
+                            copies = data["availability"]
+                            if copies is not None:
+                                if not isinstance(copies, list):
+                                    raise ValueError
+                                availability = {
+                                    d["id"] for d in copies if d["fromTemporary"] is False
+                                }
+                peers = []
+                for device, name in sorted(names.items(), key=lambda p: p[1]):
+                    online = connected.get(device, {}).get("connected")
+                    if online is not True:
+                        state = "offline" if online is False else "unknown"
+                    elif folder.paused:
+                        state = "paused"
+                    elif indexed is None:
+                        state = "unknown"
+                    elif device in availability:
+                        state = "available"
+                    else:
+                        state = "waiting"
+                    peers.append({"name": name or "Устройство", "state": state})
+                return {"paused": folder.paused, "indexed": indexed, "peers": peers}
+            except (TypeError, KeyError, ValueError, AttributeError):
+                raise AdapterError("invalid_response") from None
 
     def read_runtime(self, folder_id: str) -> FolderRuntime:
         with self._operation():
