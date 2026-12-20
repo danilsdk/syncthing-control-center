@@ -1,0 +1,45 @@
+{
+  "id": "A15",
+  "role": "A",
+  "title": "Разрешить веб-загрузку в выбранную папку с копией на VPS",
+  "branch": "codex/a15-file-gateway",
+  "depends_on": [
+    "A12",
+    "A14",
+    "B10"
+  ],
+  "allow": [
+    "backend/app/api/files.py",
+    "backend/app/api/demo_files.py",
+    "backend/app/demo_files.py",
+    "backend/app/file_gateway/**",
+    "backend/app/main.py",
+    "backend/app/config.py",
+    "backend/app/contracts/dto.py",
+    "backend/app/contracts/errors.py",
+    "backend/app/models/entities.py",
+    "backend/app/models/__init__.py",
+    "backend/migrations/versions/a150_file_gateway.py",
+    "deploy/compose/managed.yaml",
+    "deploy/compose/image/entrypoint.py",
+    "deploy/compose/files.yaml",
+    "deploy/compose/managed/**",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "docs/design/a/data-model.md",
+    "tests/contract/shared/test_dto.py",
+    "tests/unit/file_gateway/**",
+    "tests/unit/demo_files/test_files.py",
+    "tests/integration/file_gateway/**",
+    "docs/design/a/file-gateway.md",
+    ".harness/tasks/A15.json",
+    "docs/agent-log/a/A15.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a15",
+  "acceptance": [
+    "Каждый разрешённый каталог связан с конкретным экземпляром папки. При отсутствии разрешения или изменении привязки чтение и запись прекращаются. Серверу доступна только выделенная область данных.",
+    "Загрузка частями проверяет целостность, квоту и тип. Неполные файлы не публикуются. Повтор фрагмента не создаёт вторую копию, прерванную загрузку можно безопасно продолжить или явно начать заново.",
+    "Скачивание связано с одной версией. При замене файла между запросами клиент получает конфликт без выдачи смешанной копии. Если серверная копия отключена, этот маршрут недоступен."
+  ]
+}

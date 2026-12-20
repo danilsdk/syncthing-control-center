@@ -20,7 +20,16 @@ export interface Session {
   expires_at: string;
 }
 
+export interface Connection {
+  connection_ref: string;
+  display_name: string;
+  allow_commands?: boolean;
+}
+
+export type NodeChange = { display_name: string } | { enabled: boolean };
+
 export interface Node {
+  allow_commands?: boolean;
   id: string;
   display_name: string;
   enabled: boolean;
@@ -48,6 +57,42 @@ export interface Folder {
   desired_paused: boolean | null;
   active_rule_id: string | null;
   is_stale: boolean;
+}
+
+export interface FolderParticipant {
+  relationship: "anchor" | "confirmed" | "incomplete" | "ambiguous";
+  device_id: string | null;
+  node_id: string | null;
+  folder_id: string | null;
+  display_name: string | null;
+  mode: "sendreceive" | "sendonly" | "receiveonly" | "receiveencrypted" | null;
+  present: boolean | null;
+  api_status: ApiStatus | null;
+  topology_observed_at: string | null;
+  observation_age_seconds: number | null;
+  is_stale: boolean;
+  actual_paused: boolean | null;
+  config_observed_at: string | null;
+  runtime_observed_at: string | null;
+  runtime_state: string | null;
+  need_bytes: number | null;
+  pull_errors: number | null;
+  runtime_error_code: string | null;
+  allowed_actions: "resume"[];
+  files_available: boolean;
+}
+
+export type TopologySource = Pick<
+  Folder,
+  "node_id" | "id" | "syncthing_folder_id"
+>;
+
+export interface FolderTopology {
+  node_id: string;
+  folder_id: string;
+  syncthing_folder_id: string;
+  label: string;
+  participants: FolderParticipant[];
 }
 
 export interface Rule {
@@ -104,12 +149,21 @@ export interface Metrics {
 export interface AnalyticsSummary {
   from: string;
   to: string;
+  node_id: string | null;
+  source: Execution["source"] | null;
   commands: Metrics;
-  api_checks: {
-    successful_checks: number;
-    total_checks: number;
-    success_ratio: number | null;
-  };
+  api_checks: ApiMetrics;
+  daily: {
+    date: string;
+    commands: Metrics;
+    api_checks: ApiMetrics;
+  }[];
+}
+
+export interface ApiMetrics {
+  successful_checks: number;
+  total_checks: number;
+  success_ratio: number | null;
 }
 
 export interface Page<T> {
@@ -134,6 +188,14 @@ export interface Provider {
   login(login: string, password: string): Promise<Session>;
   logout(): Promise<void>;
   listNodes(): Promise<Node[]>;
+  listConnections(): Promise<Connection[]>;
+  registerNode(reference: string, name: string): Promise<Node>;
+  changeNode(id: string, change: NodeChange): Promise<Node>;
+  listPeerIds(
+    folders: Pick<Folder, "node_id" | "id">[],
+    signal?: AbortSignal,
+  ): Promise<string[]>;
+  getTopology(folder: TopologySource): Promise<FolderTopology>;
   listFolders(nodeId: string): Promise<Folder[]>;
   listRules(): Promise<Rule[]>;
   createRule(input: RuleInput): Promise<Rule>;
@@ -143,7 +205,7 @@ export interface Provider {
   listExecutions(query?: ExecutionQuery): Promise<Page<Execution>>;
   listEvents(query?: EventQuery): Promise<Page<SyncEvent>>;
   getExecution(id: string): Promise<Execution>;
-  analytics(): Promise<AnalyticsSummary>;
+  analytics(query?: AnalyticsQuery): Promise<AnalyticsSummary>;
   resume(folderId: string): Promise<Execution>;
 }
 
@@ -167,7 +229,13 @@ interface HistoryQuery {
   node_id?: string;
 }
 
+export type AnalyticsQuery = Pick<HistoryQuery, "from" | "to" | "node_id"> & {
+  source?: Execution["source"];
+};
+
 export interface ExecutionQuery extends HistoryQuery {
+  folder_id?: string;
+  source?: "rule" | "manual";
   status?: ExecutionStatus | "";
 }
 

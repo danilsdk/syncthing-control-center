@@ -7,15 +7,39 @@ from pathlib import Path
 
 import pytest
 from app.contracts import WIRE_TYPES
-from app.contracts.dto import Analytics, NodePatch, RuleCreate, RulePatch
+from app.contracts.dto import (
+    Analytics,
+    DisableRuleAndPause,
+    FolderParticipant,
+    FolderTopology,
+    ManualPause,
+    ManualPauseRequest,
+    NodePatch,
+    PauseOverride,
+    RuleCreate,
+    RulePatch,
+    TemporaryPause,
+)
 from app.contracts.types import days_to_mask, hhmm_to_time, mask_to_days, time_to_hhmm
+from app.main import create_app
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import TypeAdapter, ValidationError
 
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = json.loads((ROOT / "docs/design/a/openapi.json").read_text(encoding="utf-8"))
 EXAMPLES = json.loads((ROOT / "docs/design/a/contract-examples.json").read_text(encoding="utf-8"))
-TYPES = {item.__name__: item for item in WIRE_TYPES}
+TYPES = {
+    item.__name__: item
+    for item in (
+        *WIRE_TYPES,
+        FolderParticipant,
+        FolderTopology,
+        ManualPause,
+        DisableRuleAndPause,
+        TemporaryPause,
+        PauseOverride,
+    )
+}
 
 
 def fixture_value(name):
@@ -93,12 +117,32 @@ def expand(schema, definitions):
 
 
 @pytest.mark.parametrize("name", sorted(TYPES))
-def test_all_30_wire_shapes_match_the_openapi_schema(name):
+def test_wire_shapes_match_the_openapi_schema(name):
     actual = TypeAdapter(TYPES[name]).json_schema(mode="validation")
     expected = SPEC["components"]["schemas"][name]
     assert expand(actual, actual.get("$defs", {})) == expand(
         expected, SPEC["components"]["schemas"]
     )
+
+
+def test_topology_operation_matches_the_protected_api_contract():
+    path = "/api/topology/nodes/{node_id}/folders/{folder_id}"
+    actual = create_app().openapi()["paths"][path]["get"]
+    assert actual == SPEC["paths"][path]["get"]
+    assert actual["security"] == [{"adminSession": []}]
+
+
+def test_manual_operation_publishes_the_same_discriminated_request_contract():
+    operation = SPEC["paths"]["/api/executions/manual"]["post"]
+    expected = operation["requestBody"]["content"]["application/json"]["schema"]
+    adapter = TypeAdapter(ManualPauseRequest)
+    actual = adapter.json_schema(ref_template="#/components/schemas/{model}")
+    assert expand(actual, actual["$defs"]) == expand(expected, SPEC["components"]["schemas"])
+    for name in ("manual_pause_requested", "disable_rule_and_resume", "temporary_pause_requested"):
+        input_value = fixture_value(name)
+        assert adapter.dump_python(adapter.validate_python(input_value), mode="json") == input_value
+    with pytest.raises(ValidationError):
+        adapter.validate_python(fixture_value("manual_pause_requested") | {"mode": "invented"})
 
 
 def test_wire_registry_covers_every_published_type():
@@ -170,10 +214,38 @@ def test_a_successful_execution_cannot_hide_incomplete_or_mismatched_evidence(ch
         TYPES["Execution"].model_validate(fixture_value("confirmed_configuration") | changes)
 
 
+@pytest.mark.parametrize("offset_us", [-1, 0, 1], ids=["before", "at", "after"])
+def test_override_confirmation_uses_observation_time(offset_us):
+    expiry = datetime(2026, 10, 24, 12, 0, 2, tzinfo=UTC)
+    observed_at = expiry + timedelta(microseconds=offset_us)
+    execution = fixture_value("override_pause_pending") | {
+        "status": "applied",
+        "observed_paused": True,
+        "restart_required": False,
+        "source_session_id": "a" * 64,
+        "sent_at": expiry - timedelta(seconds=1),
+        "verified_at": observed_at,
+        "completed_at": expiry + timedelta(seconds=1),
+        "override_expires_at": expiry,
+    }
+    if offset_us < 0:
+        assert TYPES["Execution"].model_validate(execution).verified_at == observed_at
+    else:
+        with pytest.raises(ValidationError, match="confirmed before expiry"):
+            TYPES["Execution"].model_validate(execution)
+        unknown = TYPES["Execution"].model_validate(
+            execution | {"status": "unknown", "error_code": "override_expired"}
+        )
+        assert unknown.verified_at == observed_at and unknown.observed_paused is True
+
+
 @pytest.mark.parametrize(
     "name,changes",
     [
-        ("manual_pending", {"desired_paused": True}),
+        ("manual_pending", {"rule_version": 1}),
+        ("manual_pending", {"manual_mode": "override"}),
+        ("override_pause_pending", {"override_expires_at": "2026-10-24T12:00:00Z"}),
+        ("confirmed_configuration", {"manual_mode": "set"}),
         ("cancelled_before_send", {"sent_at": "2026-10-24T12:00:00Z"}),
         ("manual_pending", {"completed_at": "2026-10-24T12:00:00Z"}),
         ("unknown_after_send", {"error_code": None}),

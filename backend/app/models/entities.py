@@ -1,10 +1,11 @@
 """A0 data model. Cross-row scheduling and state transitions belong to services."""
 
 from datetime import datetime, time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import (
+    ARRAY,
     CHAR,
     BigInteger,
     Boolean,
@@ -20,12 +21,17 @@ from sqlalchemy import (
     Time,
     UniqueConstraint,
     func,
+    select,
     text,
+    update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, IdentityMixin, TimestampsMixin
+
+if TYPE_CHECKING:
+    from app.contracts.dto import DisableRuleAndPause, ManualPauseRequest, TemporaryPause
 
 
 class AppUser(IdentityMixin, TimestampsMixin, Base):
@@ -108,6 +114,19 @@ class Folder(IdentityMixin, TimestampsMixin, Base):
             "(runtime_state IS NULL) = (runtime_observed_at IS NULL)", name="runtime_pair"
         ),
         CheckConstraint("need_bytes >= 0 AND pull_errors >= 0", name="counters_nonnegative"),
+        CheckConstraint(
+            "topology_mode IN ('sendreceive','sendonly','receiveonly','receiveencrypted')",
+            name="topology_mode",
+        ),
+        CheckConstraint(
+            "topology_observed_at IS NOT NULL OR "
+            "(topology_mode IS NULL AND topology_device_ids IS NULL)",
+            name="topology_observation",
+        ),
+        CheckConstraint(
+            "(runtime_error_code IS NULL) = (runtime_error_at IS NULL)",
+            name="runtime_error_pair",
+        ),
     )
 
     node_id: Mapped[UUID] = mapped_column(ForeignKey("managed_nodes.id", ondelete="RESTRICT"))
@@ -120,6 +139,11 @@ class Folder(IdentityMixin, TimestampsMixin, Base):
     runtime_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     need_bytes: Mapped[int | None] = mapped_column(BigInteger)
     pull_errors: Mapped[int | None] = mapped_column(BigInteger)
+    topology_mode: Mapped[str | None] = mapped_column(Text)
+    topology_device_ids: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    topology_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    runtime_error_code: Mapped[str | None] = mapped_column(Text)
+    runtime_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SyncRule(IdentityMixin, TimestampsMixin, Base):
@@ -150,6 +174,21 @@ class SyncRule(IdentityMixin, TimestampsMixin, Base):
     enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     version: Mapped[int] = mapped_column(Integer, server_default=text("1"))
 
+    @classmethod
+    def advance_for_manual(cls, request: "DisableRuleAndPause | TemporaryPause"):
+        """An update to execute with the new intent under the same folder lock and transaction."""
+        return (
+            update(cls)
+            .where(
+                cls.id == request.rule_id,
+                cls.folder_id == request.folder_id,
+                cls.enabled.is_(True),
+                cls.version == request.expected_version,
+            )
+            .values(enabled=request.mode == "override", version=cls.version + 1)
+            .returning(cls.version)
+        )
+
 
 class CommandExecution(IdentityMixin, Base):
     __tablename__ = "command_executions"
@@ -165,8 +204,23 @@ class CommandExecution(IdentityMixin, Base):
             "AND requested_by IS NULL AND idempotency_key IS NULL) OR "
             "(source = 'manual' AND rule_id IS NULL AND rule_version IS NULL "
             "AND rule_snapshot IS NULL AND requested_by IS NOT NULL "
-            "AND idempotency_key IS NOT NULL AND desired_paused IS FALSE)",
+            "AND idempotency_key IS NOT NULL)",
             name="source_fields",
+        ),
+        CheckConstraint(
+            "(manual_mode IS NULL AND manual_rule_id IS NULL AND manual_rule_version IS NULL "
+            "AND override_expires_at IS NULL AND (source <> 'manual' OR desired_paused IS FALSE)) "
+            "OR (source = 'manual' AND manual_mode IS NOT NULL AND ("
+            "(manual_mode = 'set' AND manual_rule_id IS NULL AND manual_rule_version IS NULL "
+            "AND override_expires_at IS NULL) OR "
+            "(manual_rule_id IS NOT NULL AND manual_rule_version IS NOT NULL "
+            "AND manual_rule_version BETWEEN 1 AND 2147483646 AND ("
+            "(manual_mode = 'disable_rule' AND override_expires_at IS NULL) OR "
+            "(manual_mode = 'override' AND override_expires_at IS NOT NULL "
+            "AND override_expires_at > created_at "
+            "AND (status <> 'applied' OR (verified_at IS NOT NULL "
+            "AND verified_at < override_expires_at)))))))",
+            name="manual_details",
         ),
         CheckConstraint(
             "status IN ('pending','applied','failed','unknown','cancelled')", name="status"
@@ -211,6 +265,13 @@ class CommandExecution(IdentityMixin, Base):
             unique=True,
             postgresql_where=text("source = 'manual'"),
         ),
+        Index(
+            "uq_command_executions_override_version",
+            "manual_rule_id",
+            "manual_rule_version",
+            unique=True,
+            postgresql_where=text("manual_mode = 'override'"),
+        ),
         Index("ix_command_executions_node_completed", "node_id", "completed_at"),
         Index("ix_command_executions_folder_created", "folder_id", "created_at"),
         Index("ix_command_executions_rule_created", "rule_id", "created_at"),
@@ -226,6 +287,10 @@ class CommandExecution(IdentityMixin, Base):
         ForeignKey("app_users.id", ondelete="RESTRICT")
     )
     idempotency_key: Mapped[UUID | None] = mapped_column()
+    manual_mode: Mapped[str | None] = mapped_column(Text)
+    manual_rule_id: Mapped[UUID | None] = mapped_column()
+    manual_rule_version: Mapped[int | None] = mapped_column(Integer)
+    override_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     desired_paused: Mapped[bool] = mapped_column(Boolean)
     status: Mapped[str] = mapped_column(Text, server_default=text("'pending'"))
     observed_paused: Mapped[bool | None] = mapped_column(Boolean)
@@ -236,6 +301,59 @@ class CommandExecution(IdentityMixin, Base):
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_code: Mapped[str | None] = mapped_column(String(80))
+
+    @classmethod
+    def pending_manual(
+        cls, request: "ManualPauseRequest", *, node_id: UUID, user_id: UUID, now: datetime
+    ) -> "CommandExecution":
+        fields = request.model_dump()
+        return cls(
+            node_id=node_id,
+            folder_id=request.folder_id,
+            source="manual",
+            requested_by=user_id,
+            idempotency_key=request.idempotency_key,
+            manual_mode=request.mode,
+            manual_rule_id=fields.get("rule_id"),
+            manual_rule_version=fields.get("expected_version"),
+            override_expires_at=fields.get("expires_at"),
+            desired_paused=request.desired_paused,
+            status="pending",
+            created_at=now,
+        )
+
+    def matches_manual(self, request: "ManualPauseRequest") -> bool:
+        # Legacy resume is the same intent as an explicit set with paused=false.
+        return self.source == "manual" and request.model_dump(exclude_none=True) == {
+            key: value
+            for key, value in {
+                "folder_id": self.folder_id,
+                "idempotency_key": self.idempotency_key,
+                "mode": self.manual_mode or "set",
+                "desired_paused": self.desired_paused,
+                "rule_id": self.manual_rule_id,
+                "expected_version": self.manual_rule_version,
+                "expires_at": self.override_expires_at,
+            }.items()
+            if value is not None
+        }
+
+    @classmethod
+    def active_override(cls, folder_id: UUID, now: datetime):
+        """Read the override valid for the active version in the same SQL snapshot."""
+        return (
+            select(cls)
+            .join(SyncRule, SyncRule.id == cls.manual_rule_id)
+            .where(
+                cls.folder_id == folder_id,
+                cls.manual_mode == "override",
+                cls.created_at <= now,
+                cls.override_expires_at > now,
+                SyncRule.folder_id == folder_id,
+                SyncRule.enabled.is_(True),
+                cls.manual_rule_version == SyncRule.version - 1,
+            )
+        )
 
 
 class SyncEvent(IdentityMixin, Base):

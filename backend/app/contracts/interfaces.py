@@ -11,7 +11,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, Field, SecretStr, StrictBool, field_validator, model_validator
 
-from app.contracts.dto import EventPayload
+from app.contracts.dto import DeviceId, EventPayload, FolderMode
 from app.contracts.types import (
     DTO,
     DisplayName,
@@ -81,6 +81,7 @@ class NodeConnection(DTO):
     node_id: UUID
     base_url: SecretStr = Field(exclude=True, repr=False)
     api_key: SecretStr = Field(exclude=True, repr=False)
+    allow_commands: StrictBool = True
 
     @field_validator("base_url")
     @classmethod
@@ -179,6 +180,8 @@ class FolderConfig(DTO):
     label: DisplayName
     paused: StrictBool
     observed_at: UtcDateTime
+    mode: FolderMode | None = None
+    device_ids: tuple[DeviceId, ...] | None = None
 
 
 class FolderRuntime(DTO):
@@ -224,6 +227,7 @@ class AdapterErrorCode(StrEnum):
     INVALID_RESPONSE = "invalid_response"
     IDENTITY_MISMATCH = "identity_mismatch"
     SESSION_CHANGED = "session_changed"
+    WRITE_NOT_ALLOWED = "write_not_allowed"
 
 
 class AdapterError(Exception):

@@ -185,3 +185,190 @@ describe("isolated demo provider", () => {
     });
   });
 });
+
+describe("device wizard", () => {
+  it("uses the prepared alias, local UUID and session token for writes", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json(session))
+      .mockResolvedValueOnce(json({ id: "n" }, 201))
+      .mockResolvedValueOnce(json({ id: "n", enabled: false }));
+    vi.stubGlobal("fetch", fetch);
+    const provider = new ApiProvider();
+    await provider.currentSession();
+    await provider.registerNode("office", "Сервер");
+    await provider.changeNode("internal/id", { enabled: false });
+    expect(
+      fetch.mock.calls
+        .slice(1)
+        .map(([url, r]) => [
+          url,
+          r.method,
+          r.headers.get("X-CSRF-Token"),
+          JSON.parse(r.body),
+        ]),
+    ).toEqual([
+      [
+        "/api/nodes",
+        "POST",
+        "test-csrf",
+        { connection_ref: "office", display_name: "Сервер" },
+      ],
+      ["/api/nodes/internal%2Fid", "PATCH", "test-csrf", { enabled: false }],
+    ]);
+  });
+  it("accepts a server without A12 but propagates expired sessions", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(json({}, 404))
+        .mockResolvedValueOnce(json({}, 401)),
+    );
+    const provider = new ApiProvider();
+    const folders = [{ node_id: "n", id: "f" }];
+    expect(await provider.listPeerIds(folders)).toEqual([]);
+    await expect(provider.listPeerIds(folders)).rejects.toMatchObject({
+      status: 401,
+    });
+  });
+  it("uses both local UUIDs and lists unregistered peers once", async () => {
+    const anchor = (node_id: string, folder_id: string) => ({
+      relationship: "anchor",
+      node_id,
+      folder_id,
+      is_stale: false,
+    });
+    const peer = { node_id: null, device_id: "PEER", is_stale: true };
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ error: { code: "folder_not_found" } }, 404))
+      .mockResolvedValueOnce(
+        json({
+          participants: [
+            anchor("a", "f/1"),
+            { node_id: "b", device_id: "MANAGED" },
+            peer,
+            { node_id: null, device_id: null },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(json({ participants: [anchor("b", "f2"), peer] }));
+    vi.stubGlobal("fetch", fetch);
+    const ids = await new ApiProvider().listPeerIds([
+      { node_id: "n", id: "removed" },
+      { node_id: "a", id: "f/1" },
+      { node_id: "b", id: "f2" },
+    ]);
+    expect(ids).toEqual(["PEER"]);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/topology/nodes/n/folders/removed",
+      "/api/topology/nodes/a/folders/f%2F1",
+      "/api/topology/nodes/b/folders/f2",
+    ]);
+  });
+  it("ignores neighbours from stale or unrelated topology observations", async () => {
+    const anchor = {
+      relationship: "anchor",
+      node_id: "n",
+      folder_id: "f",
+      is_stale: false,
+    };
+    for (const change of [
+      { is_stale: true },
+      { node_id: "other" },
+      { folder_id: "other" },
+    ]) {
+      const participants = [
+        { ...anchor, ...change },
+        { node_id: null, device_id: "PEER" },
+      ];
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ participants })));
+      const ids = await new ApiProvider().listPeerIds([
+        { node_id: "n", id: "f" },
+      ]);
+      expect(ids).toEqual([]);
+    }
+  });
+});
+
+describe("folder topology", () => {
+  const folder = { id: "c/1", node_id: "n/1", syncthing_folder_id: "shared" };
+  const anchor = { relationship: "anchor", node_id: "n/1", folder_id: "c/1" };
+  const data = {
+    ...anchor,
+    syncthing_folder_id: "shared",
+    participants: [anchor],
+  };
+  it("addresses the pair of internal IDs and accepts a stale anchor", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      json({
+        ...data,
+        participants: [{ ...anchor, is_stale: true, need_bytes: null }],
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const result = await new ApiProvider().getTopology(folder);
+    expect(fetch.mock.calls[0][0]).toBe(
+      "/api/topology/nodes/n%2F1/folders/c%2F1",
+    );
+    expect(result.participants[0].need_bytes).toBeNull();
+  });
+  it("rejects a missing, duplicate or unrelated anchor and wrong envelope", async () => {
+    for (const change of [
+      { folder_id: "other" },
+      { node_id: "other" },
+      { syncthing_folder_id: "other" },
+      { participants: [{ ...anchor, folder_id: "other" }] },
+      { participants: [{ ...anchor, node_id: "other" }] },
+      { participants: [] },
+      { participants: [anchor, anchor] },
+    ]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(json({ ...data, ...change })),
+      );
+      await expect(new ApiProvider().getTopology(folder)).rejects.toMatchObject(
+        {
+          code: "invalid_topology",
+        },
+      );
+    }
+  });
+});
+
+it("rejects a catalog that changed between the target and file reads", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(json({ folder_id: "first" }))
+      .mockResolvedValueOnce(json({ folder_id: "other", items: [] })),
+  );
+  const provider = new ApiProvider();
+  const target = await provider.fileTarget();
+  const files = provider.forFileFolder(target.folder_id);
+  await expect(files.listFiles()).rejects.toMatchObject({
+    code: "folder_mismatch",
+  });
+});
+
+it("isolates file targets but shares session expiry across screens", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json(session))
+    .mockResolvedValueOnce(json({ folder_id: "second", items: [] }))
+    .mockResolvedValueOnce(json({ folder_id: "first", items: [] }))
+    .mockResolvedValueOnce(json({ error: { code: "authentication_required" } }, 401))
+    .mockResolvedValueOnce(json({ version: 4 }));
+  vi.stubGlobal("fetch", fetch);
+  const provider = new ApiProvider();
+  await provider.currentSession();
+  const first = provider.forFileFolder("first");
+  const second = provider.forFileFolder("second");
+  expect((await second.listFiles()).folder_id).toBe("second");
+  expect((await first.listFiles()).folder_id).toBe("first");
+  await expect(first.listFiles()).rejects.toMatchObject({ status: 401 });
+  await provider.setRuleEnabled({ id: "rule-id", version: 3 } as Rule, false);
+  expect(fetch.mock.calls[4][1].headers.has("X-CSRF-Token")).toBe(false);
+});

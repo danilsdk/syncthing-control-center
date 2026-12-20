@@ -95,15 +95,19 @@ def test_duplicate_folder_list_cannot_create_partial_registry(realm):
     assert realm.service.nodes(50, 0).total == 0
 
 
-@pytest.mark.parametrize("change", ["removed", "rotated"])
+@pytest.mark.parametrize("change", ["removed", "rotated", "pin_changed", "permission_changed"])
 def test_server_connection_changed_during_registration_is_not_persisted(realm, change):
     source = realm.sources["http://127.0.0.1:18384"]
 
     def mutate():
         if change == "removed":
             realm.settings.connections.pop("node-a", None)
-        else:
+        elif change == "rotated":
             realm.settings.connections["node-a"].api_key = "rotated-public-key"
+        elif change == "pin_changed":
+            realm.settings.connections["node-a"].expected_device_id = "-".join(["AAAAAAA"] * 8)
+        else:
+            realm.settings.connections["node-a"].allow_commands = True
 
     source.on_list = mutate
     with pytest.raises(AppError) as error:
@@ -167,13 +171,53 @@ def test_offline_unknown_and_cache_preserve_values_and_checkpoint(realm, failure
     assert folders.items[0].is_stale and checkpoint(realm, node.id) == proof
 
 
+def test_pin_change_immediately_invalidates_cached_observations(realm):
+    config = realm.settings.connections["node-a"]
+    config.allow_commands = True
+    node = register(realm)
+    assert node.allow_commands
+    before = realm.service.folders(node.id, 50, 0)
+    calls = len(realm.calls)
+    config.expected_device_id = "-".join(["AAAAAAA"] * 8)
+    listed = realm.service.nodes(50, 0).items[0]
+    assert listed.api_status == "identity_mismatch" and listed.is_stale
+    assert not listed.allow_commands
+    after = realm.service.folders(node.id, 50, 0)
+    assert {f.id for f in before.items} == {f.id for f in after.items}
+    assert all(f.is_stale for f in after.items)
+    assert len(realm.calls) == calls
+    assert not realm.service.node(node.id).allow_commands
+
+
+def test_removed_alias_immediately_invalidates_cached_observations(realm):
+    realm.settings.connections["node-a"].allow_commands = True
+    node = register(realm)
+    before = realm.service.folders(node.id, 50, 0).items
+    assert node.allow_commands and not node.is_stale and all(not f.is_stale for f in before)
+    proof = checkpoint(realm, node.id)
+    calls = len(realm.calls)
+    del realm.settings.connections["node-a"]
+
+    listed = realm.service.nodes(50, 0).items[0]
+    assert listed.api_status == "unknown" and listed.is_stale and not listed.allow_commands
+    after = realm.service.folders(node.id, 50, 0).items
+    assert after == tuple(folder.model_copy(update={"is_stale": True}) for folder in before)
+    current = realm.service.node(node.id)
+    assert current.api_status == "unknown" and current.is_stale and not current.allow_commands
+    assert current.last_seen_at == node.last_seen_at
+    assert len(realm.calls) == calls
+    assert checkpoint(realm, node.id) == proof
+
+
 def test_identity_replacement_never_adopts_new_device_or_erases_folders(realm):
+    realm.settings.connections["node-a"].allow_commands = True
     node = register(realm)
     before = checkpoint(realm, node.id)
     realm.sources["http://127.0.0.1:18384"].device = "replacement-device"
     realm.clock.advance()
     current = realm.service.node(node.id)
     assert current.api_status == "identity_mismatch" and current.syncthing_device_id == "device-a"
+    assert not current.allow_commands
     assert realm.service.folders(node.id, 50, 0).total == 2
     assert checkpoint(realm, node.id) == before
 

@@ -2,7 +2,7 @@
 
 import math
 from datetime import date, timedelta
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import ConfigDict, Field, SecretStr, StrictBool, model_serializer, model_validator
@@ -65,13 +65,13 @@ class Login(DTO):
     password: SecretStr = Field(min_length=1, max_length=1024, exclude=True, repr=False)
 
 
-class Connection(DTO):
+class NodeCreate(DTO):
     connection_ref: ConnectionRef
     display_name: DisplayName
 
 
-class NodeCreate(Connection):
-    pass
+class Connection(NodeCreate):
+    allow_commands: StrictBool = Field(default=False, exclude_if=lambda allowed: not allowed)
 
 
 class PartialDTO(DTO):
@@ -100,6 +100,7 @@ class Node(DTO):
     display_name: DisplayName
     enabled: StrictBool
     syncthing_device_id: NonEmpty | None
+    allow_commands: StrictBool = Field(default=False, exclude_if=lambda allowed: not allowed)
     api_status: ApiStatus
     last_checked_at: UtcDateTime | None
     last_seen_at: UtcDateTime | None
@@ -112,6 +113,44 @@ class Node(DTO):
         if self.last_seen_at and self.last_checked_at and self.last_seen_at > self.last_checked_at:
             raise ValueError("Successful observation cannot be later than the last check")
         return self
+
+
+FolderMode = Literal["sendreceive", "sendonly", "receiveonly", "receiveencrypted"]
+DeviceId = Annotated[str, Field(pattern=r"^[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}$")]
+
+
+TopologyRelationship = Literal["anchor", "confirmed", "incomplete", "ambiguous"]
+
+
+class FolderParticipant(DTO):
+    relationship: TopologyRelationship
+    device_id: str | None
+    node_id: UUID | None
+    folder_id: UUID | None
+    display_name: DisplayName | None
+    mode: FolderMode | None
+    present: StrictBool | None
+    api_status: ApiStatus | None
+    topology_observed_at: UtcDateTime | None
+    observation_age_seconds: NonNegative | None
+    is_stale: StrictBool
+    actual_paused: StrictBool | None
+    config_observed_at: UtcDateTime | None
+    runtime_observed_at: UtcDateTime | None
+    runtime_state: str | None
+    need_bytes: NonNegative | None
+    pull_errors: NonNegative | None
+    runtime_error_code: str | None
+    allowed_actions: tuple[Literal["resume"], ...]
+    files_available: StrictBool
+
+
+class FolderTopology(DTO):
+    node_id: UUID
+    folder_id: UUID
+    syncthing_folder_id: SyncthingFolderId
+    label: DisplayName
+    participants: tuple[FolderParticipant, ...]
 
 
 class Folder(DTO):
@@ -188,12 +227,28 @@ class RulePatch(PartialDTO):
         return RuleFields.model_validate(fields | self.changes())
 
 
+class PauseOverride(DTO):
+    execution_id: UUID
+    desired_paused: StrictBool
+    starts_at: UtcDateTime
+    expires_at: UtcDateTime
+
+    @model_validator(mode="after")
+    def check_interval(self) -> Self:
+        if self.expires_at <= self.starts_at:
+            raise ValueError("An override must expire after it starts")
+        return self
+
+
 class Rule(RuleFields):
     id: UUID
     folder_id: UUID
     version: Positive
     created_at: UtcDateTime
     updated_at: UtcDateTime
+    pause_override: PauseOverride | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class RuleSnapshot(RuleFields):
@@ -205,6 +260,34 @@ class RuleSnapshot(RuleFields):
 class Resume(DTO):
     folder_id: UUID
     idempotency_key: UUID
+
+
+PauseMode = Literal["set", "disable_rule", "override"]
+
+
+class ManualPause(Resume):
+    mode: Literal["set"]
+    desired_paused: StrictBool
+
+
+class _RulePause(Resume):
+    rule_id: UUID
+    expected_version: Positive = Field(lt=2**31 - 1)
+    desired_paused: StrictBool
+
+
+class DisableRuleAndPause(_RulePause):
+    mode: Literal["disable_rule"]
+
+
+class TemporaryPause(_RulePause):
+    mode: Literal["override"]
+    expires_at: UtcDateTime
+
+
+ManualPauseRequest = Annotated[
+    ManualPause | DisableRuleAndPause | TemporaryPause, Field(discriminator="mode")
+]
 
 
 class Execution(DTO):
@@ -225,15 +308,23 @@ class Execution(DTO):
     verified_at: UtcDateTime | None
     completed_at: UtcDateTime | None
     error_code: NonEmpty | None
+    manual_mode: PauseMode | None = Field(default=None, exclude_if=lambda value: value is None)
+    override_expires_at: UtcDateTime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def check_evidence(self) -> Self:
         if self.source == "manual":
             if any(v is not None for v in (self.rule_id, self.rule_version, self.rule_snapshot)):
                 raise ValueError("Manual execution cannot contain rule fields")
-            if self.desired_paused:
-                raise ValueError("Manual execution must resume")
+            if (self.manual_mode == "override") != (self.override_expires_at is not None):
+                raise ValueError("Only a temporary override requires an expiry")
+            if self.override_expires_at is not None and self.override_expires_at <= self.created_at:
+                raise ValueError("An override must expire after it starts")
         else:
+            if self.manual_mode is not None or self.override_expires_at is not None:
+                raise ValueError("Rule execution cannot contain manual metadata")
             snapshot = self.rule_snapshot
             if snapshot is None or self.rule_version != snapshot.version:
                 raise ValueError("Rule execution requires a matching version and snapshot")
@@ -256,6 +347,11 @@ class Execution(DTO):
                 or self.error_code is not None
             ):
                 raise ValueError("Applied execution requires complete confirmation evidence")
+            if (
+                self.override_expires_at is not None
+                and self.verified_at >= self.override_expires_at
+            ):
+                raise ValueError("An applied override must be confirmed before expiry")
         elif self.status != ExecutionStatus.PENDING and not self.error_code:
             raise ValueError("Unsuccessful execution requires a reason")
         if self.status == ExecutionStatus.CANCELLED and self.sent_at is not None:

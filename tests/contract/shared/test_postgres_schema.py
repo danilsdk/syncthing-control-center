@@ -9,8 +9,9 @@ from uuid import uuid4
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from app.config import Settings
-from app.db import Database, DatabaseNotReady
+from app.db import MIGRATIONS_DIRECTORY, Database, DatabaseNotReady
 from app.main import create_app
 from app.models import (
     AppUser,
@@ -148,7 +149,8 @@ def test_migration_roundtrip_and_metadata_agree(pg):
         migrate(connection)
         migrate(connection)  # Reapplying head is a no-op.
         context = MigrationContext.configure(connection, opts={"compare_server_default": True})
-        assert context.get_current_revision() == "a101_stream_anchor"
+        head = ScriptDirectory(str(MIGRATIONS_DIRECTORY)).get_current_head()
+        assert head is not None and context.get_current_revision() == head
         assert compare_metadata(context, Base.metadata) == []
 
 
@@ -393,7 +395,7 @@ def test_applied_requires_complete_ordered_evidence(pg, changes, constraint):
         ({"completed_at": NOW}, "completion"),
         ({"verified_at": NOW}, "completion"),
         ({"error_code": "unexpected"}, "completion"),
-        ({"source": "manual"}, "source_fields"),
+        ({"source": "manual", "desired_paused": False}, "source_fields"),
         ({"rule_snapshot": None}, "source_fields"),
         ({"rule_snapshot": []}, "source_fields"),
         ({"requested_by": "user"}, "source_fields"),
@@ -467,11 +469,16 @@ def test_manual_idempotency_and_pending_uniqueness(pg):
         pg,
         CommandExecution,
         values | {"idempotency_key": uuid4(), "desired_paused": True},
-        "ck_command_executions_source_fields",
+        "ck_command_executions_manual_details",
     )
     with pg.begin() as connection:
         connection.execute(
-            insert(CommandExecution).values(**(values | {"idempotency_key": uuid4()}))
+            insert(CommandExecution).values(
+                **(
+                    values
+                    | {"idempotency_key": uuid4(), "manual_mode": "set", "desired_paused": True}
+                )
+            )
         )
 
 
