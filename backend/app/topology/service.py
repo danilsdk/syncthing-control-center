@@ -24,6 +24,7 @@ class Member:
     online: bool
     topology_current: bool
     resume_allowed: bool
+    files_available: bool
 
     @property
     def peers(self) -> set[str]:
@@ -32,7 +33,23 @@ class Member:
         return set(self.folder.topology_device_ids or ()) - {self.node.syncthing_device_id}
 
 
-def _member(node, folder, busy, settings: Settings, now: datetime) -> Member:
+def _superseded(folder: Folder) -> bool:
+    # The registry can refresh ordinary folder fields without writing topology.
+    return (
+        folder.config_observed_at is not None
+        and folder.topology_observed_at is not None
+        and folder.config_observed_at > folder.topology_observed_at
+    )
+
+
+def _member(
+    node: ManagedNode,
+    folder: Folder | None,
+    busy: bool,
+    settings: Settings,
+    now: datetime,
+    files_target: tuple[UUID, UUID] | None,
+) -> Member:
     configured = settings.connections.get(node.connection_ref)
     status = ApiStatus(node.api_status)
     if configured is None:
@@ -51,6 +68,7 @@ def _member(node, folder, busy, settings: Settings, now: datetime) -> Member:
         present
         and folder.topology_device_ids is not None
         and not stale(folder.topology_observed_at, now, threshold)
+        and not _superseded(folder)
     )
     resume_allowed = (
         present
@@ -59,7 +77,13 @@ def _member(node, folder, busy, settings: Settings, now: datetime) -> Member:
         and not busy
         and not stale(folder.config_observed_at, now, threshold)
     )
-    return Member(node, folder, status, online, topology_current, resume_allowed)
+    files_available = (
+        node.enabled
+        and folder is not None
+        and folder.present
+        and (node.id, folder.id) == files_target
+    )
+    return Member(node, folder, status, online, topology_current, resume_allowed, files_available)
 
 
 def _group(anchor: Member, by_device: dict[str, list[Member]]) -> dict[UUID, Member]:
@@ -91,12 +115,22 @@ def _participant(
     node = member.node if member else None
     folder = member.folder if member else None
     observed_at = folder.topology_observed_at if folder else None
+    runtime_error = None
+    if (
+        folder is not None
+        and folder.runtime_error_at is not None
+        and (
+            folder.runtime_observed_at is None
+            or folder.runtime_error_at >= folder.runtime_observed_at
+        )
+    ):
+        runtime_error = folder.runtime_error_code
     current_runtime = (
         member is not None
         and member.online
         and folder is not None
         and folder.present
-        and folder.runtime_error_code is None
+        and runtime_error is None
         and not stale(folder.runtime_observed_at, now, threshold)
     )
     allowed = (
@@ -110,7 +144,7 @@ def _participant(
         node_id=node.id if node else None,
         folder_id=folder.id if folder else None,
         display_name=node.display_name if node else None,
-        mode=folder.topology_mode if folder else None,
+        mode=folder.topology_mode if folder and not _superseded(folder) else None,
         present=folder.present if folder else None,
         api_status=member.status if member else None,
         topology_observed_at=observed_at,
@@ -126,9 +160,9 @@ def _participant(
         runtime_state=folder.runtime_state if current_runtime else None,
         need_bytes=folder.need_bytes if current_runtime else None,
         pull_errors=folder.pull_errors if current_runtime else None,
-        runtime_error_code=folder.runtime_error_code if folder else None,
+        runtime_error_code=runtime_error,
         allowed_actions=allowed,
-        files_available=False,
+        files_available=member.files_available if member else False,
     )
 
 
@@ -174,7 +208,13 @@ def _participants(anchor: Member, members: list[Member], now: datetime, threshol
 
 
 def read_topology(
-    database: Database, settings: Settings, now: datetime, node_id: UUID, folder_id: UUID
+    database: Database,
+    settings: Settings,
+    now: datetime,
+    node_id: UUID,
+    folder_id: UUID,
+    *,
+    files_target: tuple[UUID, UUID] | None = None,
 ) -> FolderTopology:
     requested = (
         select(Folder.syncthing_folder_id)
@@ -206,7 +246,7 @@ def read_topology(
     try:
         with database.session() as session:
             members = [
-                _member(node, folder, busy, settings, now)
+                _member(node, folder, busy, settings, now, files_target)
                 for node, folder, busy in session.execute(statement)
             ]
     except DatabaseNotReady:

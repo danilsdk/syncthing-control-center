@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
@@ -155,6 +156,13 @@ def create_app(
     app.state.database = db
     app.state.clock = current_clock
     app.state.adapters = factory
+    app.state.demo_files_enabled = any(
+        isinstance(route, APIRoute)
+        and route.path == "/demo-files/target"
+        and "GET" in route.methods
+        for router in routers
+        for route in router.routes
+    )
     app.state.registry = (
         registry
         if registry is not None

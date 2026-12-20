@@ -6,6 +6,7 @@ from datetime import UTC, datetime, time, timedelta
 from uuid import uuid4
 
 import pytest
+from app.api.demo_files import demo_router
 from app.collection import ObservationCollector
 from app.config import ConnectionSettings, Settings
 from app.contracts.interfaces import (
@@ -45,7 +46,17 @@ class Realm:
     clock: Clock
     nodes: dict
 
-    def observe(self, letter, peers, *, label="Shared", runtime_error=None):
+    def adapter(
+        self,
+        letter,
+        peers,
+        *,
+        label="Shared",
+        mode=None,
+        runtime_error=None,
+        runtime=("idle", 0, 0),
+        folder_key=FOLDER,
+    ):
         timestamp = self.clock.now_utc()
         device_id = DEVICES[letter]
 
@@ -66,11 +77,11 @@ class Realm:
                     return []
                 return [
                     FolderConfig(
-                        syncthing_folder_id=FOLDER,
+                        syncthing_folder_id=folder_key,
                         label=label,
                         paused=letter == "a",
                         observed_at=timestamp,
-                        mode="sendreceive" if letter == "a" else "receiveonly",
+                        mode=mode or ("sendreceive" if letter == "a" else "receiveonly"),
                         device_ids=tuple(DEVICES[peer] for peer in peers),
                     )
                 ]
@@ -78,8 +89,12 @@ class Realm:
             def read_runtime(self, _folder_id):
                 if runtime_error:
                     raise AdapterError(runtime_error)
+                state, need_bytes, pull_errors = runtime
                 return FolderRuntime(
-                    state="idle", need_bytes=0, pull_errors=0, observed_at=timestamp
+                    state=state,
+                    need_bytes=need_bytes,
+                    pull_errors=pull_errors,
+                    observed_at=timestamp,
                 )
 
             def for_node(self, _node_id):
@@ -88,12 +103,21 @@ class Realm:
             def close(self):
                 pass
 
+        return Source()
+
+    def observe(self, letter, peers, **options):
+        source = self.adapter(letter, peers, **options)
         result = ObservationCollector(
-            self.settings, self.database, self.clock, factory_provider=Source
+            self.settings, self.database, self.clock, factory_provider=lambda: source
         ).observe(self.nodes[letter])
         assert result.cache_updated and not result.config_error
         with self.database.session() as session:
-            return session.scalar(select(Folder.id).where(Folder.node_id == self.nodes[letter]))
+            return session.scalar(
+                select(Folder.id).where(
+                    Folder.node_id == self.nodes[letter],
+                    Folder.syncthing_folder_id == options.get("folder_key", FOLDER),
+                )
+            )
 
     def topology(self, root, folder):
         result = read_topology(
@@ -219,6 +243,88 @@ def test_rename_unilateral_link_runtime_failure_and_disappearance_keep_uuid_and_
     assert members[DEVICES["a"]].is_stale and not members[DEVICES["a"]].allowed_actions
 
 
+def login(client):
+    response = client.post(
+        "/api/auth/login",
+        headers={"Origin": ORIGIN},
+        json={"login": "a12-admin", "password": "only-for-private-test-1234"},
+    )
+    assert response.status_code == 200
+
+
+def test_registry_refresh_invalidates_topology_and_recovers_runtime_before_collection(realm):
+    root = realm.observe("a", "ab")
+    peer = realm.observe("b", "ab", runtime_error="timeout")
+    previous = realm.topology("a", root)[1][DEVICES["b"]]
+    assert previous.relationship == "confirmed" and previous.mode == "receiveonly"
+    assert previous.runtime_error_code == "timeout" and previous.need_bytes is None
+
+    realm.clock.current += timedelta(seconds=31)
+    source = realm.adapter("b", "b", mode="sendonly", runtime=("syncing", 42, 1))
+    create_administrator(realm.database, "a12-admin", "only-for-private-test-1234")
+    with TestClient(
+        create_app(realm.settings, database=realm.database, clock=realm.clock, adapters=source),
+        base_url=ORIGIN,
+    ) as client:
+        login(client)
+        response = client.get(f"/api/nodes/{realm.nodes['b']}/folders")
+        assert response.status_code == 200
+        (observed,) = response.json()["items"]
+        assert observed["id"] == str(peer) and observed["need_bytes"] == 42
+
+        refreshed = realm.topology("a", root)[1][DEVICES["b"]]
+        assert refreshed.folder_id == peer and refreshed.relationship == "incomplete"
+        assert refreshed.is_stale and refreshed.mode is None
+        assert refreshed.config_observed_at > refreshed.topology_observed_at
+        assert refreshed.runtime_observed_at == realm.clock.now_utc()
+        assert (refreshed.runtime_state, refreshed.need_bytes, refreshed.pull_errors) == (
+            "syncing",
+            42,
+            1,
+        )
+        assert refreshed.runtime_error_code is None
+
+    realm.clock.current += timedelta(seconds=1)
+    assert realm.observe("b", "b", mode="sendonly") == peer
+    seen = realm.topology("a", root)[1][DEVICES["b"]]
+    assert seen.relationship == "ambiguous" and not seen.is_stale
+    assert seen.mode == "sendonly"
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_files_availability_matches_the_enabled_profile_and_exact_copy(realm, tmp_path, enabled):
+    realm.settings.connections["demo-a"] = realm.settings.connections["a"]
+    with realm.database.session() as session, session.begin():
+        session.get(ManagedNode, realm.nodes["a"]).connection_ref = "demo-a"
+
+    root = realm.observe("a", "ab", folder_key="scc-defense")
+    peer = realm.observe("b", "ab", folder_key="scc-defense")
+    create_administrator(realm.database, "a12-admin", "only-for-private-test-1234")
+    routers = [demo_router(tmp_path)] if enabled else []
+    with TestClient(
+        create_app(realm.settings, database=realm.database, clock=realm.clock, routers=routers),
+        base_url=ORIGIN,
+    ) as client:
+        login(client)
+        target = client.get("/api/demo-files/target")
+        assert target.status_code == (200 if enabled else 404)
+        if enabled:
+            assert target.json()["folder_id"] == str(root)
+        route = f"/api/topology/nodes/{realm.nodes['a']}/folders/{root}"
+        response = client.get(route)
+        assert response.status_code == 200
+        assert {p["folder_id"]: p["files_available"] for p in response.json()["participants"]} == {
+            str(root): enabled,
+            str(peer): False,
+        }
+        if enabled:
+            with realm.database.session() as session, session.begin():
+                session.get(Folder, root).present = False
+            assert client.get("/api/demo-files/target").status_code == 503
+            previous = client.get(route).json()["participants"][0]
+            assert previous["files_available"] is False
+
+
 def test_api_is_private_and_validates_the_uuid_pair(realm):
     root = realm.observe("a", "ab")
     peer = realm.observe("b", "ab")
@@ -228,12 +334,7 @@ def test_api_is_private_and_validates_the_uuid_pair(realm):
     ) as client:
         route = f"/api/topology/nodes/{realm.nodes['a']}/folders/{root}"
         assert client.get(route).status_code == 401
-        auth = client.post(
-            "/api/auth/login",
-            headers={"Origin": ORIGIN},
-            json={"login": "a12-admin", "password": "only-for-private-test-1234"},
-        )
-        assert auth.status_code == 200
+        login(client)
         data = client.get(route)
         assert data.status_code == 200 and data.headers["cache-control"] == "no-store"
         assert {item["folder_id"] for item in data.json()["participants"]} == {str(root), str(peer)}
