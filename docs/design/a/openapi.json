@@ -1177,6 +1177,104 @@
         ]
       }
     },
+    "/api/executions/manual": {
+      "post": {
+        "operationId": "create_manual_execution",
+        "summary": "Принять ручную команду или временное исключение",
+        "responses": {
+          "202": {
+            "description": "Автоматизация приняла намерение. Результат проверяется отдельно.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Execution"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "200": {
+            "description": "Вернулось ранее принятое идентичное намерение.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Execution"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "executions"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "disable_rule": "#/components/schemas/DisableRuleAndPause",
+                    "override": "#/components/schemas/TemporaryPause",
+                    "set": "#/components/schemas/ManualPause"
+                  },
+                  "propertyName": "mode"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ManualPause"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DisableRuleAndPause"
+                  },
+                  {
+                    "$ref": "#/components/schemas/TemporaryPause"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 32
+            }
+          }
+        ],
+        "description": "Контракт A13. Подключение маршрута и отправка команд относятся к B14."
+      }
+    },
     "/api/executions/{execution_id}": {
       "get": {
         "operationId": "get_execution",
@@ -2044,6 +2142,17 @@
             "type": "string",
             "format": "date-time",
             "pattern": "Z$"
+          },
+          "pause_override": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PauseOverride"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -2277,6 +2386,38 @@
                 "type": "null"
               }
             ]
+          },
+          "manual_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "set",
+                  "disable_rule",
+                  "override"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Manual Mode"
+          },
+          "override_expires_at": {
+            "description": "Для applied время verified_at строго раньше окончания исключения. Наблюдение на границе срока и позже допускается в unknown.",
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Override Expires At"
           }
         },
         "required": [
@@ -3177,6 +3318,169 @@
           "participants"
         ],
         "title": "FolderTopology",
+        "type": "object"
+      },
+      "PauseOverride": {
+        "additionalProperties": false,
+        "properties": {
+          "execution_id": {
+            "format": "uuid",
+            "title": "Execution Id",
+            "type": "string"
+          },
+          "desired_paused": {
+            "title": "Desired Paused",
+            "type": "boolean"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "pattern": "Z$",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "pattern": "Z$",
+            "title": "Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "execution_id",
+          "desired_paused",
+          "starts_at",
+          "expires_at"
+        ],
+        "title": "PauseOverride",
+        "type": "object"
+      },
+      "ManualPause": {
+        "additionalProperties": false,
+        "properties": {
+          "folder_id": {
+            "format": "uuid",
+            "title": "Folder Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "mode": {
+            "const": "set",
+            "title": "Mode",
+            "type": "string"
+          },
+          "desired_paused": {
+            "title": "Desired Paused",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "folder_id",
+          "idempotency_key",
+          "mode",
+          "desired_paused"
+        ],
+        "title": "ManualPause",
+        "type": "object"
+      },
+      "DisableRuleAndPause": {
+        "additionalProperties": false,
+        "properties": {
+          "folder_id": {
+            "format": "uuid",
+            "title": "Folder Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "rule_id": {
+            "format": "uuid",
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "expected_version": {
+            "exclusiveMaximum": 2147483647,
+            "minimum": 1,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "desired_paused": {
+            "title": "Desired Paused",
+            "type": "boolean"
+          },
+          "mode": {
+            "const": "disable_rule",
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder_id",
+          "idempotency_key",
+          "rule_id",
+          "expected_version",
+          "desired_paused",
+          "mode"
+        ],
+        "title": "DisableRuleAndPause",
+        "type": "object"
+      },
+      "TemporaryPause": {
+        "additionalProperties": false,
+        "properties": {
+          "folder_id": {
+            "format": "uuid",
+            "title": "Folder Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "rule_id": {
+            "format": "uuid",
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "expected_version": {
+            "exclusiveMaximum": 2147483647,
+            "minimum": 1,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "desired_paused": {
+            "title": "Desired Paused",
+            "type": "boolean"
+          },
+          "mode": {
+            "const": "override",
+            "title": "Mode",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "pattern": "Z$",
+            "title": "Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder_id",
+          "idempotency_key",
+          "rule_id",
+          "expected_version",
+          "desired_paused",
+          "mode",
+          "expires_at"
+        ],
+        "title": "TemporaryPause",
         "type": "object"
       }
     },
