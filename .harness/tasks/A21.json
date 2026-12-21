@@ -1,0 +1,18 @@
+{
+  "id": "A21",
+  "role": "A",
+  "title": "Проверять атомарный отказ отката A13 при наличии следующих миграций",
+  "branch": "codex/a21-rollback-contract-test",
+  "depends_on": ["A13"],
+  "allow": [
+    ".harness/tasks/A21.json",
+    "tests/contract/shared/test_pause_overrides.py",
+    "docs/agent-log/a/A21.md"
+  ],
+  "deny": [],
+  "spec": "docs/design/a/pause-contract.md#миграция",
+  "acceptance": [
+    "Проверка ловит отказ Alembic после выхода из транзакции и подтверждает сохранение исходной ревизии.",
+    "Полный контрактный прогон PostgreSQL проходит с последующей миграцией A15."
+  ]
+}
