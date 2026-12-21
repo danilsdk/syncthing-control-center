@@ -95,6 +95,39 @@ export interface FolderTopology {
   participants: FolderParticipant[];
 }
 
+export type DeliveryEvidence = "syncthing" | "device_bytes";
+
+export interface DeliveryPolicy {
+  required_device_ids: string[];
+  deadline_at: string | null;
+  required_evidence: DeliveryEvidence;
+}
+
+export interface DeliveryRecipient {
+  device_id: string;
+  state: "waiting" | "available" | "paused" | "offline" | "stale";
+  required: boolean;
+  observed_at: string;
+  confirmed_at: string | null;
+  evidence: "syncthing" | null;
+}
+
+export interface DeliveryVersion {
+  id: string;
+  previous_id: string | null;
+  filename: string;
+  size: number;
+  sha256: string;
+  source: "web" | "local";
+  discovered_at: string;
+  ended_at: string | null;
+  deadline_at: string | null;
+  deadline_missed: boolean;
+  required_evidence: DeliveryEvidence;
+  evidence_supported: boolean;
+  recipients: DeliveryRecipient[];
+}
+
 export interface Rule {
   id: string;
   folder_id: string;

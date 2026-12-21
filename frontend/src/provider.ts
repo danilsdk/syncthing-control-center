@@ -4,6 +4,8 @@ import type {
   NodeChange,
   AnalyticsQuery,
   EventQuery,
+  DeliveryPolicy,
+  DeliveryVersion,
   Execution,
   ExecutionQuery,
   Folder,
@@ -30,6 +32,28 @@ export type StoredFile = {
   modified: string;
   sha256: string;
 };
+export type GatewayCatalog = {
+  topology: FolderTopology;
+  configured_peer_ids: string[];
+  items: StoredFile[];
+};
+export type UploadPart = {
+  id: string;
+  name: string;
+  size: number;
+  offset: number;
+  sha256: string;
+  data: string;
+};
+export type UploadProgress = {
+  next_offset: number;
+  saved: StoredFile | null;
+};
+
+function gatewayPath(folderId: string) {
+  return `/api/files/${encodeURIComponent(folderId)}`;
+}
+
 export type SyncStatus = {
   paused: boolean | null;
   indexed: boolean | null;
@@ -43,6 +67,11 @@ const messages: Record<string, string> = {
   storage_full: "Для новых файлов на стенде нет места.",
   folder_unavailable: "Тестовая папка отключена или недоступна.",
   storage_unavailable: "Папка на сервере временно недоступна.",
+  file_target_unavailable: "Для этой копии файловый шлюз недоступен.",
+  file_source_unavailable: "Файловый шлюз не смог связаться с источником.",
+  upload_missing: "Загрузка отсутствует или истекло время её хранения.",
+  delivery_unavailable: "История этой копии недоступна.",
+  unknown_delivery_recipient: "Состав наблюдаемых устройств изменился. Обновите список получателей.",
   file_changed: "Файл изменился. Обновите список и откройте копию заново.",
   file_missing: "Файл больше не доступен. Обновите список.",
   invalid_file: "Не удалось проверить содержимое файла. Выберите другой файл.",
@@ -130,6 +159,9 @@ export class ApiProvider implements Provider {
     if (options.method && options.method !== "GET" && this.session.csrfToken)
       headers.set("X-CSRF-Token", this.session.csrfToken);
     const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (options.signal?.aborted) abort();
+    else options.signal?.addEventListener("abort", abort, { once: true });
     const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
       const response = await fetch(path, {
@@ -167,6 +199,7 @@ export class ApiProvider implements Provider {
       );
     } finally {
       clearTimeout(timeout);
+      options.signal?.removeEventListener("abort", abort);
     }
   }
   async currentSession() {
@@ -224,23 +257,70 @@ export class ApiProvider implements Provider {
       `/api/demo-files/${encodeURIComponent(id)}/sync?sha256=${encodeURIComponent(sha256)}`,
     );
   }
-  filePart(id: string, offset: number, sha256: string) {
+  filePart(id: string, offset: number, sha256: string, signal?: AbortSignal) {
     return this.request<{ data: string }>(
       `/api/demo-files/${encodeURIComponent(id)}?offset=${offset}&sha256=${encodeURIComponent(sha256)}`,
+      { signal },
     );
   }
-  uploadPart(part: {
-    id: string;
-    name: string;
-    size: number;
-    offset: number;
-    sha256: string;
-    data: string;
-  }) {
+  uploadPart(part: UploadPart) {
     return this.request<{ saved: StoredFile | null }>("/api/demo-files", {
       method: "POST",
       body: JSON.stringify(part),
     });
+  }
+  async gatewayCatalog(folderId: string, signal?: AbortSignal) {
+    const catalog = await this.request<GatewayCatalog>(gatewayPath(folderId), { signal });
+    if (catalog.topology?.folder_id !== folderId)
+      throw new ProviderError("Ответ относится к другой копии папки.", "folder_mismatch");
+    if (
+      !Array.isArray(catalog.topology.participants) ||
+      !Array.isArray(catalog.configured_peer_ids) ||
+      !Array.isArray(catalog.items)
+    )
+      throw new ProviderError("Каталог файлов не получен.", "invalid_response");
+    return catalog;
+  }
+  gatewayFilePart(folderId: string, id: string, offset: number, sha256: string, signal: AbortSignal) {
+    const query = new URLSearchParams({ offset: String(offset), sha256 });
+    return this.request<{ data: string }>(
+      `${gatewayPath(folderId)}/${encodeURIComponent(id)}?${query}`,
+      { signal },
+    );
+  }
+  gatewayUploadPart(folderId: string, part: UploadPart, signal: AbortSignal) {
+    return this.request<UploadProgress>(`${gatewayPath(folderId)}/uploads`, {
+      method: "POST",
+      body: JSON.stringify(part),
+      signal,
+    });
+  }
+  gatewayUploadStatus(folderId: string, id: string, signal: AbortSignal) {
+    return this.request<UploadProgress>(
+      `${gatewayPath(folderId)}/uploads/${encodeURIComponent(id)}`,
+      { signal },
+    );
+  }
+  gatewayCancelUpload(folderId: string, id: string, signal: AbortSignal) {
+    return this.request<void>(
+      `${gatewayPath(folderId)}/uploads/${encodeURIComponent(id)}`,
+      { method: "DELETE", signal },
+    );
+  }
+  async deliveryHistory(folderId: string, offset: number, signal: AbortSignal) {
+    const page = await this.request<Page<DeliveryVersion>>(
+      `/api/deliveries/${encodeURIComponent(folderId)}?limit=100&offset=${offset}`,
+      { signal },
+    );
+    if (!Array.isArray(page.items) || !Number.isInteger(page.total) || page.offset !== offset)
+      throw new ProviderError("История доставки не получена.", "invalid_response");
+    return page;
+  }
+  saveDeliveryPolicy(folderId: string, versionId: string, policy: DeliveryPolicy, signal: AbortSignal) {
+    return this.request<DeliveryVersion>(
+      `/api/deliveries/${encodeURIComponent(folderId)}/${encodeURIComponent(versionId)}`,
+      { method: "PATCH", body: JSON.stringify(policy), signal },
+    );
   }
   listNodes() {
     return this.all<Node>("/api/nodes");

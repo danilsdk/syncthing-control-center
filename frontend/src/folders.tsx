@@ -15,6 +15,7 @@ import {
   useQueryUpdate,
   useRoute,
   navigate,
+  gatewayFilesPath,
 } from "./navigation";
 import {
   folderName,
@@ -478,6 +479,11 @@ export function FolderDetail({
                 <Icon name="docs" /> Открыть файлы
               </PageLink>
             )}
+          {provider.mode === "api" && f.present && n?.enabled !== false && (
+            <PageLink className="quiet" to={gatewayFilesPath(f.id)}>
+              <Icon name="docs" /> Каталог копии на VPS
+            </PageLink>
+          )}
           <PageLink className="quiet" to={folderPath(f) + "/appearance"}>
             <Icon name="tune" />
             Имя и значок

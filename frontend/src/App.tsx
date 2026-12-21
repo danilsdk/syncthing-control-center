@@ -10,6 +10,7 @@ import { FolderCatalog, FolderAppearance, FolderDetail } from "./folders";
 import { Rules } from "./rules";
 import { RecordDetail } from "./records";
 import { Files } from "./files";
+import { GatewayFiles } from "./files/gateway";
 import { Icon } from "./icons";
 import { Brand, Mast, sectionName } from "./chrome";
 import { PageLink, navigate, useRoute } from "./navigation";
@@ -292,8 +293,9 @@ function Workspace({
   // A folder link pins the server target. Recheck it before mounting Files,
   // even when a previous screen already loaded a target for the main menu.
   const requestedFolder =
-    view === "files" ? route.query.get("folder_id") : null;
-  const probeFiles = view === "files" || folderItems.some((f) => f.present);
+    view === "files" && !route.id ? route.query.get("folder_id") : null;
+  const demoFiles = view === "files" && !route.id;
+  const probeFiles = demoFiles || folderItems.some((f) => f.present);
   const loadFileTarget = useCallback(async () => {
     if (!probeFiles || !(provider instanceof ApiProvider)) return null;
     try {
@@ -313,10 +315,10 @@ function Workspace({
   const wrongTarget = requestedFolder && requestedFolder !== fileFolderId;
   const screenProvider = useMemo(
     () =>
-      view === "files" && fileFolderId && provider instanceof ApiProvider
+      demoFiles && fileFolderId && provider instanceof ApiProvider
         ? provider.forFileFolder(fileFolderId)
         : provider,
-    [view, fileFolderId, provider],
+    [demoFiles, fileFolderId, provider],
   );
   const foldersReady =
     !nodes.loading &&
@@ -396,7 +398,7 @@ function Workspace({
         <div className="route-enter" key={route.path}>
           {checkingTarget ? (
             <StateCard title="Проверяем папку…" loading />
-          ) : view === "files" && (!fileFolderId || wrongTarget) ? (
+          ) : demoFiles && (!fileFolderId || wrongTarget) ? (
             target.loading || target.error ? (
               <ResourceNotice resource={target} onRetry={reload} />
             ) : (
@@ -449,11 +451,10 @@ function WorkspaceScreen({
     case "overview":
       return route.id ? missing : <Overview {...data} />;
     case "files":
-      return route.id || !(data.provider instanceof ApiProvider) ? (
-        missing
-      ) : (
-        <Files key={data.fileFolderId} {...data} provider={data.provider} />
-      );
+      if (route.sub || !(data.provider instanceof ApiProvider)) return missing;
+      if (route.id)
+        return <GatewayFiles {...data} provider={data.provider} folderId={route.id} />;
+      return <Files key={data.fileFolderId} {...data} provider={data.provider} />;
     case "analytics":
       return route.id ? missing : <Analytics {...data} />;
     case "rules":
