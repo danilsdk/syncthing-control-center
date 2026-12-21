@@ -63,6 +63,80 @@
 .file-location .ic {
   margin-right: 4px;
 }
+.file-scope,
+.file-queue-list {
+  padding: 18px 22px;
+  border: 1px solid var(--hair);
+  border-radius: 17px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.file-scope dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  margin: 12px 0 16px;
+}
+.file-scope :is(dt, small) {
+  color: var(--mute);
+}
+.file-scope dd {
+  margin: 0;
+}
+.file-scope ul {
+  padding-inline-start: 22px;
+  margin-block: 8px;
+}
+.file-scope small {
+  display: block;
+}
+.file-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 12px;
+}
+.file-consent input {
+  margin-top: 4px;
+}
+.file-queue {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin-block: 16px;
+}
+.file-queue > :is(.file-drop, .file-queue-list) {
+  width: 100%;
+}
+.file-queue-list {
+  list-style: none;
+  margin: 0;
+}
+.file-queue-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.file-queue-list li + li {
+  border-top: 1px solid var(--hair);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.file-queue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.file-search {
+  display: grid;
+  gap: 5px;
+  padding: 0 23px 14px;
+}
+.file-search input {
+  min-width: 0;
+}
 .file-grid {
   display: grid;
   grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.25fr);

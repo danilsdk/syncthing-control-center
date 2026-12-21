@@ -1,42 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { WorkspaceData } from "./folders";
 import { folderName, folderPath, useSettings } from "./identity";
 import { Icon } from "./icons";
 import { PageLink } from "./navigation";
 import type { ApiProvider, StoredFile, SyncStatus } from "./provider";
 import { ResourceNotice, useResource, type OnFailure } from "./ui";
+import { ACCEPT, CHUNK, MAX_SIZE, date, digest, encode, sizeLabel } from "./files/transfer";
 import "./files.css";
-
-const CHUNK = 512 * 1024;
-const MAX_SIZE = 15 * 1024 * 1024;
-const accept = ".jpg,.jpeg,.png,.webp,.heic,.heif,.txt,.pdf";
-const date = new Intl.DateTimeFormat("ru-RU", {
-  day: "numeric",
-  month: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-});
-
-function sizeLabel(size: number) {
-  if (size < 1024) return size + " Б";
-  return size < 1048576
-    ? Math.ceil(size / 1024) + " КБ"
-    : (size / 1048576).toLocaleString("ru-RU", { maximumFractionDigits: 2 }) +
-        " МБ";
-}
-
-async function digest(buffer: ArrayBuffer) {
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer));
-  return Array.from(hash, (n) => n.toString(16).padStart(2, "0")).join("");
-}
-
-function encode(bytes: Uint8Array) {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 8192)
-    binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  return btoa(binary);
-}
 
 const labels = {
   waiting: "Ожидаем копию",
@@ -121,18 +91,21 @@ function Delivery({
   );
 }
 
-function Copy({
+export function FileCopy({
   file,
-  provider,
+  readPart,
+  syncStatus,
+  diskPrefix = "",
   original,
   onFailure,
-  revision,
 }: {
   file: StoredFile;
-  provider: ApiProvider;
+  readPart: (id: string, offset: number, sha256: string, signal: AbortSignal) =>
+    Promise<{ data: string }>;
+  syncStatus?: ReactNode;
+  diskPrefix?: string;
   original?: string;
   onFailure: OnFailure;
-  revision: number;
 }) {
   const [copy, setCopy] = useState<{
     url: string;
@@ -147,14 +120,17 @@ function Copy({
     if (original && window.matchMedia("(max-width: 760px)").matches)
       summary.current?.scrollIntoView({ block: "start" });
   }, [original]);
-  const image = file.type.startsWith("image/");
+  const image = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"].includes(file.type);
   useEffect(() => {
     let current = true;
     let url = "";
+    const controller = new AbortController();
     async function read() {
+      if (!Number.isInteger(file.size) || file.size <= 0 || file.size > MAX_SIZE)
+        throw new Error("Сервер вернул недопустимый размер файла.");
       const bytes = new Uint8Array(file.size);
       for (let offset = 0; offset < file.size; offset += CHUNK) {
-        const part = await provider.filePart(file.id, offset, file.sha256);
+        const part = await readPart(file.id, offset, file.sha256, controller.signal);
         if (!current) return;
         const data = atob(part.data);
         if (data.length !== Math.min(file.size - offset, CHUNK))
@@ -188,6 +164,7 @@ function Copy({
     });
     return () => {
       current = false;
+      controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
   }, [
@@ -196,7 +173,8 @@ function Copy({
     file.type,
     file.sha256,
     original,
-    provider,
+    image,
+    readPart,
     retry,
     onFailure,
   ]);
@@ -218,13 +196,7 @@ function Copy({
             : "Файл прочитан с сервера"}
         </p>
       )}
-      <Delivery
-        provider={provider}
-        id={file.id}
-        sha256={file.sha256}
-        revision={revision}
-        onFailure={onFailure}
-      />
+      {syncStatus}
       {error ? (
         <div role="alert">
           {error}{" "}
@@ -251,7 +223,7 @@ function Copy({
           </div>
           <details>
             <summary>Имя на диске и SHA-256</summary>
-            <code>Uploads/{file.filename}</code>
+            <code>{diskPrefix}{file.filename}</code>
             <code>{copy.hash}</code>
           </details>
         </>
@@ -278,6 +250,11 @@ export function Files({
   const [selected, setSelected] = useState("");
   const [uploaded, setUploaded] = useState<{ id: string; hash: string }>();
   const load = useCallback(() => provider.listFiles(), [provider]);
+  const readPart = useCallback(
+    (id: string, offset: number, sha256: string, signal: AbortSignal) =>
+      provider.filePart(id, offset, sha256, signal),
+    [provider],
+  );
   const catalog = useResource(load, revision + reload, onFailure, true);
   const prefs = useSettings();
   const folder = folders.find((f) => f.id === catalog.data?.folder_id);
@@ -290,7 +267,7 @@ export function Files({
     if (!f || busy.current || disabled) return;
     if (!f.size || f.size > MAX_SIZE)
       return setError("Выберите непустой файл размером до 15 МБ.");
-    if (!accept.split(",").some((ext) => f.name.toLowerCase().endsWith(ext)))
+    if (!ACCEPT.split(",").some((ext) => f.name.toLowerCase().endsWith(ext)))
       return setError("Выберите фото, PDF или текстовый файл.");
     setError("");
     busy.current = true;
@@ -361,7 +338,7 @@ export function Files({
             ref={input}
             hidden
             type="file"
-            accept={accept}
+            accept={ACCEPT}
             aria-label="Загрузить файл"
             onChange={(e) => {
               void upload(e.target.files?.[0]);
@@ -433,13 +410,22 @@ export function Files({
               ))}
             </section>
             {file ? (
-              <Copy
+              <FileCopy
                 key={file.id + file.sha256}
                 file={file}
-                provider={provider}
+                readPart={readPart}
+                diskPrefix="Uploads/"
                 original={uploaded?.id === file.id ? uploaded.hash : undefined}
-                revision={revision}
                 onFailure={onFailure}
+                syncStatus={
+                  <Delivery
+                    provider={provider}
+                    id={file.id}
+                    sha256={file.sha256}
+                    revision={revision}
+                    onFailure={onFailure}
+                  />
+                }
               />
             ) : (
               <div className="file-empty">
