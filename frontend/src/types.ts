@@ -20,7 +20,16 @@ export interface Session {
   expires_at: string;
 }
 
+export interface Connection {
+  connection_ref: string;
+  display_name: string;
+  allow_commands?: boolean;
+}
+
+export type NodeChange = { display_name: string } | { enabled: boolean };
+
 export interface Node {
+  allow_commands?: boolean;
   id: string;
   display_name: string;
   enabled: boolean;
@@ -50,6 +59,42 @@ export interface Folder {
   is_stale: boolean;
 }
 
+export interface FolderParticipant {
+  relationship: "anchor" | "confirmed" | "incomplete" | "ambiguous";
+  device_id: string | null;
+  node_id: string | null;
+  folder_id: string | null;
+  display_name: string | null;
+  mode: "sendreceive" | "sendonly" | "receiveonly" | "receiveencrypted" | null;
+  present: boolean | null;
+  api_status: ApiStatus | null;
+  topology_observed_at: string | null;
+  observation_age_seconds: number | null;
+  is_stale: boolean;
+  actual_paused: boolean | null;
+  config_observed_at: string | null;
+  runtime_observed_at: string | null;
+  runtime_state: string | null;
+  need_bytes: number | null;
+  pull_errors: number | null;
+  runtime_error_code: string | null;
+  allowed_actions: "resume"[];
+  files_available: boolean;
+}
+
+export type TopologySource = Pick<
+  Folder,
+  "node_id" | "id" | "syncthing_folder_id"
+>;
+
+export interface FolderTopology {
+  node_id: string;
+  folder_id: string;
+  syncthing_folder_id: string;
+  label: string;
+  participants: FolderParticipant[];
+}
+
 export interface Rule {
   id: string;
   folder_id: string;
@@ -61,7 +106,25 @@ export interface Rule {
   version: number;
   created_at: string;
   updated_at: string;
+  pause_override?: {
+    execution_id: string;
+    desired_paused: boolean;
+    starts_at: string;
+    expires_at: string;
+  };
 }
+
+type PauseGoal = { folder_id: string; desired_paused: boolean };
+type VersionedPauseGoal = PauseGoal & {
+  rule_id: string;
+  expected_version: number;
+};
+export type ManualPause =
+  | (PauseGoal & { mode: "set" })
+  | (VersionedPauseGoal & { mode: "disable_rule" })
+  | (VersionedPauseGoal & { mode: "override"; expires_at: string });
+
+export type ManualRequestState = "idle" | "sending" | "unconfirmed";
 
 export interface Execution {
   id: string;
@@ -79,6 +142,8 @@ export interface Execution {
   verified_at?: string | null;
   completed_at: string | null;
   error_code: string | null;
+  manual_mode?: ManualPause["mode"];
+  override_expires_at?: string;
 }
 
 export interface SyncEvent {
@@ -143,6 +208,14 @@ export interface Provider {
   login(login: string, password: string): Promise<Session>;
   logout(): Promise<void>;
   listNodes(): Promise<Node[]>;
+  listConnections(): Promise<Connection[]>;
+  registerNode(reference: string, name: string): Promise<Node>;
+  changeNode(id: string, change: NodeChange): Promise<Node>;
+  listPeerIds(
+    folders: Pick<Folder, "node_id" | "id">[],
+    signal?: AbortSignal,
+  ): Promise<string[]>;
+  getTopology(folder: TopologySource): Promise<FolderTopology>;
   listFolders(nodeId: string): Promise<Folder[]>;
   listRules(): Promise<Rule[]>;
   createRule(input: RuleInput): Promise<Rule>;
@@ -153,6 +226,10 @@ export interface Provider {
   listEvents(query?: EventQuery): Promise<Page<SyncEvent>>;
   getExecution(id: string): Promise<Execution>;
   analytics(query?: AnalyticsQuery): Promise<AnalyticsSummary>;
+  manualRequestState(folderId: string): ManualRequestState;
+  subscribeManualRequests(listener: () => void): () => void;
+  requestManual(command: ManualPause): Promise<Execution>;
+  retryManual(folderId: string): Promise<Execution>;
   resume(folderId: string): Promise<Execution>;
 }
 

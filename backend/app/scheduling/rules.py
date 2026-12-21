@@ -6,17 +6,18 @@ provide the shared SQLAlchemy session and folder advisory-lock helper from A0.
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.contracts.dto import Rule, RuleCreate, RuleFields, RulePatch
+from app.contracts.dto import PauseOverride, Rule, RuleCreate, RuleFields, RulePatch
 from app.contracts.errors import AppError
 from app.contracts.locks import AdvisoryLocks
 from app.contracts.types import days_to_mask, hhmm_to_time, mask_to_days, time_to_hhmm
-from app.models import Folder, ManagedNode, SyncRule
+from app.models import AppUser, CommandExecution, Folder, ManagedNode, SyncRule
 
 _ACTIVE_INDEX = "uq_sync_rules_active_folder"
 
@@ -25,7 +26,7 @@ def _error(status: int, code: str, message: str) -> AppError:
     return AppError(status, code, message)
 
 
-def _rule_dto(row: SyncRule) -> Rule:
+def _rule_dto(row: SyncRule, override: CommandExecution | None = None) -> Rule:
     """Convert database storage (mask/time) into the public contract."""
 
     return Rule.model_validate(
@@ -40,6 +41,16 @@ def _rule_dto(row: SyncRule) -> Rule:
             "version": row.version,
             "created_at": row.created_at,
             "updated_at": row.updated_at,
+            "pause_override": (
+                PauseOverride(
+                    execution_id=override.id,
+                    desired_paused=override.desired_paused,
+                    starts_at=override.created_at,
+                    expires_at=override.override_expires_at,
+                )
+                if override is not None
+                else None
+            ),
         }
     )
 
@@ -124,7 +135,7 @@ def create_rule(data: RuleCreate, locks: AdvisoryLocks) -> Rule:
 
 
 def list_rules(
-    session: Session, *, folder_id: UUID | None, limit: int, offset: int
+    session: Session, *, folder_id: UUID | None, limit: int, offset: int, now: datetime
 ) -> tuple[tuple[Rule, ...], int]:
     """Return a stable page and total from one database snapshot.
 
@@ -136,19 +147,40 @@ def list_rules(
     """
 
     filters = () if folder_id is None else (SyncRule.folder_id == folder_id,)
-    rows = session.scalars(
-        select(SyncRule).where(*filters).order_by(SyncRule.created_at.desc(), SyncRule.id.desc())
+    rows = session.execute(
+        _rules_at(now).where(*filters).order_by(SyncRule.created_at.desc(), SyncRule.id.desc())
     ).all()
     total = len(rows)
     page = rows[offset : offset + limit]
-    return tuple(_rule_dto(row) for row in page), total
+    return tuple(_rule_dto(rule, override) for rule, override in page), total
 
 
-def get_rule(session: Session, rule_id: UUID) -> Rule:
-    row = session.get(SyncRule, rule_id)
+def _rules_at(now: datetime):
+    actor_is_active = (
+        select(AppUser.id)
+        .where(AppUser.id == CommandExecution.requested_by, AppUser.is_active.is_(True))
+        .exists()
+    )
+    return select(SyncRule, CommandExecution).outerjoin(
+        CommandExecution,
+        and_(
+            SyncRule.enabled.is_(True),
+            CommandExecution.folder_id == SyncRule.folder_id,
+            CommandExecution.manual_rule_id == SyncRule.id,
+            CommandExecution.manual_rule_version == SyncRule.version - 1,
+            CommandExecution.manual_mode == "override",
+            CommandExecution.created_at <= now,
+            CommandExecution.override_expires_at > now,
+            actor_is_active,
+        ),
+    )
+
+
+def get_rule(session: Session, rule_id: UUID, now: datetime) -> Rule:
+    row = session.execute(_rules_at(now).where(SyncRule.id == rule_id)).one_or_none()
     if row is None:
         raise _error(404, "rule_not_found", "Rule was not found")
-    return _rule_dto(row)
+    return _rule_dto(*row)
 
 
 def _rule_folder_id(session: Session, rule_id: UUID) -> UUID:

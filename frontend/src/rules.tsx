@@ -15,6 +15,7 @@ import { days, desired } from "./overview";
 import { WeekBoard, NextWindows, WindowNote } from "./planner";
 import { LatestAttempt } from "./records";
 import { Icon } from "./icons";
+import { OverrideStatus } from "./manual/pause";
 
 const blank = (folder: string): RuleInput => ({
   folder_id: folder,
@@ -396,6 +397,7 @@ function RuleForm(
                       )
                     : "Расписание выключено"}
                 </p>
+                <OverrideStatus rule={selected} />
                 {f && (
                   <PageLink to={folderPath(f)} className="text-link">
                     Состояние папки →

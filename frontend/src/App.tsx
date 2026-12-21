@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Devices } from "./devices";
 import { MockProvider } from "./mock";
 import { ApiProvider, isProviderError } from "./provider";
 import type { Folder, Provider, Session } from "./types";
@@ -8,6 +9,7 @@ import { Overview, PaperFront } from "./overview";
 import { FolderCatalog, FolderAppearance, FolderDetail } from "./folders";
 import { Rules } from "./rules";
 import { RecordDetail } from "./records";
+import { Files } from "./files";
 import { Icon } from "./icons";
 import { Brand, Mast, sectionName } from "./chrome";
 import { PageLink, navigate, useRoute } from "./navigation";
@@ -178,8 +180,9 @@ export default function App() {
       );
     if (session && route.section === "login") {
       const next = route.query.get("next") ?? "/overview";
+      if (next === "/devices") return navigate(next, { replace: true });
       navigate(
-        /^\/(overview|folders|rules|history|analytics)([/?]|$)/.test(next)
+        /^\/(overview|folders|files|rules|history|analytics)([/?]|$)/.test(next)
           ? next
           : "/overview",
         { replace: true },
@@ -286,6 +289,35 @@ function Workspace({
     }
   };
   const folderItems = folders.data?.items ?? [];
+  // A folder link pins the server target. Recheck it before mounting Files,
+  // even when a previous screen already loaded a target for the main menu.
+  const requestedFolder =
+    view === "files" ? route.query.get("folder_id") : null;
+  const probeFiles = view === "files" || folderItems.some((f) => f.present);
+  const loadFileTarget = useCallback(async () => {
+    if (!probeFiles || !(provider instanceof ApiProvider)) return null;
+    try {
+      const { folder_id } = await provider.fileTarget();
+      return folder_id ? { id: folder_id, requestedFolder } : null;
+    } catch (error) {
+      if (isProviderError(error) && error.status === 404) return null;
+      throw error;
+    }
+  }, [provider, probeFiles, requestedFolder]);
+  const target = useResource(loadFileTarget, revision, onFailure, true);
+  const fileFolderId = target.data?.id;
+  const checkingTarget =
+    requestedFolder &&
+    target.data &&
+    target.data.requestedFolder !== requestedFolder;
+  const wrongTarget = requestedFolder && requestedFolder !== fileFolderId;
+  const screenProvider = useMemo(
+    () =>
+      view === "files" && fileFolderId && provider instanceof ApiProvider
+        ? provider.forFileFolder(fileFolderId)
+        : provider,
+    [view, fileFolderId, provider],
+  );
   const foldersReady =
     !nodes.loading &&
     !!nodes.data &&
@@ -293,9 +325,11 @@ function Workspace({
     !!folders.data &&
     !folders.data.failures.length;
   const data = {
-    provider,
+    provider: screenProvider,
     nodes: nodes.data ?? [],
+    nodesReady: !!nodes.data,
     folders: folderItems,
+    fileFolderId: target.loading && view !== "files" ? undefined : fileFolderId,
     rules: rules.data,
     ready: foldersReady && !rules.loading && !rules.error,
     revision,
@@ -324,6 +358,7 @@ function Workspace({
       </a>
       <Mast
         section={view}
+        files={!!fileFolderId}
         user={session.user.login}
         logout={() => void logout()}
         busy={loggingOut}
@@ -359,11 +394,29 @@ function Workspace({
           <ResourceNotice resource={rules} onRetry={reload} />
         )}
         <div className="route-enter" key={route.path}>
-          <WorkspaceScreen
-            route={route}
-            data={data}
-            foldersReady={foldersReady}
-          />
+          {checkingTarget ? (
+            <StateCard title="Проверяем папку…" loading />
+          ) : view === "files" && (!fileFolderId || wrongTarget) ? (
+            target.loading || target.error ? (
+              <ResourceNotice resource={target} onRetry={reload} />
+            ) : (
+              <StateCard
+                title={
+                  fileFolderId
+                    ? "Файлы этой копии недоступны"
+                    : "Раздел файлов отключён"
+                }
+              >
+                <PageLink to="/overview">На обзор</PageLink>
+              </StateCard>
+            )
+          ) : (
+            <WorkspaceScreen
+              route={route}
+              data={data}
+              foldersReady={foldersReady}
+            />
+          )}
         </div>
       </main>
     </div>
@@ -376,7 +429,7 @@ function WorkspaceScreen({
   foldersReady,
 }: {
   route: ReturnType<typeof useRoute>;
-  data: import("./folders").WorkspaceData;
+  data: import("./folders").WorkspaceData & { nodesReady: boolean };
   foldersReady: boolean;
 }) {
   const missing = (
@@ -386,8 +439,21 @@ function WorkspaceScreen({
   );
   if (route.path.split("/").length > 4) return missing;
   switch (route.section) {
+    case "devices":
+      if (!data.nodesReady) return null;
+      return route.id ? (
+        missing
+      ) : (
+        <Devices {...data} foldersReady={foldersReady} />
+      );
     case "overview":
       return route.id ? missing : <Overview {...data} />;
+    case "files":
+      return route.id || !(data.provider instanceof ApiProvider) ? (
+        missing
+      ) : (
+        <Files key={data.fileFolderId} {...data} provider={data.provider} />
+      );
     case "analytics":
       return route.id ? missing : <Analytics {...data} />;
     case "rules":

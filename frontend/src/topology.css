@@ -1,0 +1,162 @@
+.objects .dossier-grid h2,
+.objects .dossier-identity :is(code, .panel-label) {
+  overflow-wrap: anywhere;
+}
+.objects .folder-map {
+  margin-top: 14px;
+  padding-block: 22px 8px;
+}
+.folder-map header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-bottom: 16px;
+}
+.folder-map header span,
+.folder-map thead th,
+.folder-map small {
+  color: var(--mute);
+  font-size: 12px;
+  font-weight: 400;
+}
+.folder-map table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+}
+.folder-map :is(th, td) {
+  padding: 16px 12px 16px 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.folder-map thead th {
+  padding-block: 5px 10px;
+}
+.folder-map th:first-child {
+  width: 21%;
+}
+.folder-map th:nth-child(2) {
+  width: 20%;
+}
+.folder-map th:nth-child(3) {
+  width: 16%;
+}
+.folder-map th:nth-child(4) {
+  width: 18%;
+}
+.folder-map :is(th, td):last-child {
+  width: 88px;
+  padding-right: 0;
+  text-align: right;
+}
+.folder-map tbody tr {
+  border-top: 1px solid var(--hair);
+}
+.folder-map tbody th {
+  font-size: 15px;
+  font-weight: 550;
+}
+.folder-map small {
+  display: block;
+  margin-top: 4px;
+  text-wrap: balance;
+}
+.folder-map
+  :is([data-relation="incomplete"], [data-relation="ambiguous"])
+  th
+  small,
+.folder-map .copy-issue,
+.folder-map .copy-paused {
+  color: #ffb79c;
+}
+.folder-map [data-relation="anchor"] th small {
+  color: #ffc0aa;
+}
+.folder-map .copy-paused {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.objects .folder-map .ic {
+  width: 15px;
+  height: 15px;
+}
+.objects .folder-map .badge i {
+  flex: none;
+}
+.folder-map a:hover,
+.folder-map th .ic {
+  color: var(--accent);
+}
+.objects .copy-window {
+  display: block;
+}
+.objects .copy-window .next-windows {
+  margin: 0;
+}
+.objects .copy-window .next-windows li {
+  padding: 0;
+}
+.objects .copy-window :is(.next-windows li + li, .day-stamp) {
+  display: none;
+}
+.objects .copy-window .next-windows strong {
+  font-size: 13px;
+}
+.objects .copy-window .next-windows + .hint {
+  display: none;
+}
+
+@container (max-width: 1020px) {
+  .objects .folder-map {
+    padding-bottom: 0;
+  }
+  .folder-map :is(table, tbody) {
+    display: block;
+  }
+  .folder-map thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .folder-map tbody tr {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: start;
+    gap: 16px;
+    padding: 18px 0;
+  }
+  .folder-map tbody :is(th:first-child, td, td:last-child) {
+    padding: 0;
+    width: auto;
+  }
+  .folder-map tbody th {
+    grid-column: 1 / -2;
+  }
+  .folder-map tbody td:last-child {
+    grid-row: 1;
+    grid-column: -2 / -1;
+  }
+  .folder-map td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 12px;
+    color: var(--mute);
+    margin-bottom: 5px;
+  }
+}
+@container (max-width: 720px) {
+  .folder-map tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .folder-map td[data-label]::before {
+    font-size: 11px;
+  }
+}

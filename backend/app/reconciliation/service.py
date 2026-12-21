@@ -9,16 +9,20 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID, uuid4
 
+from app.config import Settings
 from app.contracts.dto import Execution, RuleFields, RuleSnapshot
 from app.contracts.interfaces import AdapterError, AdapterFactory, Clock, SyncthingAdapter
 from app.contracts.locks import AdvisoryLocks, LockLease
 from app.contracts.types import ExecutionStatus, mask_to_days, time_to_hhmm
 from app.db import Database
-from app.models import CommandExecution, Folder, ManagedNode, SyncRule
+from app.models import AppUser, CommandExecution, Folder, ManagedNode, SyncRule
 from app.scheduling.engine import calculate_desired_paused
+from app.syncthing_adapter import WriteAborted
 from sqlalchemy import exists, select
+from sqlalchemy.orm import Session
 
 from .decisions import Confirmation, classify_confirmation
 
@@ -35,6 +39,20 @@ class _Target:
     rule_id: UUID | None
     rule_version: int | None
     rule_snapshot: dict | None
+    override_expires_at: datetime | None = None
+
+
+class _OverrideExpired(Exception):
+    """The write was stopped before the adapter sent it."""
+
+
+def _pending_for_folder(folder_id):
+    return exists(
+        select(CommandExecution.id).where(
+            CommandExecution.folder_id == folder_id,
+            CommandExecution.status == ExecutionStatus.PENDING,
+        )
+    )
 
 
 def _rule_fields(row: SyncRule) -> RuleFields:
@@ -77,6 +95,8 @@ def execution_to_dto(row: CommandExecution) -> Execution:
             "verified_at": row.verified_at,
             "completed_at": row.completed_at,
             "error_code": row.error_code,
+            "manual_mode": row.manual_mode,
+            "override_expires_at": row.override_expires_at,
         }
     )
 
@@ -96,12 +116,15 @@ class ReconciliationService:
         clock: Clock,
         folder_locks: AdvisoryLocks,
         ensure_active: Callable[[], None] | None = None,
+        *,
+        settings: Settings | None = None,
     ) -> None:
         self.database = database
         self.adapters = adapters
         self.clock = clock
         self.folder_locks = folder_locks
         self.ensure_active = ensure_active or (lambda: None)
+        self.settings = settings
 
     def run_once(self) -> int:
         processed = 0
@@ -137,12 +160,7 @@ class ReconciliationService:
                         SyncRule.enabled.is_(True),
                         Folder.present.is_(True),
                         ManagedNode.enabled.is_(True),
-                        ~exists(
-                            select(CommandExecution.id).where(
-                                CommandExecution.folder_id == SyncRule.folder_id,
-                                CommandExecution.status == ExecutionStatus.PENDING,
-                            )
-                        ),
+                        ~_pending_for_folder(SyncRule.folder_id),
                     )
                 ).all()
             )
@@ -166,6 +184,57 @@ class ReconciliationService:
             session.commit()
         return True
 
+    def _commands_allowed(self, node: ManagedNode) -> bool:
+        if self.settings is None:
+            return True
+        connection = self.settings.connections.get(node.connection_ref)
+        return connection is not None and connection.allow_commands
+
+    @staticmethod
+    def _actor_active(session: Session, requested_by: UUID | None) -> bool:
+        return session.scalar(select(AppUser.is_active).where(AppUser.id == requested_by)) is True
+
+    def _manual_intent_error(
+        self, session: Session, row: CommandExecution, now: datetime
+    ) -> str | None:
+        if row.override_expires_at is not None and now >= row.override_expires_at:
+            return "override_expired"
+        if not self._actor_active(session, row.requested_by):
+            return "administrator_inactive"
+        if row.manual_mode in ("override", "disable_rule"):
+            rule = session.get(SyncRule, row.manual_rule_id)
+            if (
+                rule is None
+                or rule.folder_id != row.folder_id
+                or rule.version != row.manual_rule_version + 1
+                or rule.enabled != (row.manual_mode == "override")
+            ):
+                return "manual_rule_changed"
+        if (
+            row.manual_mode != "override"
+            and session.scalar(
+                select(SyncRule.id).where(
+                    SyncRule.folder_id == row.folder_id, SyncRule.enabled.is_(True)
+                )
+            )
+            is not None
+        ):
+            return "active_rule"
+        return None
+
+    @staticmethod
+    def _complete_without_confirmation(
+        session: Session,
+        row: CommandExecution,
+        status: ExecutionStatus,
+        code: str,
+        now: datetime,
+    ) -> None:
+        row.status = status
+        row.error_code = code
+        row.completed_at = now
+        session.commit()
+
     def _process_rule(self, folder_id: UUID, rule_id: UUID) -> bool:
         with self.folder_locks.folder(folder_id) as lease:
             with lease.session() as session:
@@ -173,8 +242,12 @@ class ReconciliationService:
                 folder = session.get(Folder, folder_id)
                 if rule is None or folder is None or not rule.enabled or not folder.present:
                     return False
+                # The API can queue an override after _active_rule_ids() returns.
+                # Revalidate under the same lease the API uses for the pending row.
+                if session.scalar(select(_pending_for_folder(folder_id))):
+                    return False
                 node = session.get(ManagedNode, folder.node_id)
-                if node is None or not node.enabled:
+                if node is None or not node.enabled or not self._commands_allowed(node):
                     return False
                 try:
                     adapter = self.adapters.for_node(node.id)
@@ -186,8 +259,19 @@ class ReconciliationService:
                 try:
                     system = adapter.read_system()
                     observed = adapter.read_folder(folder.syncthing_folder_id)
-                    desired = calculate_desired_paused(_rule_fields(rule), self.clock.now_utc())
                 except (AdapterError, ValueError):
+                    return False
+                now = self.clock.now_utc()
+                override = session.scalar(CommandExecution.active_override(folder_id, now))
+                if override is not None and not self._actor_active(session, override.requested_by):
+                    override = None
+                try:
+                    desired = (
+                        override.desired_paused
+                        if override is not None
+                        else calculate_desired_paused(_rule_fields(rule), now)
+                    )
+                except ValueError:
                     return False
                 if desired is None or observed.paused == desired:
                     return False
@@ -220,12 +304,11 @@ class ReconciliationService:
                     rule.id,
                     rule.version,
                     snapshot.model_dump(mode="json"),
+                    override.override_expires_at if override is not None else None,
                 )
-                row.sent_at = self.clock.now_utc()
-                session.flush()
-                session.commit()
-                write_error = self._send(target, lease)
-        self._confirm(target, write_error)
+                sent, write_error = self._send_pending(session, row, target, lease)
+        if sent:
+            self._confirm(target, write_error)
         return True
 
     def _process_manual(self, execution_id: UUID) -> bool:
@@ -244,72 +327,102 @@ class ReconciliationService:
                     # A sent manual intent is just as ambiguous after restart
                     # as a sent rule attempt. Never overwrite its send time or
                     # send it again under the same execution UUID.
-                    row.status = ExecutionStatus.UNKNOWN
-                    row.error_code = "worker_interrupted"
-                    row.completed_at = self.clock.now_utc()
-                    session.commit()
+                    self._complete_without_confirmation(
+                        session,
+                        row,
+                        ExecutionStatus.UNKNOWN,
+                        "worker_interrupted",
+                        self.clock.now_utc(),
+                    )
                     return True
                 node = session.get(ManagedNode, folder.node_id)
                 if node is None or not node.enabled or not folder.present:
-                    row.status = ExecutionStatus.UNKNOWN
-                    row.error_code = "folder_unavailable"
-                    row.completed_at = self.clock.now_utc()
-                    session.commit()
-                    return True
-                active = session.scalar(
-                    select(SyncRule.id).where(
-                        SyncRule.folder_id == folder.id, SyncRule.enabled.is_(True)
+                    self._complete_without_confirmation(
+                        session,
+                        row,
+                        ExecutionStatus.UNKNOWN,
+                        "folder_unavailable",
+                        self.clock.now_utc(),
                     )
-                )
-                if active is not None:
-                    row.status = ExecutionStatus.CANCELLED
-                    row.error_code = "active_rule"
-                    row.completed_at = self.clock.now_utc()
-                    session.commit()
+                    return True
+                now = self.clock.now_utc()
+                error_code = self._manual_intent_error(session, row, now)
+                if error_code is None and not self._commands_allowed(node):
+                    error_code = "commands_disabled"
+                if error_code is not None:
+                    self._complete_without_confirmation(
+                        session, row, ExecutionStatus.CANCELLED, error_code, now
+                    )
                     return True
                 try:
                     adapter = self.adapters.for_node(node.id)
-                except AdapterError as error:
-                    row.status = ExecutionStatus.UNKNOWN
-                    row.error_code = error.code.value
-                    row.completed_at = self.clock.now_utc()
-                    session.commit()
-                    return True
-                try:
                     system = adapter.read_system()
                     observed = adapter.read_folder(folder.syncthing_folder_id)
                 except AdapterError as error:
-                    row.status = ExecutionStatus.UNKNOWN
-                    row.error_code = error.code.value
-                    row.completed_at = self.clock.now_utc()
-                    session.commit()
+                    now = self.clock.now_utc()
+                    expired = row.override_expires_at is not None and now >= row.override_expires_at
+                    self._complete_without_confirmation(
+                        session,
+                        row,
+                        ExecutionStatus.CANCELLED if expired else ExecutionStatus.UNKNOWN,
+                        "override_expired" if expired else error.code.value,
+                        now,
+                    )
                     return True
-                if observed.paused is False:
-                    row.status = ExecutionStatus.CANCELLED
-                    row.error_code = "already_resumed"
-                    row.completed_at = self.clock.now_utc()
+                now = self.clock.now_utc()
+                error_code = self._manual_intent_error(session, row, now)
+                if error_code is not None:
+                    self._complete_without_confirmation(
+                        session, row, ExecutionStatus.CANCELLED, error_code, now
+                    )
+                    return True
+                if observed.paused is row.desired_paused:
                     row.source_session_id = system.source_session_id
-                    session.commit()
+                    row.observed_paused = observed.paused
+                    code = "already_resumed" if row.manual_mode is None else "already_satisfied"
+                    self._complete_without_confirmation(
+                        session, row, ExecutionStatus.CANCELLED, code, now
+                    )
                     return True
-                row.sent_at = self.clock.now_utc()
-                row.source_session_id = system.source_session_id
-                session.flush()
-                session.commit()
                 target = _Target(
                     row.id,
                     folder.id,
                     node.id,
                     folder.syncthing_folder_id,
-                    False,
+                    row.desired_paused,
                     system.source_session_id,
                     adapter,
                     None,
                     None,
                     None,
+                    row.override_expires_at,
                 )
-                write_error = self._send(target, lease)
-        self._confirm(target, write_error)
+                sent, write_error = self._send_pending(session, row, target, lease)
+        if sent:
+            self._confirm(target, write_error)
         return True
+
+    def _send_pending(
+        self, session: Session, row: CommandExecution, target: _Target, lease: LockLease
+    ) -> tuple[bool, AdapterError | None]:
+        now = self.clock.now_utc()
+        expiry = target.override_expires_at
+        if expiry is not None and now >= expiry:
+            self._complete_without_confirmation(
+                session, row, ExecutionStatus.CANCELLED, "override_expired", now
+            )
+            return False, None
+        row.sent_at = now
+        row.source_session_id = target.source_session_id
+        session.commit()
+        try:
+            return True, self._send(target, lease)
+        except (_OverrideExpired, WriteAborted):
+            row.sent_at = None
+            self._complete_without_confirmation(
+                session, row, ExecutionStatus.CANCELLED, "override_expired", self.clock.now_utc()
+            )
+            return False, None
 
     def _send(self, target: _Target, lease: LockLease) -> AdapterError | None:
         # sent_at is durable, but the same folder lease still serializes this
@@ -317,8 +430,23 @@ class ReconciliationService:
         # adapter resolution and reads, immediately before the external call.
         self.ensure_active()
         lease.ensure_held()
+        expiry = target.override_expires_at
+        if expiry is not None and self.clock.now_utc() >= expiry:
+            raise _OverrideExpired
         try:
-            target.adapter.set_paused(target.external_folder_id, target.desired_paused)
+            if expiry is None:
+                target.adapter.set_paused(target.external_folder_id, target.desired_paused)
+            else:
+                write = getattr(target.adapter, "set_paused_guarded", None)
+                if write is None:
+                    return AdapterError(
+                        "write_not_allowed", operation="write", write_outcome="not_applied"
+                    )
+                write(
+                    target.external_folder_id,
+                    target.desired_paused,
+                    can_write=lambda: self.clock.now_utc() < expiry,
+                )
         except AdapterError as error:
             return error
         return None
@@ -329,11 +457,13 @@ class ReconciliationService:
         observed_paused: bool | None = None
         restart_required: bool | None = None
         observed_session: str | None = None
+        observed_at: datetime | None = None
         if write_error is None or write_error.write_outcome == "unknown":
             try:
-                observed_session = target.adapter.read_system().source_session_id
                 observed_paused = target.adapter.read_folder(target.external_folder_id).paused
                 restart_required = target.adapter.restart_required()
+                observed_session = target.adapter.read_system().source_session_id
+                observed_at = self.clock.now_utc()
             except AdapterError as error:
                 if write_error is None:
                     write_error = error
@@ -351,6 +481,7 @@ class ReconciliationService:
             observed_paused=observed_paused,
             restart_required=restart_required,
             source_session_id=observed_session or target.source_session_id,
+            observed_at=observed_at,
         )
 
     def _finish(
@@ -361,6 +492,7 @@ class ReconciliationService:
         observed_paused: bool | None,
         restart_required: bool | None,
         source_session_id: str | None,
+        observed_at: datetime | None = None,
     ) -> None:
         self.ensure_active()
         # Serialize the final evidence with rule updates. A version change that
@@ -371,21 +503,27 @@ class ReconciliationService:
                 row = session.get(CommandExecution, target.execution_id)
                 if row is None or row.status != ExecutionStatus.PENDING:
                     return
+                completed = self.clock.now_utc()
+                now = observed_at or completed
+                error = None
                 if target.rule_id is not None:
                     rule = session.get(SyncRule, target.rule_id)
                     if rule is None or rule.version != target.rule_version or not rule.enabled:
-                        outcome = Confirmation(
-                            ExecutionStatus.UNKNOWN,
-                            "rule_changed_after_send",
-                            False,
-                        )
+                        error = "rule_changed_after_send"
+                elif row.manual_mode is not None:
+                    error = self._manual_intent_error(session, row, now)
+                if target.override_expires_at is not None and now >= target.override_expires_at:
+                    error = "override_expired"
+                late_observation = error == "override_expired" and observed_at is not None
+                if error is not None:
+                    outcome = Confirmation(ExecutionStatus.UNKNOWN, error, False)
                 row.status = outcome.status
                 row.error_code = outcome.error_code
                 row.observed_paused = observed_paused
                 row.restart_required = restart_required
                 row.source_session_id = source_session_id
-                row.verified_at = self.clock.now_utc() if outcome.verified else None
-                row.completed_at = self.clock.now_utc()
+                row.verified_at = now if outcome.verified or late_observation else None
+                row.completed_at = completed
                 session.commit()
 
 
@@ -405,6 +543,7 @@ class ReconciliationRuntime:
                 context.clock,
                 context.folder_locks,
                 context.ensure_active,
+                settings=context.settings,
             ).run_once()
             stop.wait(context.settings.reconciliation_interval_seconds)
 
@@ -417,4 +556,5 @@ def run_once(context) -> int:
         context.clock,
         context.folder_locks,
         context.ensure_active,
+        settings=context.settings,
     ).run_once()

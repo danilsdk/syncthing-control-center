@@ -2,5 +2,6 @@
 
 from app.syncthing_adapter.client import HttpSyncthingAdapter
 from app.syncthing_adapter.factory import HttpAdapterFactory, ResolvedNode
+from app.syncthing_adapter.transport import WriteAborted
 
-__all__ = ["HttpAdapterFactory", "HttpSyncthingAdapter", "ResolvedNode"]
+__all__ = ["HttpAdapterFactory", "HttpSyncthingAdapter", "ResolvedNode", "WriteAborted"]

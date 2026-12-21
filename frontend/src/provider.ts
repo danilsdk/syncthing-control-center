@@ -1,10 +1,16 @@
 import type {
   AnalyticsSummary,
+  Connection,
+  NodeChange,
   AnalyticsQuery,
   EventQuery,
   Execution,
   ExecutionQuery,
   Folder,
+  FolderTopology,
+  ManualPause,
+  ManualRequestState,
+  TopologySource,
   Node,
   Page,
   Provider,
@@ -15,7 +21,33 @@ import type {
 } from "./types";
 import { ProviderError } from "./types";
 
+export type StoredFile = {
+  id: string;
+  name: string;
+  filename: string;
+  size: number;
+  type: string;
+  modified: string;
+  sha256: string;
+};
+export type SyncStatus = {
+  paused: boolean | null;
+  indexed: boolean | null;
+  peers: {
+    name: string;
+    state: "available" | "waiting" | "unknown" | "offline" | "paused";
+  }[];
+};
+
 const messages: Record<string, string> = {
+  storage_full: "Для новых файлов на стенде нет места.",
+  folder_unavailable: "Тестовая папка отключена или недоступна.",
+  storage_unavailable: "Папка на сервере временно недоступна.",
+  file_changed: "Файл изменился. Обновите список и откройте копию заново.",
+  file_missing: "Файл больше не доступен. Обновите список.",
+  invalid_file: "Не удалось проверить содержимое файла. Выберите другой файл.",
+  upload_conflict: "Передача прервалась. Обновите список и повторите загрузку.",
+  upload_busy: "Слишком много одновременных загрузок. Попробуйте позже.",
   invalid_credentials: "Неверный логин или пароль.",
   authentication_required: "Сессия завершена. Войдите снова.",
   auth_not_configured: "Администратор ещё не настроен на сервере.",
@@ -25,7 +57,24 @@ const messages: Record<string, string> = {
   version_conflict: "Правило уже изменено. Перечитайте данные перед повтором.",
   active_rule_conflict: "У папки уже есть активное правило.",
   operation_in_progress: "Для этой папки уже выполняется операция.",
+  manual_retry_required: "Сначала повторите исходный запрос для этой папки.",
+  connection_not_allowed: "Подключение больше недоступно. Обновите список.",
+  connection_already_registered:
+    "Устройство уже зарегистрировано. Проверьте список устройств, включая отключённые.",
+  upstream_timeout:
+    "Устройство не ответило вовремя. Проверьте связь и повторите попытку.",
+  upstream_unreachable:
+    "Устройство недоступно. Проверьте сеть и запуск Syncthing.",
+  upstream_auth_error:
+    "Syncthing отклонил подключение. Проверьте доступ на сервере.",
+  upstream_invalid_response:
+    "Не удалось проверить устройство. Сверьте Device ID и настройки подключения на сервере.",
+  identity_mismatch:
+    "Идентификатор устройства изменился. Сверьте Device ID на сервере.",
   node_disabled: "Узел отключён от управления.",
+  commands_disabled: "Для этого узла доступно только наблюдение.",
+  invalid_expiry: "Укажите время окончания в будущем.",
+  rule_disabled: "Правило уже выключено. Обновите данные.",
   invalid_timezone: "Укажите существующий часовой пояс IANA.",
   invalid_window: "Начало и конец окна должны различаться.",
   invalid_period: "Начало периода должно быть раньше конца.",
@@ -33,10 +82,44 @@ const messages: Record<string, string> = {
   service_unavailable: "Сервер временно недоступен. Повторите запрос позже.",
 };
 
+type ManualRequest = {
+  body: ManualPause & { idempotency_key: string };
+  state: Exclude<ManualRequestState, "idle">;
+};
+
+class ApiSession {
+  csrfToken: string | null = null;
+  readonly resumeKeys = new Map<string, string>();
+  readonly manualRequests = new Map<string, ManualRequest>();
+  readonly manualListeners = new Set<() => void>();
+
+  setManualRequest(folderId: string, value: ManualRequest | null) {
+    if (value) this.manualRequests.set(folderId, value);
+    else this.manualRequests.delete(folderId);
+    this.manualListeners.forEach((listener) => listener());
+  }
+
+  clearAuthentication() {
+    this.csrfToken = null;
+    this.resumeKeys.clear();
+    this.manualRequests.clear();
+    this.manualListeners.forEach((listener) => listener());
+  }
+}
+
 export class ApiProvider implements Provider {
   readonly mode = "api" as const;
-  private csrfToken: string | null = null;
-  private resumeKeys = new Map<string, string>();
+
+  constructor(
+    private readonly fileFolderId?: string,
+    private readonly session = new ApiSession(),
+  ) {}
+
+  // Catalog reads belong to this screen. Authentication and manual requests
+  // are shared across the workspace.
+  forFileFolder(folderId: string) {
+    return new ApiProvider(folderId, this.session);
+  }
 
   private async request<T>(
     path: string,
@@ -44,8 +127,8 @@ export class ApiProvider implements Provider {
   ): Promise<T> {
     const headers = new Headers(options.headers);
     if (options.body) headers.set("Content-Type", "application/json");
-    if (options.method && options.method !== "GET" && this.csrfToken)
-      headers.set("X-CSRF-Token", this.csrfToken);
+    if (options.method && options.method !== "GET" && this.session.csrfToken)
+      headers.set("X-CSRF-Token", this.session.csrfToken);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
@@ -58,10 +141,7 @@ export class ApiProvider implements Provider {
       if (response.status === 204) return undefined as T;
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
-        if (response.status === 401) {
-          this.csrfToken = null;
-          this.resumeKeys.clear();
-        }
+        if (response.status === 401) this.session.clearAuthentication();
         const code = payload?.error?.code ?? "request_failed";
         const fallback =
           response.status === 404
@@ -91,7 +171,7 @@ export class ApiProvider implements Provider {
   }
   async currentSession() {
     const session = await this.request<Session>("/api/auth/me");
-    this.csrfToken = session.csrf_token;
+    this.session.csrfToken = session.csrf_token;
     return session;
   }
   async login(login: string, password: string) {
@@ -99,13 +179,13 @@ export class ApiProvider implements Provider {
       method: "POST",
       body: JSON.stringify({ login, password }),
     });
-    this.csrfToken = session.csrf_token;
+    this.session.clearAuthentication();
+    this.session.csrfToken = session.csrf_token;
     return session;
   }
   async logout() {
     await this.request<void>("/api/auth/logout", { method: "POST" });
-    this.csrfToken = null;
-    this.resumeKeys.clear();
+    this.session.clearAuthentication();
   }
   private async all<T>(path: string): Promise<T[]> {
     const items: T[] = [];
@@ -123,11 +203,127 @@ export class ApiProvider implements Provider {
         return items;
     }
   }
+  fileTarget() {
+    return this.request<{ folder_id: string }>("/api/demo-files/target");
+  }
+  async listFiles() {
+    const expected = this.fileFolderId;
+    const catalog = await this.request<{
+      folder_id: string;
+      items: StoredFile[];
+    }>("/api/demo-files");
+    if (!expected || catalog.folder_id !== expected)
+      throw new ProviderError(
+        "Изменилась папка файлов. Обновите страницу.",
+        "folder_mismatch",
+      );
+    return catalog;
+  }
+  fileStatus(id: string, sha256: string) {
+    return this.request<SyncStatus>(
+      `/api/demo-files/${encodeURIComponent(id)}/sync?sha256=${encodeURIComponent(sha256)}`,
+    );
+  }
+  filePart(id: string, offset: number, sha256: string) {
+    return this.request<{ data: string }>(
+      `/api/demo-files/${encodeURIComponent(id)}?offset=${offset}&sha256=${encodeURIComponent(sha256)}`,
+    );
+  }
+  uploadPart(part: {
+    id: string;
+    name: string;
+    size: number;
+    offset: number;
+    sha256: string;
+    data: string;
+  }) {
+    return this.request<{ saved: StoredFile | null }>("/api/demo-files", {
+      method: "POST",
+      body: JSON.stringify(part),
+    });
+  }
   listNodes() {
     return this.all<Node>("/api/nodes");
   }
   listFolders(nodeId: string) {
     return this.all<Folder>(`/api/nodes/${encodeURIComponent(nodeId)}/folders`);
+  }
+  listConnections() {
+    return this.all<Connection>("/api/connections");
+  }
+  registerNode(reference: string, name: string) {
+    return this.request<Node>("/api/nodes", {
+      method: "POST",
+      body: JSON.stringify({ connection_ref: reference, display_name: name }),
+    });
+  }
+  changeNode(id: string, change: NodeChange) {
+    return this.request<Node>(`/api/nodes/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(change),
+    });
+  }
+  private readTopology(folder: Pick<Folder, "node_id" | "id">) {
+    const node = encodeURIComponent(folder.node_id);
+    const id = encodeURIComponent(folder.id);
+    return this.request<FolderTopology>(
+      `/api/topology/nodes/${node}/folders/${id}`,
+    );
+  }
+  async getTopology(folder: TopologySource) {
+    const data = await this.readTopology(folder);
+    const anchors = Array.isArray(data.participants)
+      ? data.participants.filter((p) => p?.relationship === "anchor")
+      : [];
+    if (
+      data.node_id !== folder.node_id ||
+      data.folder_id !== folder.id ||
+      data.syncthing_folder_id !== folder.syncthing_folder_id ||
+      anchors.length !== 1 ||
+      data.participants.some(
+        (p) =>
+          !p ||
+          !["anchor", "confirmed", "incomplete", "ambiguous"].includes(
+            p.relationship,
+          ),
+      ) ||
+      anchors[0].node_id !== folder.node_id ||
+      anchors[0].folder_id !== folder.id
+    ) {
+      throw new ProviderError(
+        "Не удалось сверить состав обмена с выбранной папкой.",
+        "invalid_topology",
+      );
+    }
+    return data;
+  }
+  async listPeerIds(
+    folders: Pick<Folder, "node_id" | "id">[],
+    signal?: AbortSignal,
+  ) {
+    const ids = new Set<string>();
+    for (const folder of folders) {
+      if (signal?.aborted) break;
+      try {
+        const { participants } = await this.readTopology(folder);
+        // A12 marks unregistered peers as stale. Check the source copy instead.
+        const anchor = participants.find((p) => p.relationship === "anchor");
+        if (
+          anchor?.node_id !== folder.node_id ||
+          anchor.folder_id !== folder.id ||
+          anchor.is_stale !== false
+        )
+          continue;
+        for (const peer of participants) {
+          if (peer.node_id === null && peer.device_id) ids.add(peer.device_id);
+        }
+      } catch (e) {
+        if (!isProviderError(e) || e.status !== 404) throw e;
+        // A folder may disappear between reads. A11 alone has no topology route.
+        if (e.code !== "folder_not_found") break;
+      }
+    }
+    return [...ids];
   }
   listRules() {
     return this.all<Rule>("/api/rules");
@@ -190,9 +386,71 @@ export class ApiProvider implements Provider {
     if (query.source) params.set("source", query.source);
     return this.request<AnalyticsSummary>(`/api/analytics/summary?${params}`);
   }
+  manualRequestState(folderId: string): ManualRequestState {
+    return this.session.manualRequests.get(folderId)?.state ?? "idle";
+  }
+
+  subscribeManualRequests(listener: () => void): () => void {
+    this.session.manualListeners.add(listener);
+    return () => {
+      this.session.manualListeners.delete(listener);
+    };
+  }
+
+  async requestManual(command: ManualPause) {
+    if (this.manualRequestState(command.folder_id) !== "idle")
+      throw new ProviderError(messages.manual_retry_required, "manual_retry_required", 409);
+    return this.sendManual({ ...command, idempotency_key: crypto.randomUUID() });
+  }
+
+  async retryManual(folderId: string) {
+    const saved = this.session.manualRequests.get(folderId);
+    if (saved?.state !== "unconfirmed") {
+      throw new ProviderError(
+        "Исходный запрос недоступен для повтора.",
+        "manual_retry_unavailable",
+        409,
+      );
+    }
+    return this.sendManual(saved.body);
+  }
+
+  private async sendManual(body: ManualRequest["body"]) {
+    const folderId = body.folder_id;
+    const sending: ManualRequest = { body, state: "sending" };
+    this.session.setManualRequest(folderId, sending);
+    try {
+      const attempt = await this.request<Execution>("/api/executions/manual", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      if (
+        !attempt.id ||
+        attempt.folder_id !== folderId ||
+        attempt.desired_paused !== body.desired_paused ||
+        (attempt.manual_mode ?? "set") !== body.mode ||
+        (body.mode === "override" &&
+          Date.parse(attempt.override_expires_at ?? "") !== Date.parse(body.expires_at))
+      ) {
+        throw new ProviderError("Не удалось сверить принятую команду.", "invalid_response");
+      }
+      if (this.session.manualRequests.get(folderId) === sending)
+        this.session.setManualRequest(folderId, null);
+      return attempt;
+    } catch (error) {
+      if (this.session.manualRequests.get(folderId) === sending) {
+        this.session.setManualRequest(
+          folderId,
+          manualOutcomeUncertain(error) ? { ...sending, state: "unconfirmed" } : null,
+        );
+      }
+      throw error;
+    }
+  }
+
   async resume(folderId: string) {
-    const key = this.resumeKeys.get(folderId) ?? crypto.randomUUID();
-    this.resumeKeys.set(folderId, key);
+    const key = this.session.resumeKeys.get(folderId) ?? crypto.randomUUID();
+    this.session.resumeKeys.set(folderId, key);
     const execution = await this.request<Execution>("/api/executions/resume", {
       method: "POST",
       body: JSON.stringify({ folder_id: folderId, idempotency_key: key }),
@@ -208,10 +466,14 @@ export class ApiProvider implements Provider {
       );
     }
     // The key is only needed until the POST identifies its execution.
-    if (this.resumeKeys.get(folderId) === key) this.resumeKeys.delete(folderId);
+    if (this.session.resumeKeys.get(folderId) === key)
+      this.session.resumeKeys.delete(folderId);
     return execution;
   }
 }
 export function isProviderError(error: unknown): error is ProviderError {
   return error instanceof ProviderError;
+}
+function manualOutcomeUncertain(error: unknown): boolean {
+  return !isProviderError(error) || error.status === 0 || error.status === 408 || error.status >= 500;
 }

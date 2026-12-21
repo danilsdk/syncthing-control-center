@@ -1,14 +1,18 @@
 """A0 observations and safe folder commands for one server-resolved source."""
 
+import base64
+import hashlib
 import json
 import re
+from collections.abc import Callable
 from contextlib import contextmanager
+from datetime import datetime
 from threading import RLock
 from urllib.parse import quote, urlencode
 
 from pydantic import TypeAdapter, ValidationError
 
-from app.contracts.dto import EventPayload
+from app.contracts.dto import DeviceId, EventPayload, FolderMode
 from app.contracts.interfaces import (
     AdapterError,
     Clock,
@@ -28,6 +32,26 @@ from app.contracts.types import NonEmpty, SyncthingFolderId
 from app.syncthing_adapter.transport import HttpTransport, Transport
 
 FOLDER_ID = TypeAdapter(SyncthingFolderId)
+FOLDER_MODE = TypeAdapter(FolderMode)
+FOLDER_DEVICES = TypeAdapter(tuple[DeviceId, ...])
+
+
+def _folder_mode(value):
+    try:
+        return FOLDER_MODE.validate_python(value.get("type"))
+    except ValidationError:
+        return None
+
+
+def _folder_devices(value):
+    devices = value.get("devices")
+    if not isinstance(devices, list):
+        return None
+    try:
+        device_ids = FOLDER_DEVICES.validate_python(tuple(device["deviceID"] for device in devices))
+    except (KeyError, TypeError, ValidationError):
+        return None
+    return tuple(sorted(set(device_ids)))
 
 
 def _no_duplicates(pairs):
@@ -52,6 +76,7 @@ class HttpSyncthingAdapter:
         clock: Clock | None = None,
         transport: Transport | None = None,
         checkpoint: SourceCheckpoint | None = None,
+        authorize_write: Callable[[], None] | None = None,
     ):
         if expected_device_id is not None and (
             not isinstance(expected_device_id, str) or not expected_device_id.strip()
@@ -68,6 +93,7 @@ class HttpSyncthingAdapter:
         self._lock = RLock()
         self._closed = False
         self._checkpoint = checkpoint
+        self._authorize_write = authorize_write
         self._uptime = None
         self._requires_rebase = checkpoint is None or checkpoint.anchor is None
 
@@ -193,6 +219,8 @@ class HttpSyncthingAdapter:
                 label=label,
                 paused=value["paused"],
                 observed_at=self._clock.now_utc(),
+                mode=_folder_mode(value),
+                device_ids=_folder_devices(value),
             )
         except (KeyError, TypeError, ValueError, ValidationError):
             raise AdapterError("invalid_response") from None
@@ -221,6 +249,88 @@ class HttpSyncthingAdapter:
                 raise AdapterError("invalid_response")
             return result
 
+    def file_observation(self, folder_id: str, filename: str, content: bytes, modified: datetime):
+        """Bind availability to the verified source bytes, not just file metadata."""
+        # Syncthing v2.1.7 protocol.BlocksHash for files within the 15 MiB demo limit.
+        # A different block layout fails closed, even when size and mtime match.
+        block_size = 128 * 1024
+        size = len(content)
+        digest = hashlib.sha256()
+        for start in range(0, size, block_size):
+            digest.update(hashlib.sha256(content[start : start + block_size]).digest())
+        blocks_hash = base64.b64encode(digest.digest()).decode("ascii")
+        with self._operation():
+            folder_id = self._folder_id(folder_id)
+            own, _, _ = self._status()
+            config = self._json("/rest/config/folders/" + quote(folder_id, safe=""), timeout=2)
+            folder = self._folder(config)
+            if folder.syncthing_folder_id != folder_id:
+                raise AdapterError("invalid_response")
+            try:
+                members = {d["deviceID"] for d in config["devices"]} - {own}
+                devices = self._json("/rest/config/devices", timeout=2)
+                names = {d["deviceID"]: d["name"] for d in devices if d["deviceID"] in members}
+                if names.keys() != members or not all(isinstance(n, str) for n in names.values()):
+                    raise ValueError
+                connected = self._json("/rest/system/connections", timeout=2)["connections"]
+                availability = set()
+                indexed = False
+                if not folder.paused:
+                    query = urlencode({"folder": folder_id, "file": filename})
+                    try:
+                        data = self._json("/rest/db/file?" + query, timeout=2)
+                    except AdapterError as exc:
+                        if exc.code != "not_found":
+                            raise
+                    else:
+                        local, latest = data["local"], data["global"]
+                        indexed = (
+                            all(
+                                f["name"] == filename
+                                and f["size"] == size
+                                and f["deleted"] is False
+                                and f["invalid"] is False
+                                and f["ignored"] is False
+                                and f["mustRescan"] is False
+                                and f["type"] == "FILE_INFO_TYPE_FILE"
+                                for f in (local, latest)
+                            )
+                            and datetime.fromisoformat(local["modified"]) == modified
+                            and isinstance(local["version"], list)
+                            and bool(local["version"])
+                            and local["version"] == latest["version"]
+                        )
+                        if indexed and not all(
+                            f.get("blocksHash") == blocks_hash for f in (local, latest)
+                        ):
+                            indexed = None
+                        if indexed:
+                            # Syncthing 2.1.7 returns null when no peer offers the file.
+                            copies = data["availability"]
+                            if copies is not None:
+                                if not isinstance(copies, list):
+                                    raise ValueError
+                                availability = {
+                                    d["id"] for d in copies if d["fromTemporary"] is False
+                                }
+                peers = []
+                for device, name in sorted(names.items(), key=lambda p: p[1]):
+                    online = connected.get(device, {}).get("connected")
+                    if online is not True:
+                        state = "offline" if online is False else "unknown"
+                    elif folder.paused:
+                        state = "paused"
+                    elif indexed is None:
+                        state = "unknown"
+                    elif device in availability:
+                        state = "available"
+                    else:
+                        state = "waiting"
+                    peers.append({"name": name or "Устройство", "state": state})
+                return {"paused": folder.paused, "indexed": indexed, "peers": peers}
+            except (TypeError, KeyError, ValueError, AttributeError):
+                raise AdapterError("invalid_response") from None
+
     def read_runtime(self, folder_id: str) -> FolderRuntime:
         with self._operation():
             folder_id = self._folder_id(folder_id)
@@ -245,18 +355,34 @@ class HttpSyncthingAdapter:
             return value["requiresRestart"]
 
     def set_paused(self, folder_id: str, paused: bool) -> None:
+        self._set_paused(folder_id, paused)
+
+    def set_paused_guarded(
+        self, folder_id: str, paused: bool, *, can_write: Callable[[], bool]
+    ) -> None:
+        """Check the caller's guard after identity and connection checks, before sending."""
+        self._set_paused(folder_id, paused, can_write=can_write)
+
+    def _set_paused(
+        self, folder_id: str, paused: bool, *, can_write: Callable[[], bool] | None = None
+    ) -> None:
         try:
             with self._operation():
+                if not self._connection.allow_commands:
+                    raise AdapterError("write_not_allowed")
                 folder_id = self._folder_id(folder_id)
                 if type(paused) is not bool:
                     raise AdapterError("invalid_response")
                 self._system()  # No PATCH is sent if the source identity is wrong.
+                if self._authorize_write is not None:
+                    self._authorize_write()
                 try:
                     response = self._transport.request(
                         "PATCH",
                         "/rest/config/folders/" + quote(folder_id, safe=""),
                         body=json.dumps({"paused": paused}, separators=(",", ":")).encode(),
                         timeout=5,
+                        **({"can_write": can_write} if can_write is not None else {}),
                     )
                     self._identity_header(response, write=True)
                 except AdapterError as error:

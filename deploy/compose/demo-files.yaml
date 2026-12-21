@@ -1,0 +1,12 @@
+# Opt-in overlay for the already configured demo-a / scc-defense stand only.
+services:
+  api:
+    environment:
+      SCC_DEMO_FILES: "1"
+    volumes:
+      - type: volume
+        source: syncthing_a
+        target: /srv/uploads
+        volume:
+          subpath: data/scc-defense/Uploads
+          nocopy: true

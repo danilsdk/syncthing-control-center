@@ -158,6 +158,9 @@ export function RecordDetail({
                           : "Выключена",
                     ],
                     ["Завершена", formatTime(a.completed_at)],
+                    ...(a.override_expires_at
+                      ? [["Возврат к расписанию", formatTime(a.override_expires_at)]]
+                      : []),
                     ["Код результата", a.error_code ?? "—"],
                   ].map(([k, v]) => (
                     <div key={k}>
