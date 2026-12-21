@@ -4,6 +4,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from alembic.migration import MigrationContext
 from app.contracts.dto import (
     DisableRuleAndPause,
     Execution,
@@ -279,8 +280,14 @@ def test_downgrade_refuses_to_discard_new_manual_history(pg):
                 manual(graph), node_id=graph.node, user_id=graph.user, now=NOW
             )
         )
-    with pg.begin() as connection, pytest.raises(RuntimeError, match="manual intent history"):
+    with pg.connect() as connection:
+        head = MigrationContext.configure(connection).get_current_heads()
+
+    with pytest.raises(RuntimeError, match="manual intent history"), pg.begin() as connection:
         migrate(connection, "downgrade", "a120_folder_topology")
+
+    with pg.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_heads() == head
 
 
 @pytest.mark.parametrize("offset_us", [-1, 0, 1], ids=["before", "at", "after"])
