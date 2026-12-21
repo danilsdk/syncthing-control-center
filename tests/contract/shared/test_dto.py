@@ -10,6 +10,10 @@ from app.api.files import FileChunk, GatewayCatalog, GatewayFile, UploadProgress
 from app.contracts import WIRE_TYPES
 from app.contracts.dto import (
     Analytics,
+    DeliveryDevice,
+    DeliveryHistory,
+    DeliveryPolicy,
+    DeliveryVersionView,
     DisableRuleAndPause,
     FolderParticipant,
     FolderTopology,
@@ -34,6 +38,10 @@ TYPES = {
     item.__name__: item
     for item in (
         *WIRE_TYPES,
+        DeliveryDevice,
+        DeliveryHistory,
+        DeliveryPolicy,
+        DeliveryVersionView,
         FileChunk,
         GatewayCatalog,
         GatewayFile,

@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import PurePosixPath
 from threading import RLock
 from urllib.parse import quote, urlencode
 
@@ -16,6 +17,8 @@ from app.contracts.dto import DeviceId, EventPayload, FolderMode
 from app.contracts.interfaces import (
     AdapterError,
     Clock,
+    DeliveryProof,
+    DeliveryScope,
     EventBatch,
     FolderConfig,
     FolderRuntime,
@@ -328,6 +331,96 @@ class HttpSyncthingAdapter:
                         state = "waiting"
                     peers.append({"name": name or "Устройство", "state": state})
                 return {"paused": folder.paused, "indexed": indexed, "peers": peers}
+            except (TypeError, KeyError, ValueError, AttributeError):
+                raise AdapterError("invalid_response") from None
+
+    def delivery_scope(self, folder_id: str, expected_path: str) -> DeliveryScope:
+        """Observe the assigned source and its live configured peers, including pause."""
+        with self._operation():
+            folder_id = self._folder_id(folder_id)
+            own, _, _ = self._status()
+            config = self._json("/rest/config/folders/" + quote(folder_id, safe=""), timeout=2)
+            folder = self._folder(config)
+            path = config.get("path")
+            if (
+                folder.syncthing_folder_id != folder_id
+                or folder.device_ids is None
+                or folder.mode not in {"sendonly", "sendreceive"}
+                or not isinstance(path, str)
+                or str(PurePosixPath(path)) != expected_path
+            ):
+                raise AdapterError("invalid_response")
+            try:
+                peers = set(folder.device_ids) - {own}
+                if len(peers) > 100:
+                    raise ValueError
+                connected = self._json("/rest/system/connections", timeout=2)["connections"]
+                devices = self._json("/rest/config/devices", timeout=2)
+                paused = {item["deviceID"]: item["paused"] for item in devices}
+                states = []
+                for device_id in sorted(peers):
+                    online = connected.get(device_id, {}).get("connected")
+                    if paused.get(device_id) is True:
+                        state = "paused"
+                    elif online is False:
+                        state = "offline"
+                    elif online is True and paused.get(device_id) is False:
+                        state = "paused" if folder.paused else "waiting"
+                    else:
+                        state = "stale"
+                    states.append((device_id, state))
+                return DeliveryScope(folder.paused, tuple(states))
+            except (TypeError, KeyError, ValueError, AttributeError):
+                raise AdapterError("invalid_response") from None
+
+    def delivery_proof(self, folder_id: str, filename: str, size: int, blocks_hash: str):
+        """Check exact indexed bytes and exclude temporary availability reports."""
+        with self._operation():
+            folder_id = self._folder_id(folder_id)
+            query = urlencode({"folder": folder_id, "file": filename})
+            try:
+                value = self._json("/rest/db/file?" + query, timeout=2)
+            except AdapterError as error:
+                if error.code == "not_found":
+                    return DeliveryProof(False, frozenset())
+                raise
+            try:
+                local, latest = value["local"], value["global"]
+                if local is None or latest is None:
+                    return DeliveryProof(False, frozenset())
+                version = local.get("version")
+                indexed = (
+                    isinstance(version, list)
+                    and bool(version)
+                    and all(isinstance(item, str) and item for item in version)
+                    and version == latest.get("version")
+                    and all(
+                        item.get("name") == filename
+                        and type(item.get("size")) is int
+                        and item["size"] == size
+                        and item.get("type") == "FILE_INFO_TYPE_FILE"
+                        and item.get("blocksHash") == blocks_hash
+                        and all(
+                            item.get(flag) is False
+                            for flag in ("deleted", "invalid", "ignored", "mustRescan")
+                        )
+                        for item in (local, latest)
+                    )
+                )
+                if not indexed:
+                    return DeliveryProof(False, frozenset())
+                availability = value["availability"]
+                if availability is None:
+                    return DeliveryProof(True, frozenset())
+                if not isinstance(availability, list):
+                    raise ValueError
+                available = set()
+                for item in availability:
+                    if type(item["fromTemporary"]) is not bool:
+                        raise ValueError
+                    if not item["fromTemporary"]:
+                        available.add(TypeAdapter(DeviceId).validate_python(item["id"]))
+                return DeliveryProof(True, frozenset(available))
             except (TypeError, KeyError, ValueError, AttributeError):
                 raise AdapterError("invalid_response") from None
 

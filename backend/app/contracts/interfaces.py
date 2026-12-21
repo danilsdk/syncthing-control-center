@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Literal, Protocol, Self, runtime_checkable
@@ -257,6 +258,18 @@ class AdapterError(Exception):
         }
         self.write_outcome = (write_outcome or "unknown") if operation == "write" else None
         super().__init__(f"Syncthing operation failed: {self.code.value}")
+
+
+@dataclass(frozen=True)
+class DeliveryScope:
+    paused: bool
+    peers: tuple[tuple[str, Literal["waiting", "paused", "offline", "stale"]], ...]
+
+
+@dataclass(frozen=True)
+class DeliveryProof:
+    indexed: bool
+    available: frozenset[str]
 
 
 @runtime_checkable

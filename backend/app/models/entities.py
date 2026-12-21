@@ -64,6 +64,65 @@ class FileUpload(Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class DeliveryVersion(IdentityMixin, Base):
+    __tablename__ = "delivery_versions"
+    __table_args__ = (
+        UniqueConstraint("folder_id", "upload_id"),
+        CheckConstraint("binding ~ '^[0-9a-f]{64}$'", name="binding_format"),
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="digest_format"),
+        CheckConstraint("size BETWEEN 1 AND 15728640", name="size_range"),
+        CheckConstraint("source IN ('web', 'local')", name="source_kind"),
+        CheckConstraint("(source = 'web') = (upload_id IS NOT NULL)", name="web_receipt"),
+        CheckConstraint("required_evidence IN ('syncthing', 'device_bytes')", name="evidence_kind"),
+        CheckConstraint("ended_at >= discovered_at", name="end_time"),
+        Index(
+            "uq_delivery_versions_current_name",
+            "folder_id",
+            "binding",
+            "filename",
+            unique=True,
+            postgresql_where=text("ended_at IS NULL"),
+        ),
+        Index("ix_delivery_versions_history", "folder_id", "discovered_at", "id"),
+    )
+
+    folder_id: Mapped[UUID] = mapped_column(ForeignKey("folders.id", ondelete="CASCADE"))
+    binding: Mapped[str] = mapped_column(CHAR(64))
+    previous_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("delivery_versions.id", ondelete="SET NULL")
+    )
+    filename: Mapped[str] = mapped_column(String(255))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(CHAR(64))
+    source: Mapped[str] = mapped_column(Text)
+    upload_id: Mapped[str | None] = mapped_column(String(16))
+    discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    required_evidence: Mapped[str] = mapped_column(Text, server_default=text("'syncthing'"))
+
+
+class DeliveryRecipient(Base):
+    __tablename__ = "delivery_recipients"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('waiting','available','paused','offline','stale')", name="status"
+        ),
+        CheckConstraint("confirmed_at <= observed_at", name="observation_time"),
+        CheckConstraint("state <> 'available' OR confirmed_at IS NOT NULL", name="confirmation"),
+    )
+
+    version_id: Mapped[UUID] = mapped_column(
+        ForeignKey("delivery_versions.id", ondelete="CASCADE"), primary_key=True
+    )
+    device_id: Mapped[str] = mapped_column(String(63), primary_key=True)
+    state: Mapped[str] = mapped_column(Text)
+    required: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AppUser(IdentityMixin, TimestampsMixin, Base):
     __tablename__ = "app_users"
     __table_args__ = (

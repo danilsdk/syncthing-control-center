@@ -548,3 +548,52 @@ class EventPage(Page[Event]):
 
 class SnapshotPage(Page[Snapshot]):
     pass
+
+
+DeliveryState = Literal["waiting", "available", "paused", "offline", "stale"]
+DeliveryEvidence = Literal["syncthing", "device_bytes"]
+DeliveryDigest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+class DeliveryPolicy(DTO):
+    required_device_ids: Annotated[tuple[DeviceId, ...], Field(max_length=100)]
+    deadline_at: UtcDateTime | None
+    required_evidence: DeliveryEvidence
+
+    @model_validator(mode="after")
+    def unique_recipients(self) -> Self:
+        if len(set(self.required_device_ids)) != len(self.required_device_ids):
+            raise ValueError("Required devices must be unique")
+        return self
+
+
+class DeliveryDevice(DTO):
+    device_id: DeviceId
+    state: DeliveryState
+    required: StrictBool
+    observed_at: UtcDateTime
+    confirmed_at: UtcDateTime | None
+    evidence: Literal["syncthing"] | None
+
+
+class DeliveryVersionView(DTO):
+    id: UUID
+    previous_id: UUID | None
+    filename: Annotated[str, Field(min_length=1, max_length=255)]
+    size: Positive
+    sha256: DeliveryDigest
+    source: Literal["web", "local"]
+    discovered_at: UtcDateTime
+    ended_at: UtcDateTime | None
+    deadline_at: UtcDateTime | None
+    deadline_missed: StrictBool
+    required_evidence: DeliveryEvidence
+    evidence_supported: StrictBool
+    recipients: tuple[DeliveryDevice, ...]
+
+
+class DeliveryHistory(DTO):
+    items: tuple[DeliveryVersionView, ...]
+    limit: Positive
+    offset: NonNegative
+    total: NonNegative
