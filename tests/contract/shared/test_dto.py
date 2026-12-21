@@ -174,7 +174,8 @@ def test_topology_operation_matches_the_protected_api_contract():
 def test_access_and_notification_operations_match_the_protected_contract():
     paths = create_app().openapi()["paths"]
     scoped = {
-        path: methods for path, methods in paths.items()
+        path: methods
+        for path, methods in paths.items()
         if path.startswith(("/api/access/", "/api/notifications/"))
     }
     assert scoped

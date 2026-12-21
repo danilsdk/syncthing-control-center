@@ -49,10 +49,7 @@ class AdministratorAuth:
             else:
                 admin = self.store.administrator()
                 configured = admin is not None
-                matches = configured and (
-                    admin.login == login if login is not None else admin.id == user_id
-                )
-                account = admin if matches else None
+                account = admin if configured and (login is None or admin.login == login) else None
         except DatabaseNotReady:
             raise AppError(503, "service_unavailable", "Database is unavailable") from None
         if not configured:
@@ -98,13 +95,16 @@ class AdministratorAuth:
 
     def authenticate(self, token: str | None) -> Session:
         codec = self._codec()
+        # Preserve the A2 distinction between an uninitialized service and a missing cookie.
+        admin = self._lookup() if not self.operators_enabled else None
         try:
             claims = codec.read(token, self.clock.now_utc())
         except InvalidSession:
             raise AppError(
                 401, "authentication_required", "Administrator session is required"
             ) from None
-        admin = self._lookup(user_id=claims.user_id)
-        if admin is None or not self._active(admin):
+        if self.operators_enabled:
+            admin = self._lookup(user_id=claims.user_id)
+        if admin is None or admin.id != claims.user_id or not self._active(admin):
             raise AppError(401, "authentication_required", "Administrator session is required")
         return self._session(admin, claims)

@@ -243,6 +243,12 @@ def test_unconfigured_auth_stays_closed_and_health_stays_public():
         assert client.get("/health/live").status_code == 200
 
 
+def test_missing_administrator_is_reported_before_a_missing_cookie(context):
+    context.store.current = None
+    for route in ("/api/nodes", "/api/events"):
+        error(context.client.get(route), 503, "auth_not_configured")
+
+
 def test_validation_and_unhandled_errors_do_not_expose_secrets(context, caplog):
     c = context
     response = c.client.post(
