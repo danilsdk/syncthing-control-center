@@ -20,6 +20,7 @@ from app.api.analytics import router as analytics_router
 from app.api.auth import PrivateApiHeadersMiddleware, protected_router, public_router, require_admin
 from app.api.events import router as events_router
 from app.api.executions import router as executions_router
+from app.api.files import router as files_router
 from app.api.folders import router as folders_router
 from app.api.nodes import router as nodes_router
 from app.api.rules import router as rules_router
@@ -32,6 +33,7 @@ from app.contracts.locks import AdvisoryLocks, LockBusy, LockLost
 from app.contracts.types import mask_to_days, time_to_hhmm
 from app.contracts.worker import WorkerContext, WorkerRuntime
 from app.db import Database, DatabaseNotReady
+from app.file_gateway.service import FileGateway
 from app.registry.admin import AdminStore
 from app.registry.authentication import AdministratorAuth
 from app.registry.resolver import NodeResolver
@@ -263,6 +265,9 @@ def create_app(
     protected.include_router(nodes_router)
     protected.include_router(folders_router)
     protected.include_router(topology_router)
+    if configuration.file_targets:
+        app.state.file_gateway = FileGateway(configuration, db, current_clock)
+        protected.include_router(files_router)
     # Explicit routers remain supported for existing module tests and consumers.
     defaults = (events_router, rules_router, executions_router, analytics_router)
     for router in defaults:

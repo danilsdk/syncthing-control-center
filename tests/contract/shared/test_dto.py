@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from app.api.files import FileChunk, GatewayCatalog, GatewayFile, UploadProgress
 from app.contracts import WIRE_TYPES
 from app.contracts.dto import (
     Analytics,
@@ -21,6 +22,7 @@ from app.contracts.dto import (
     TemporaryPause,
 )
 from app.contracts.types import days_to_mask, hhmm_to_time, mask_to_days, time_to_hhmm
+from app.demo_files import Part
 from app.main import create_app
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import TypeAdapter, ValidationError
@@ -32,6 +34,11 @@ TYPES = {
     item.__name__: item
     for item in (
         *WIRE_TYPES,
+        FileChunk,
+        GatewayCatalog,
+        GatewayFile,
+        Part,
+        UploadProgress,
         FolderParticipant,
         FolderTopology,
         ManualPause,

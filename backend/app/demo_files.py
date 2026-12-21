@@ -43,7 +43,7 @@ class Part(BaseModel):
     data: str = Field(min_length=1, max_length=4 * ((CHUNK + 2) // 3))
 
 
-def supported(ext: str, data: bytearray) -> bool:
+def supported(ext: str, data: bytes | bytearray) -> bool:
     if ext in ("jpg", "jpeg"):
         return data.startswith(b"\xff\xd8\xff")
     if ext == "png":
@@ -77,6 +77,27 @@ def invalid():
 
 def conflict():
     return AppError(409, "upload_conflict", "File changed or upload interrupted")
+
+
+def parse_part(part: Part) -> tuple[str, bytes]:
+    stem, sep, ext = part.name.rpartition(".")
+    ext = ext.lower()
+    if (
+        not sep
+        or ext not in FORMATS
+        or not stem
+        or stem.startswith(".")
+        or re.search(r"[/\\\x00-\x1f]", part.name)
+    ):
+        raise invalid()
+    stem = re.sub(r"[^\w ()-]+", "_", stem)[:56].strip() or "file"
+    try:
+        chunk = base64.b64decode(part.data, validate=True)
+    except ValueError:
+        raise invalid() from None
+    if not chunk or len(chunk) != min(CHUNK, part.size - part.offset):
+        raise invalid()
+    return f"{stem}-{part.id}.{ext}", chunk
 
 
 class DemoFiles:
@@ -177,24 +198,8 @@ class DemoFiles:
         return {"data": base64.b64encode(data[offset : offset + CHUNK]).decode("ascii")}
 
     def append(self, part: Part):
-        stem, sep, ext = part.name.rpartition(".")
-        ext = ext.lower()
-        if (
-            not sep
-            or ext not in FORMATS
-            or not stem
-            or stem.startswith(".")
-            or re.search(r"[/\\\x00-\x1f]", part.name)
-        ):
-            raise invalid()
-        stem = re.sub(r"[^\w ()-]+", "_", stem)[:56].strip() or "file"
-        filename = f"{stem}-{part.id}.{ext}"
-        try:
-            chunk = base64.b64decode(part.data, validate=True)
-        except ValueError:
-            raise invalid() from None
-        if not chunk or len(chunk) != min(CHUNK, part.size - part.offset):
-            raise invalid()
+        filename, chunk = parse_part(part)
+        ext = filename.rpartition(".")[2]
         with self.lock:
             for key, upload in list(self.pending.items()):
                 if time.monotonic() - upload.started > 600:

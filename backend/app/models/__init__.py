@@ -4,6 +4,7 @@ from app.models.base import Base
 from app.models.entities import (
     AppUser,
     CommandExecution,
+    FileUpload,
     Folder,
     ManagedNode,
     StatusSnapshot,
@@ -15,6 +16,7 @@ __all__ = [
     "AppUser",
     "Base",
     "CommandExecution",
+    "FileUpload",
     "Folder",
     "ManagedNode",
     "StatusSnapshot",
