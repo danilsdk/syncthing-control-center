@@ -64,7 +64,6 @@ class FileUpload(Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-
 class DeliveryVersion(IdentityMixin, Base):
     __tablename__ = "delivery_versions"
     __table_args__ = (
@@ -78,7 +77,10 @@ class DeliveryVersion(IdentityMixin, Base):
         CheckConstraint("ended_at >= discovered_at", name="end_time"),
         Index(
             "uq_delivery_versions_current_name",
-            "folder_id", "binding", "filename", unique=True,
+            "folder_id",
+            "binding",
+            "filename",
+            unique=True,
             postgresql_where=text("ended_at IS NULL"),
         ),
         Index("ix_delivery_versions_history", "folder_id", "discovered_at", "id"),
@@ -119,6 +121,7 @@ class DeliveryRecipient(Base):
     required: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
 
 class AppUser(IdentityMixin, TimestampsMixin, Base):
     __tablename__ = "app_users"

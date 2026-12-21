@@ -260,7 +260,6 @@ class AdapterError(Exception):
         super().__init__(f"Syncthing operation failed: {self.code.value}")
 
 
-
 @dataclass(frozen=True)
 class DeliveryScope:
     paused: bool

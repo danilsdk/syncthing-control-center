@@ -334,7 +334,6 @@ class HttpSyncthingAdapter:
             except (TypeError, KeyError, ValueError, AttributeError):
                 raise AdapterError("invalid_response") from None
 
-
     def delivery_scope(self, folder_id: str, expected_path: str) -> DeliveryScope:
         """Observe the assigned source and its live configured peers, including pause."""
         with self._operation():
