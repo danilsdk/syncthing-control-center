@@ -3,7 +3,6 @@
 import os
 import secrets
 import time
-import warnings
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -26,24 +25,29 @@ ORIGIN = "http://localhost:8000"
 
 
 @pytest.fixture
-def bench(monkeypatch):
-    if os.environ.get("SCC_A14_LIVE") != "1":
+def pilot_bench(monkeypatch):
+    control = os.environ.get("SCC_A14_BENCH_CONTROL")
+    if not control:
         pytest.skip("Explicitly select the owned bench with --live")
+    directory = Path(control)
+    assert directory.name == os.environ.get("SCC_A14_PRIVATE_CLUSTER")
     monkeypatch.syspath_prepend(str(ROOT / "deploy/syncthing"))
     import bench as native
 
-    with native.operation_lock():
-        assert not any(native.owned(node) for node in native.read_state()["nodes"])
-        # A1 retains the verified process identities in its private state file.
-        with warnings.catch_warnings():
-            warnings.filterwarnings(
-                "ignore", message=r"subprocess \d+ is still running", category=ResourceWarning
-            )
-            native.start()
-            try:
-                yield native
-            finally:
-                assert native.stop()["running"] == []
+    def request(action):
+        acknowledged = directory / f"{action}.done"
+        assert not acknowledged.exists()
+        (directory / f"{action}.request").touch(exist_ok=False)
+        deadline = time.monotonic() + 250
+        while time.monotonic() < deadline:
+            if acknowledged.is_file():
+                return
+            time.sleep(0.1)
+        pytest.fail(f"The pilot runner did not complete {action}")
+
+    nodes = native.read_state()["nodes"]
+    assert len(nodes) == 2 and all(native.owned(node) for node in nodes)
+    return native, request
 
 
 def millis(start, stop):
@@ -56,7 +60,8 @@ def millis(start, stop):
     return round(elapsed * 1_000)
 
 
-def test_native_loss_and_worker_restart(bench, private_database, worker_runtime, monkeypatch):
+def test_native_loss_and_worker_restart(pilot_bench, private_database, worker_runtime, monkeypatch):
+    bench, change_bench = pilot_bench
     database = private_database
     clock = SystemClock()
     nodes = bench.read_state()["nodes"]
@@ -197,7 +202,7 @@ def test_native_loss_and_worker_restart(bench, private_database, worker_runtime,
         source_before = primary_adapter.read_system().source_session_id
         old = enqueue(primary, True)
         fault_at = clock.now_utc()
-        bench.stop_owned_node(nodes[0], {})
+        change_bench("stop-primary")
         assert not bench.owned(nodes[0]) and bench.owned(nodes[1])
         healthy = enqueue(secondary, True)
         outage = wait_for_status(primary_node, "unreachable")
@@ -207,8 +212,7 @@ def test_native_loss_and_worker_restart(bench, private_database, worker_runtime,
         print(f"phase=link_loss detected_ms={millis(fault_at, outage['last_checked_at'])}")
         applied(healthy, "healthy_peer_during_loss")
 
-        assert bench.stop()["running"] == []
-        bench.start()
+        change_bench("restart")
         wait_for_status(primary_node, "ok")
         assert primary_adapter.read_system().source_session_id != source_before
         assert record(old) == lost
