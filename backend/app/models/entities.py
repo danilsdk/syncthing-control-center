@@ -15,6 +15,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     SmallInteger,
     String,
     Text,
@@ -32,6 +33,35 @@ from app.models.base import Base, IdentityMixin, TimestampsMixin
 
 if TYPE_CHECKING:
     from app.contracts.dto import DisableRuleAndPause, ManualPauseRequest, TemporaryPause
+
+
+class FileUpload(Base):
+    __tablename__ = "file_uploads"
+    __table_args__ = (
+        CheckConstraint("id ~ '^[0-9a-f]{16}$'", name="id_format"),
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="digest_format"),
+        CheckConstraint("binding ~ '^[0-9a-f]{64}$'", name="binding_format"),
+        CheckConstraint("size BETWEEN 1 AND 15728640", name="size_range"),
+        CheckConstraint(
+            "(published_at IS NULL AND octet_length(data) <= size) OR "
+            "(published_at IS NOT NULL AND octet_length(data) = 0)",
+            name="data_state",
+        ),
+    )
+
+    folder_id: Mapped[UUID] = mapped_column(
+        ForeignKey("folders.id", ondelete="CASCADE"), primary_key=True
+    )
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("app_users.id", ondelete="RESTRICT"))
+    filename: Mapped[str] = mapped_column(String(100))
+    temporary_name: Mapped[str] = mapped_column(String(64))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(CHAR(64))
+    binding: Mapped[str] = mapped_column(CHAR(64))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AppUser(IdentityMixin, TimestampsMixin, Base):

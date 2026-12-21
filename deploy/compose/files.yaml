@@ -1,0 +1,18 @@
+# Optional overlay for the managed VPS file profile. Only API mounts the
+# directory that contains the explicitly assigned upload areas.
+services:
+  api:
+    environment:
+      SCC_FILE_GATEWAY: "1"
+    volumes:
+      - type: bind
+        source: ${SCC_FILE_GATEWAY_ROOT:?Set a dedicated file gateway directory}
+        target: /srv/scc-files
+        bind:
+          create_host_path: false
+    secrets:
+      - file_targets
+
+secrets:
+  file_targets:
+    file: ${SCC_PRIVATE_DIR:?Use the managed stack runtime}/file-targets.json

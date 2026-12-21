@@ -1,8 +1,10 @@
 """Explicit environment configuration; local files are not read implicitly."""
 
 import re
+from pathlib import Path, PurePosixPath
 from typing import Literal, Self
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from pydantic import (
     BaseModel,
@@ -17,7 +19,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
-from app.contracts.types import DisplayName
+from app.contracts.types import DisplayName, SyncthingFolderId
 
 
 def _http_root(value: str) -> str:
@@ -66,6 +68,33 @@ class ConnectionSettings(BaseModel):
         return value
 
 
+class FileTarget(BaseModel):
+    """Server-approved folder and the identity of its dedicated mounted directory."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True, strict=True)
+
+    connection_ref: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    device_id: str = Field(pattern=r"^[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}$")
+    syncthing_folder_id: SyncthingFolderId
+    syncthing_path: str = Field(max_length=1024, repr=False)
+    directory: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    directory_device: int = Field(ge=0)
+    directory_inode: int = Field(gt=0)
+
+    @field_validator("syncthing_path")
+    @classmethod
+    def validate_syncthing_path(cls, value: str) -> str:
+        path = PurePosixPath(value)
+        if (
+            path.anchor != "/"
+            or len(path.parts) < 2
+            or ".." in path.parts
+            or any(ord(char) < 32 for char in value)
+        ):
+            raise ValueError("File targets require an absolute Syncthing folder path")
+        return str(path)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="SCC_",
@@ -79,6 +108,8 @@ class Settings(BaseSettings):
     session_secret: SecretStr | None = Field(default=None, repr=False, exclude=True)
     allowed_origins: tuple[str, ...] = ("http://localhost:8000",)
     connections: dict[str, ConnectionSettings] = Field(default_factory=dict)
+    file_targets: dict[UUID, FileTarget] = Field(default_factory=dict, max_length=16, repr=False)
+    file_root: Path = Field(default=Path("/srv/scc-files"), repr=False)
     db_connect_timeout_seconds: int = Field(default=3, ge=1, le=30)
     db_statement_timeout_ms: int = Field(default=3000, ge=100, le=30000)
     db_pool_size: int = Field(default=5, ge=1, le=10)
@@ -129,6 +160,23 @@ class Settings(BaseSettings):
         if value is not None and len(value.get_secret_value()) < 32:
             raise ValueError("Session secret must contain at least 32 characters")
         return value
+
+    @model_validator(mode="after")
+    def validate_file_targets(self) -> Self:
+        if not self.file_targets:
+            return self
+        if not self.file_root.is_absolute():
+            raise ValueError("The file gateway requires an absolute mount root")
+        targets = tuple(self.file_targets.values())
+        if len({target.directory for target in targets}) != len(targets) or len(
+            {(target.directory_device, target.directory_inode) for target in targets}
+        ) != len(targets):
+            raise ValueError("A file gateway directory may belong to one folder only")
+        for target in targets:
+            connection = self.connections.get(target.connection_ref)
+            if connection is None or connection.expected_device_id != target.device_id:
+                raise ValueError("File targets require an existing connection with a pinned device")
+        return self
 
     @model_validator(mode="after")
     def validate_production_origins(self) -> Self:
