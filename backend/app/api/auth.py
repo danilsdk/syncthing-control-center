@@ -1,4 +1,4 @@
-"""One public login route; every other API router shares require_admin."""
+"""Cookie authentication and CSRF protection for API routers."""
 
 import hmac
 from typing import Annotated
@@ -38,7 +38,7 @@ def require_origin(request: Request) -> None:
         raise AppError(403, "origin_forbidden", "Request origin is not allowed")
 
 
-def require_admin(request: Request, token: Annotated[str | None, Security(cookie_scheme)]) -> User:
+def require_user(request: Request, token: Annotated[str | None, Security(cookie_scheme)]) -> User:
     session = get_auth(request).authenticate(token)
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         require_origin(request)
@@ -46,8 +46,18 @@ def require_admin(request: Request, token: Annotated[str | None, Security(cookie
         supplied = tokens[0] if len(tokens) == 1 else ""
         if not supplied.isascii() or not hmac.compare_digest(supplied, session.csrf_token):
             raise AppError(403, "csrf_invalid", "CSRF token is invalid")
-    request.state.admin_session = session
+    request.state.user_session = session
     return session.user
+
+
+def require_admin(request: Request, user: Annotated[User, Depends(require_user)]) -> User:
+    # A2 authenticators only issue administrator sessions. A17 authenticators opt
+    # into operator sessions and must also prove the role for administrative routes.
+    if user is not None and user.role == "administrator":
+        return user
+    if user is not None or get_auth(request).operators_enabled is True:
+        raise AppError(403, "administrator_required", "Administrator access is required")
+    return user
 
 
 class LoginRoute(APIRoute):
@@ -112,7 +122,7 @@ def login(
     responses={code: {"model": Error} for code in (401, 422, 503)},
 )
 def current_session(request: Request) -> Session:
-    return request.state.admin_session
+    return request.state.user_session
 
 
 @protected_router.post(

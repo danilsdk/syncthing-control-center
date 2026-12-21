@@ -9,6 +9,8 @@ import pytest
 from app.api.files import FileChunk, GatewayCatalog, GatewayFile, UploadProgress
 from app.contracts import WIRE_TYPES
 from app.contracts.dto import (
+    AccessAuditEntry,
+    AccessAuditPage,
     Analytics,
     DeliveryDevice,
     DeliveryHistory,
@@ -16,13 +18,23 @@ from app.contracts.dto import (
     DeliveryVersionView,
     DisableRuleAndPause,
     FolderParticipant,
+    FolderPermissions,
     FolderTopology,
     ManualPause,
     ManualPauseRequest,
     NodePatch,
+    NotificationReceipt,
+    NotificationSettings,
+    NotificationTest,
+    OperatorAccount,
+    OperatorCreate,
+    OperatorPage,
+    OperatorState,
     PauseOverride,
     RuleCreate,
     RulePatch,
+    ScopedFolder,
+    ScopedFolderPage,
     TemporaryPause,
 )
 from app.contracts.types import days_to_mask, hhmm_to_time, mask_to_days, time_to_hhmm
@@ -38,6 +50,18 @@ TYPES = {
     item.__name__: item
     for item in (
         *WIRE_TYPES,
+        AccessAuditEntry,
+        AccessAuditPage,
+        FolderPermissions,
+        NotificationReceipt,
+        NotificationSettings,
+        NotificationTest,
+        OperatorAccount,
+        OperatorCreate,
+        OperatorPage,
+        OperatorState,
+        ScopedFolder,
+        ScopedFolderPage,
         DeliveryDevice,
         DeliveryHistory,
         DeliveryPolicy,
@@ -145,6 +169,22 @@ def test_topology_operation_matches_the_protected_api_contract():
     actual = create_app().openapi()["paths"][path]["get"]
     assert actual == SPEC["paths"][path]["get"]
     assert actual["security"] == [{"adminSession": []}]
+
+
+def test_access_and_notification_operations_match_the_protected_contract():
+    paths = create_app().openapi()["paths"]
+    scoped = {
+        path: methods for path, methods in paths.items()
+        if path.startswith(("/api/access/", "/api/notifications/"))
+    }
+    assert scoped
+    for path, methods in scoped.items():
+        assert methods == SPEC["paths"][path]
+        for verb, operation in methods.items():
+            assert operation["security"] == [{"adminSession": []}]
+            if verb in {"post", "put", "patch"}:
+                names = {param["name"] for param in operation["parameters"] if param["required"]}
+                assert {"Origin", "X-CSRF-Token"} <= names
 
 
 def test_manual_operation_publishes_the_same_discriminated_request_contract():

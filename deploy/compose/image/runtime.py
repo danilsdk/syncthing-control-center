@@ -13,7 +13,10 @@ from app.contracts.interfaces import SystemClock
 from app.contracts.locks import LockBusy
 from app.db import Database
 from app.main import run_worker
+from app.notifications.queue import dispatch_due
+from app.notifications.webhook import configured_webhook
 from app.reconciliation.service import run_once
+from app.registry.permissions import folder_operators_enabled
 from app.registry.resolver import NodeResolver
 from app.syncthing_adapter import HttpAdapterFactory
 from app.syncthing_adapter.transport import HttpTransport
@@ -118,12 +121,19 @@ class ApplicationRuntime:
         collector = CollectionService(
             context.settings, context.database, context.clock, factory_provider=collection_factory
         )
+        webhook = configured_webhook()
+        operators_enabled = folder_operators_enabled()
+
+        def send_notice(delivery):
+            activity.check()
+            return webhook(delivery)
+
         engine = context.database.engine
         # A3 deliberately catches source failures. Gate SQL/commit as well as HTTP so
         # swallowed LockLost cannot become a later cached observation or checkpoint.
         event.listen(engine, "before_cursor_execute", activity.check)
         event.listen(engine, "commit", activity.check)
-        observation_due = reconciliation_due = self.monotonic()
+        observation_due = reconciliation_due = notifications_due = self.monotonic()
         try:
             while not self.stop.is_set():
                 activity.check()
@@ -143,9 +153,20 @@ class ApplicationRuntime:
                     reconciliation_due = (
                         self.monotonic() + context.settings.reconciliation_interval_seconds
                     )
+                next_cycle = min(observation_due, reconciliation_due)
+                if webhook is not None:
+                    if self.monotonic() >= notifications_due:
+                        dispatch_due(
+                            context.database,
+                            context.clock,
+                            send_notice,
+                            operators_enabled=operators_enabled,
+                        )
+                        notifications_due = self.monotonic() + 5
+                    next_cycle = min(next_cycle, notifications_due)
                 if self.once:
                     return
-                self.stop.wait(max(0, min(observation_due, reconciliation_due) - self.monotonic()))
+                self.stop.wait(max(0, next_cycle - self.monotonic()))
         except WorkerStopping:
             return
         finally:

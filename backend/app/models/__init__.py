@@ -2,19 +2,24 @@
 
 from app.models.base import Base
 from app.models.entities import (
+    AccessAudit,
     AppUser,
     CommandExecution,
     DeliveryRecipient,
     DeliveryVersion,
     FileUpload,
     Folder,
+    FolderGrant,
     ManagedNode,
+    NotificationDelivery,
+    NotificationPreference,
     StatusSnapshot,
     SyncEvent,
     SyncRule,
 )
 
 __all__ = [
+    "AccessAudit",
     "AppUser",
     "Base",
     "CommandExecution",
@@ -22,7 +27,10 @@ __all__ = [
     "DeliveryVersion",
     "FileUpload",
     "Folder",
+    "FolderGrant",
     "ManagedNode",
+    "NotificationDelivery",
+    "NotificationPreference",
     "StatusSnapshot",
     "SyncEvent",
     "SyncRule",

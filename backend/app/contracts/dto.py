@@ -49,9 +49,13 @@ class Error(DTO):
     error: ErrorBody
 
 
+UserRole = Literal["administrator", "operator"]
+
+
 class User(DTO):
     id: UUID
     login: str = Field(min_length=1, max_length=64)
+    role: UserRole = Field(default="administrator", exclude_if=lambda role: role == "administrator")
 
 
 class Session(DTO):
@@ -597,3 +601,79 @@ class DeliveryHistory(DTO):
     limit: Positive
     offset: NonNegative
     total: NonNegative
+
+
+class FolderPermissions(DTO):
+    view_status: StrictBool
+    read_files: StrictBool
+    upload_files: StrictBool
+    manage_folder: StrictBool
+
+
+class ScopedFolder(DTO):
+    id: UUID
+    node_id: UUID
+    label: DisplayName
+    present: StrictBool | None
+    actual_paused: StrictBool | None
+    config_observed_at: UtcDateTime | None
+    runtime_state: str | None
+    runtime_observed_at: UtcDateTime | None
+    permissions: FolderPermissions
+
+
+class ScopedFolderPage(Page[ScopedFolder]):
+    pass
+
+
+class OperatorCreate(DTO):
+    login: str = Field(pattern=r"^[a-z0-9_.-]{1,64}$")
+    password: SecretStr = Field(min_length=15, max_length=1024, exclude=True, repr=False)
+
+
+class OperatorState(DTO):
+    is_active: StrictBool
+
+
+class OperatorAccount(OperatorState):
+    id: UUID
+    login: str
+
+
+class OperatorPage(Page[OperatorAccount]):
+    pass
+
+
+class AccessAuditEntry(DTO):
+    id: UUID
+    actor_id: UUID
+    action: NonEmpty
+    occurred_at: UtcDateTime
+    object_id: UUID
+    subject_id: UUID | None
+    result: Literal["succeeded", "denied", "failed"]
+
+
+class AccessAuditPage(Page[AccessAuditEntry]):
+    pass
+
+
+NotificationKind = Literal["test", "delivery_delayed", "delivery_recovered"]
+
+
+class NotificationSettings(DTO):
+    enabled: StrictBool = False
+    delay_seconds: Annotated[int, Field(strict=True, ge=60, le=86400)] = 900
+
+
+class NotificationTest(DTO):
+    event_id: UUID
+
+
+class NotificationReceipt(DTO):
+    id: UUID
+    kind: NotificationKind
+    state: Literal["pending", "sent", "cancelled", "failed"]
+    attempts: NonNegative
+    created_at: UtcDateTime
+    finished_at: UtcDateTime | None

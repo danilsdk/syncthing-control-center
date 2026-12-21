@@ -6,7 +6,7 @@ import logging
 import sys
 from collections.abc import AsyncIterator, Sequence
 from contextlib import ExitStack, asynccontextmanager
-from threading import Event
+from threading import BoundedSemaphore, Event
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, FastAPI, Request
@@ -18,14 +18,23 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import __version__
+from app.api.access import management as access_management_router
+from app.api.access import router as access_router
 from app.api.analytics import router as analytics_router
-from app.api.auth import PrivateApiHeadersMiddleware, protected_router, public_router, require_admin
+from app.api.auth import (
+    PrivateApiHeadersMiddleware,
+    protected_router,
+    public_router,
+    require_admin,
+    require_user,
+)
 from app.api.deliveries import router as deliveries_router
 from app.api.events import router as events_router
 from app.api.executions import router as executions_router
 from app.api.files import router as files_router
 from app.api.folders import router as folders_router
 from app.api.nodes import router as nodes_router
+from app.api.notifications import router as notifications_router
 from app.api.rules import router as rules_router
 from app.api.topology import router as topology_router
 from app.config import Settings
@@ -40,6 +49,7 @@ from app.delivery.tracker import DeliveryTracker
 from app.file_gateway.service import FileGateway
 from app.registry.admin import AdminStore
 from app.registry.authentication import AdministratorAuth
+from app.registry.permissions import folder_operators_enabled
 from app.registry.resolver import NodeResolver
 from app.registry.service import RegistryService
 from app.scheduling.engine import calculate_desired_paused
@@ -193,7 +203,12 @@ def create_app(
     app.state.auth = (
         auth
         if auth is not None
-        else AdministratorAuth(configuration, AdminStore(db), app.state.clock)
+        else AdministratorAuth(
+            configuration,
+            AdminStore(db),
+            current_clock,
+            operators_enabled=folder_operators_enabled(),
+        )
     )
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(PrivateApiHeadersMiddleware)
@@ -275,14 +290,19 @@ def create_app(
         return {"status": "ok"}
 
     protected = APIRouter(prefix="/api", dependencies=[Depends(require_admin)])
-    protected.include_router(protected_router)
+    scoped = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
+    scoped.include_router(protected_router)
+    scoped.include_router(access_router)
+    scoped.include_router(notifications_router)
+    protected.include_router(access_management_router)
     protected.include_router(nodes_router)
     protected.include_router(folders_router)
     protected.include_router(topology_router)
     if configuration.file_targets:
         app.state.file_gateway = FileGateway(configuration, db, current_clock)
-        protected.include_router(files_router)
-        protected.include_router(deliveries_router)
+        app.state.operator_file_slots = BoundedSemaphore(max(1, configuration.db_pool_size // 2))
+        scoped.include_router(files_router)
+        scoped.include_router(deliveries_router)
     # Explicit routers remain supported for existing module tests and consumers.
     defaults = (events_router, rules_router, executions_router, analytics_router)
     for router in defaults:
@@ -291,6 +311,7 @@ def create_app(
     for router in routers:
         protected.include_router(router)
     app.include_router(protected)
+    app.include_router(scoped)
     app.include_router(public_router)
     return app
 

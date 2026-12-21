@@ -7,19 +7,12 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request
 
 from app.api.auth import CSRF_PARAMETER, ORIGIN_PARAMETER
+from app.api.dependencies import scoped_folder
 from app.contracts.dto import DeliveryHistory, DeliveryPolicy, DeliveryVersionView, Error
-from app.contracts.errors import AppError
 from app.delivery import store
 
 router = APIRouter(prefix="/deliveries", tags=["deliveries"])
 READ_ERRORS = {code: {"model": Error} for code in (401, 404, 422, 503)}
-
-
-def database(request):
-    db = request.app.state.database
-    if db.engine is None:
-        raise AppError(503, "service_unavailable", "Database is unavailable")
-    return db
 
 
 def _context(request, folder_id, db):
@@ -47,7 +40,7 @@ def history(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ):
-    with database(request).session() as db:
+    with scoped_folder(request, folder_id, "delivery_history", "read_files") as db:
         target, now, max_age = _context(request, folder_id, db)
         return store.history(db, folder_id, target, limit, offset, now, max_age)
 
@@ -60,8 +53,6 @@ def history(
     openapi_extra={"parameters": [ORIGIN_PARAMETER, CSRF_PARAMETER]},
 )
 def update(request: Request, folder_id: UUID, version_id: UUID, policy: DeliveryPolicy):
-    with database(request).session() as db:
+    with scoped_folder(request, folder_id, "delivery_policy", "manage_folder", "read_files") as db:
         target, now, max_age = _context(request, folder_id, db)
-        result = store.update_policy(db, folder_id, target, version_id, policy, now, max_age)
-        db.commit()
-        return result
+        return store.update_policy(db, folder_id, target, version_id, policy, now, max_age)
