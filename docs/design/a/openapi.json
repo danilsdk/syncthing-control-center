@@ -2185,6 +2185,234 @@
           }
         }
       }
+    },
+    "/api/deliveries/{folder_id}": {
+      "get": {
+        "tags": [
+          "deliveries"
+        ],
+        "summary": "History",
+        "operationId": "delivery_history",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "folder_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Folder Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100000,
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/deliveries/{folder_id}/{version_id}": {
+      "patch": {
+        "tags": [
+          "deliveries"
+        ],
+        "summary": "Update",
+        "operationId": "delivery_policy",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "folder_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Folder Id"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Version Id"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 32
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryPolicy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryVersionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4253,6 +4481,267 @@
           "data"
         ],
         "title": "Part"
+      },
+      "DeliveryHistory": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryVersionView"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Offset"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "title": "DeliveryHistory"
+      },
+      "DeliveryPolicy": {
+        "properties": {
+          "required_device_ids": {
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}$"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Required Device Ids"
+          },
+          "deadline_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "Z$",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline At"
+          },
+          "required_evidence": {
+            "type": "string",
+            "enum": [
+              "syncthing",
+              "device_bytes"
+            ],
+            "title": "Required Evidence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "required_device_ids",
+          "deadline_at",
+          "required_evidence"
+        ],
+        "title": "DeliveryPolicy"
+      },
+      "DeliveryVersionView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "previous_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Id"
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Filename"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Size"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "web",
+              "local"
+            ],
+            "title": "Source"
+          },
+          "discovered_at": {
+            "type": "string",
+            "pattern": "Z$",
+            "format": "date-time",
+            "title": "Discovered At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "Z$",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "deadline_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "Z$",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline At"
+          },
+          "deadline_missed": {
+            "type": "boolean",
+            "title": "Deadline Missed"
+          },
+          "required_evidence": {
+            "type": "string",
+            "enum": [
+              "syncthing",
+              "device_bytes"
+            ],
+            "title": "Required Evidence"
+          },
+          "evidence_supported": {
+            "type": "boolean",
+            "title": "Evidence Supported"
+          },
+          "recipients": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryDevice"
+            },
+            "type": "array",
+            "title": "Recipients"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "previous_id",
+          "filename",
+          "size",
+          "sha256",
+          "source",
+          "discovered_at",
+          "ended_at",
+          "deadline_at",
+          "deadline_missed",
+          "required_evidence",
+          "evidence_supported",
+          "recipients"
+        ],
+        "title": "DeliveryVersionView"
+      },
+      "DeliveryDevice": {
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "pattern": "^[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}$",
+            "title": "Device Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "available",
+              "paused",
+              "offline",
+              "stale"
+            ],
+            "title": "State"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required"
+          },
+          "observed_at": {
+            "type": "string",
+            "pattern": "Z$",
+            "format": "date-time",
+            "title": "Observed At"
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "Z$",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "syncthing"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "device_id",
+          "state",
+          "required",
+          "observed_at",
+          "confirmed_at",
+          "evidence"
+        ],
+        "title": "DeliveryDevice"
       }
     },
     "responses": {
