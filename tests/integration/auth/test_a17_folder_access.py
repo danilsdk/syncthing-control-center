@@ -8,6 +8,7 @@ import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Thread
 from types import SimpleNamespace
 from uuid import uuid4
@@ -44,7 +45,14 @@ def login(client, username, password):
 
 
 @pytest.fixture
-def access(auth_database, tmp_path, monkeypatch):
+def file_root():
+    # The native runner requires its private temporary root to be empty after the suite.
+    with TemporaryDirectory(prefix="scc-a17-files-") as directory:
+        yield Path(directory)
+
+
+@pytest.fixture
+def access(auth_database, file_root, monkeypatch):
     monkeypatch.setenv("SCC_FOLDER_OPERATORS_ENABLED", "1")
     now = SystemClock().now_utc()
     targets, connections = {}, {}
@@ -59,7 +67,7 @@ def access(auth_database, tmp_path, monkeypatch):
                 api_status="ok",
                 last_seen_at=now,
             )
-            root = tmp_path / alias
+            root = file_root / alias
             root.mkdir()
             info = root.stat()
             db.add(node)
@@ -94,7 +102,7 @@ def access(auth_database, tmp_path, monkeypatch):
         db.commit()
 
     settings = Settings(
-        session_secret=SECRET, connections=connections, file_targets=targets, file_root=tmp_path
+        session_secret=SECRET, connections=connections, file_targets=targets, file_root=file_root
     )
     app = create_app(settings, database=auth_database)
     # Exercise the actual gateway, SQL and temporary files. Source proof is an A15 double.
@@ -117,7 +125,7 @@ def access(auth_database, tmp_path, monkeypatch):
             headers=headers,
             user_id=created.json()["id"],
             folders=tuple(targets),
-            root=tmp_path,
+            root=file_root,
             settings=settings,
             clock=app.state.clock,
         )
