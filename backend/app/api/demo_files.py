@@ -55,7 +55,7 @@ def demo_router(directory: Path):
     def expected_digest(request, folder_id, file_id, sha256, offset):
         if sha256 is not None:
             return sha256
-        session = request.state.admin_session
+        session = request.state.user_session
         key = (hashlib.sha256(session.csrf_token.encode()).digest(), folder_id, file_id)
         now = request.app.state.clock.now_utc()
         with pin_lock:

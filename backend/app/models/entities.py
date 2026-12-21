@@ -129,10 +129,18 @@ class AppUser(IdentityMixin, TimestampsMixin, Base):
         UniqueConstraint("login"),
         CheckConstraint("login ~ '^[a-z0-9_.-]{1,64}$'", name="normalized_login"),
         CheckConstraint("btrim(password_hash) <> ''", name="password_hash_nonempty"),
+        CheckConstraint("role IN ('administrator','operator')", name="role"),
+        Index(
+            "uq_app_users_single_administrator",
+            "role",
+            unique=True,
+            postgresql_where=text("role = 'administrator'"),
+        ),
     )
 
     login: Mapped[str] = mapped_column(String(64))
     password_hash: Mapped[str] = mapped_column(Text)
+    role: Mapped[str] = mapped_column(String(16), server_default=text("'operator'"))
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -233,6 +241,76 @@ class Folder(IdentityMixin, TimestampsMixin, Base):
     topology_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     runtime_error_code: Mapped[str | None] = mapped_column(Text)
     runtime_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class FolderGrant(Base):
+    __tablename__ = "folder_grants"
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("app_users.id", ondelete="CASCADE"), primary_key=True
+    )
+    folder_id: Mapped[UUID] = mapped_column(
+        ForeignKey("folders.id", ondelete="CASCADE"), primary_key=True
+    )
+    view_status: Mapped[bool] = mapped_column(Boolean)
+    read_files: Mapped[bool] = mapped_column(Boolean)
+    upload_files: Mapped[bool] = mapped_column(Boolean)
+    manage_folder: Mapped[bool] = mapped_column(Boolean)
+
+
+class AccessAudit(IdentityMixin, Base):
+    __tablename__ = "access_audit"
+    __table_args__ = (
+        CheckConstraint("result IN ('succeeded','denied','failed')", name="result"),
+        Index("ix_access_audit_time", "occurred_at", "id"),
+    )
+
+    actor_id: Mapped[UUID] = mapped_column()
+    action: Mapped[str] = mapped_column(String(32))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    object_id: Mapped[UUID] = mapped_column()
+    subject_id: Mapped[UUID | None] = mapped_column()
+    result: Mapped[str] = mapped_column(String(12))
+
+
+class NotificationPreference(Base):
+    __tablename__ = "notification_preferences"
+    __table_args__ = (CheckConstraint("delay_seconds BETWEEN 60 AND 86400", name="delay_range"),)
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("app_users.id", ondelete="CASCADE"), primary_key=True
+    )
+    folder_id: Mapped[UUID] = mapped_column(
+        ForeignKey("folders.id", ondelete="CASCADE"), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    delay_seconds: Mapped[int] = mapped_column(Integer)
+
+
+class NotificationDelivery(IdentityMixin, Base):
+    __tablename__ = "notification_deliveries"
+    __table_args__ = (
+        UniqueConstraint("user_id", "folder_id", "kind", "event_id"),
+        CheckConstraint("kind IN ('test','delivery_delayed','delivery_recovered')", name="kind"),
+        CheckConstraint("state IN ('pending','sent','cancelled','failed')", name="state"),
+        CheckConstraint("attempts >= 0", name="attempts_nonnegative"),
+        Index(
+            "ix_notification_deliveries_due",
+            "next_attempt_at",
+            "id",
+            postgresql_where=text("state = 'pending'"),
+        ),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("app_users.id", ondelete="CASCADE"))
+    folder_id: Mapped[UUID] = mapped_column(ForeignKey("folders.id", ondelete="CASCADE"))
+    event_id: Mapped[UUID] = mapped_column()
+    kind: Mapped[str] = mapped_column(String(24))
+    state: Mapped[str] = mapped_column(String(12))
+    attempts: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SyncRule(IdentityMixin, TimestampsMixin, Base):

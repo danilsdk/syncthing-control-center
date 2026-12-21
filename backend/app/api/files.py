@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Path, Query, Request, Response
 
 from app.api.auth import CSRF_PARAMETER, ORIGIN_PARAMETER
+from app.api.dependencies import scoped_folder
 from app.contracts.dto import DeviceId, Error, FolderTopology
 from app.contracts.types import DTO, NonEmpty, UtcDateTime
 from app.demo_files import CHUNK, MAX_FILE, Part
@@ -51,7 +52,13 @@ class FileChunk(DTO):
     responses=READ_ERRORS | {413: {"model": Error}},
 )
 def catalog(request: Request, folder_id: UUID):
-    return request.app.state.file_gateway.catalog(folder_id)
+    with scoped_folder(request, folder_id, "file_catalog", "read_files", external=True):
+        result = request.app.state.file_gateway.catalog(folder_id)
+        if request.state.user_session.user.role == "operator":
+            # The full A12 topology includes other registered copies and command state.
+            result["topology"] = result["topology"].model_copy(update={"participants": ()})
+            result["configured_peer_ids"] = ()
+        return result
 
 
 @router.post(
@@ -62,9 +69,10 @@ def catalog(request: Request, folder_id: UUID):
     openapi_extra=MUTATION,
 )
 def append(request: Request, folder_id: UUID, part: Part):
-    return request.app.state.file_gateway.append(
-        folder_id, part, request.state.admin_session.user.id
-    )
+    with scoped_folder(request, folder_id, "file_upload", "upload_files", external=True):
+        return request.app.state.file_gateway.append(
+            folder_id, part, request.state.user_session.user.id
+        )
 
 
 @router.get(
@@ -74,9 +82,10 @@ def append(request: Request, folder_id: UUID, part: Part):
     responses=READ_ERRORS,
 )
 def upload(request: Request, folder_id: UUID, upload_id: FileID):
-    return request.app.state.file_gateway.status(
-        folder_id, upload_id, request.state.admin_session.user.id
-    )
+    with scoped_folder(request, folder_id, "file_upload_status", "upload_files", external=True):
+        return request.app.state.file_gateway.status(
+            folder_id, upload_id, request.state.user_session.user.id
+        )
 
 
 @router.delete(
@@ -87,7 +96,10 @@ def upload(request: Request, folder_id: UUID, upload_id: FileID):
     openapi_extra=MUTATION,
 )
 def abort(request: Request, folder_id: UUID, upload_id: FileID):
-    request.app.state.file_gateway.abort(folder_id, upload_id, request.state.admin_session.user.id)
+    with scoped_folder(request, folder_id, "file_upload_abort", "upload_files", external=True):
+        request.app.state.file_gateway.abort(
+            folder_id, upload_id, request.state.user_session.user.id
+        )
     return Response(status_code=204)
 
 
@@ -98,4 +110,5 @@ def abort(request: Request, folder_id: UUID, upload_id: FileID):
     responses=READ_ERRORS,
 )
 def read(request: Request, folder_id: UUID, file_id: FileID, sha256: Digest, offset: Offset = 0):
-    return request.app.state.file_gateway.read(folder_id, file_id, offset, sha256)
+    with scoped_folder(request, folder_id, "file_read", "read_files", external=True):
+        return request.app.state.file_gateway.read(folder_id, file_id, offset, sha256)
