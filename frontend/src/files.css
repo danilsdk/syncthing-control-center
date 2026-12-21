@@ -137,6 +137,14 @@
 .file-search input {
   min-width: 0;
 }
+.file-list-actions {
+  display: flex;
+  justify-content: flex-start;
+  padding: 10px 23px;
+}
+.file-list-actions [aria-pressed="true"] {
+  text-decoration: underline;
+}
 .file-grid {
   display: grid;
   grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.25fr);
@@ -165,7 +173,7 @@
   margin-left: 4px;
   font-weight: 430;
 }
-.objects .file-list button {
+.objects .file-list .file-row {
   width: 100%;
   display: flex;
   align-items: center;
@@ -176,23 +184,23 @@
   font-size: 15px;
   overflow-wrap: anywhere;
 }
-.objects .file-list button:focus-visible {
+.objects .file-list .file-row:focus-visible {
   outline-offset: -3px;
 }
-.file-list button:hover {
+.file-list .file-row:hover {
   background: #ffffff08;
 }
-.file-list button[aria-pressed="true"] {
+.file-list .file-row[aria-pressed="true"] {
   background: #302623;
 }
-.file-list button[aria-pressed="true"] .ic {
+.file-list .file-row[aria-pressed="true"] .ic {
   color: #ff9a76;
 }
-.file-list button .ic:first-child {
+.file-list .file-row .ic:first-child {
   width: 22px;
   height: 22px;
 }
-.file-list button .ic:last-child {
+.file-list .file-row .ic:last-child {
   margin-left: auto;
 }
 .file-list small {
@@ -267,6 +275,52 @@
 .objects .file-delivery p {
   margin: 5px 0;
   font-size: 13px;
+}
+.delivery-meta {
+  display: grid;
+  gap: 7px;
+  margin: 10px 0;
+  font-size: 13px;
+}
+.delivery-meta div {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr);
+  gap: 10px;
+}
+.delivery-meta dt {
+  color: var(--mute);
+}
+.delivery-meta dd {
+  margin: 0;
+}
+.objects .delivery-warning {
+  color: #ffc294;
+}
+.delivery-group {
+  margin: 12px 0;
+}
+.delivery-observations {
+  list-style: none;
+  padding: 0;
+  margin: 5px 0;
+}
+.delivery-observations li {
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+}
+.delivery-editor {
+  display: grid;
+  gap: 10px;
+}
+.delivery-editor fieldset {
+  margin: 0;
+  min-width: 0;
+  border: 1px solid var(--hair);
+  border-radius: 9px;
+}
+.delivery-editor > label {
+  display: grid;
+  gap: 4px;
 }
 .file-peer {
   padding: 5px 0;

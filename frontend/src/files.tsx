@@ -392,6 +392,7 @@ export function Files({
               {items.map((item) => (
                 <button
                   key={item.id}
+                  className="file-row"
                   aria-pressed={file?.id === item.id}
                   onClick={() => setSelected(item.id)}
                 >

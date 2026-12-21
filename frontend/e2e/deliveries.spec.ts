@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import type { GatewayCatalog, StoredFile, UploadPart } from "../src/provider";
-import type { FolderParticipant } from "../src/types";
+import type { DeliveryPolicy, DeliveryVersion, FolderParticipant } from "../src/types";
 
 const source = "6a0adab9-176d-43e8-9115-f4bd5496e133";
 const other = "717abd1d-2219-4ac2-8b5a-00427aedede2";
@@ -52,6 +52,8 @@ async function setup(page: Page) {
     changeAfterFirstPart: false,
     replaceAfterFirstRead: false,
     files: new Map<string, Buffer>(),
+    versions: [] as DeliveryVersion[],
+    policies: [] as { id: string; policy: DeliveryPolicy }[],
   };
   const uploads = new Map<string, Buffer>();
   const nodes = [
@@ -77,6 +79,27 @@ async function setup(page: Page) {
       return error("folder_unavailable", 404);
     }
     if (url.pathname === "/api/demo-files/target") return error("folder_unavailable", 404);
+    if (url.pathname === `/api/deliveries/${source}`) {
+      const offset = Number(url.searchParams.get("offset"));
+      return json({ items: gateway.versions.slice(offset, offset + 100), limit: 100,
+        offset, total: gateway.versions.length });
+    }
+    if (url.pathname.startsWith(`/api/deliveries/${source}/`)) {
+      expect(request.method()).toBe("PATCH");
+      expect(request.headers()["x-csrf-token"]).toBe(csrf);
+      const id = url.pathname.split("/").at(-1)!;
+      const version = gateway.versions.find((item) => item.id === id);
+      if (!version || version.ended_at) return error("delivery_unavailable", 404);
+      const policy = request.postDataJSON() as DeliveryPolicy;
+      gateway.policies.push({ id, policy });
+      version.deadline_at = policy.deadline_at;
+      version.required_evidence = policy.required_evidence;
+      version.evidence_supported = policy.required_evidence === "syncthing";
+      for (const recipient of version.recipients)
+        recipient.required = policy.required_device_ids.includes(recipient.device_id);
+      return json(version);
+    }
+    if (url.pathname === `/api/deliveries/${other}`) return error("delivery_unavailable", 404);
     if (url.pathname === `/api/files/${other}`) return error("file_target_unavailable", 404);
     if (url.pathname === path) return json(catalog);
     if (url.pathname === `${path}/uploads`) {
@@ -220,4 +243,72 @@ test("Замена файла того же размера не подменяе
   await page.getByRole("button", { name: /версия.txt/ }).click();
   await expect(page.getByRole("link", { name: "Скачать" })).toBeVisible();
   expect(new URLSearchParams(new URL(page.url()).hash.split("?")[1]).get("sha256")).toBe(gateway.catalog.items[0].sha256);
+});
+
+function tracked(file: StoredFile, changes: Partial<DeliveryVersion>): DeliveryVersion {
+  return {
+    id: "5b2bf3b2-7dc5-4db4-b0f9-3db7e53ba114",
+    previous_id: null,
+    filename: file.filename,
+    size: file.size,
+    sha256: file.sha256,
+    source: "web",
+    discovered_at: file.modified,
+    ended_at: null,
+    deadline_at: null,
+    deadline_missed: false,
+    required_evidence: "syncthing",
+    evidence_supported: true,
+    recipients: [{
+      device_id: "device-b", state: "offline", required: false,
+      observed_at: "2026-12-21T12:06:00Z", confirmed_at: "2026-12-21T12:05:30Z",
+      evidence: "syncthing",
+    }],
+    ...changes,
+  };
+}
+
+test("История A16 объединяет оба источника и хранит требования конкретной версии", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const gateway = await setup(page);
+  const bytes = Buffer.from("из панели");
+  const web = stored(fileId, "загрузка.txt", bytes);
+  const local = stored("1111222233334444", "из проводника.txt", Buffer.from("с компьютера"));
+  const previous = tracked(stored(fileId, web.filename, Buffer.from("до замены")), {
+    id: "e35b7904-d314-4b08-9486-7972a25ceb3f",
+    ended_at: "2026-12-21T12:05:00Z",
+  });
+  const latest = tracked(web, { previous_id: previous.id });
+  gateway.catalog.items = [web];
+  gateway.files.set(web.id, bytes);
+  gateway.versions = [
+    tracked(local, { id: "08d871db-4c28-4e16-bd97-958a67d0ad82", source: "local", recipients: [] }),
+    latest, previous,
+  ];
+  await page.goto(`/#/files/${source}`);
+  await page.getByRole("button", { name: /из проводника.txt/ }).click();
+  await expect(page.getByText("Шлюз не предоставил файл для просмотра и скачивания.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Скачать" })).toHaveCount(0);
+  expect(gateway.offsets).toHaveLength(0);
+  await page.getByRole("button", { name: /загрузка.txt/ }).click();
+  await expect(page.getByRole("link", { name: "Скачать" })).toBeVisible();
+  await expect(page.getByText("Нет связи с устройством")).toBeVisible();
+  await expect(page.getByText("Подтверждение Syncthing", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Настроить контроль" }).click();
+  await page.getByRole("checkbox", { name: "Ноутбук" }).check();
+  await page.getByLabel("Срок (UTC)").fill("2026-12-22T13:00");
+  await page.getByLabel("Вид подтверждения").selectOption("device_bytes");
+  await page.getByRole("button", { name: "Сохранить контроль" }).click();
+  await expect(page.getByText("Требуемая проверка пока недоступна.")).toBeVisible();
+  expect(gateway.policies).toEqual([{ id: latest.id, policy: {
+    required_device_ids: ["device-b"], deadline_at: "2026-12-22T13:00:00.000Z",
+    required_evidence: "device_bytes",
+  } }]);
+  await page.getByRole("button", { name: "Предыдущая версия" }).click();
+  await expect(page.getByText("Содержимое архивной версии недоступно.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Скачать" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Настроить контроль" })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("Содержимое архивной версии недоступно.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Скачать" })).toHaveCount(0);
 });

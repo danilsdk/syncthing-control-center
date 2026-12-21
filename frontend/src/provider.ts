@@ -4,6 +4,8 @@ import type {
   NodeChange,
   AnalyticsQuery,
   EventQuery,
+  DeliveryPolicy,
+  DeliveryVersion,
   Execution,
   ExecutionQuery,
   Folder,
@@ -68,6 +70,8 @@ const messages: Record<string, string> = {
   file_target_unavailable: "Для этой копии файловый шлюз недоступен.",
   file_source_unavailable: "Файловый шлюз не смог связаться с источником.",
   upload_missing: "Загрузка отсутствует или истекло время её хранения.",
+  delivery_unavailable: "История этой копии недоступна.",
+  unknown_delivery_recipient: "Состав наблюдаемых устройств изменился. Обновите список получателей.",
   file_changed: "Файл изменился. Обновите список и откройте копию заново.",
   file_missing: "Файл больше не доступен. Обновите список.",
   invalid_file: "Не удалось проверить содержимое файла. Выберите другой файл.",
@@ -301,6 +305,21 @@ export class ApiProvider implements Provider {
     return this.request<void>(
       `${gatewayPath(folderId)}/uploads/${encodeURIComponent(id)}`,
       { method: "DELETE", signal },
+    );
+  }
+  async deliveryHistory(folderId: string, offset: number, signal: AbortSignal) {
+    const page = await this.request<Page<DeliveryVersion>>(
+      `/api/deliveries/${encodeURIComponent(folderId)}?limit=100&offset=${offset}`,
+      { signal },
+    );
+    if (!Array.isArray(page.items) || !Number.isInteger(page.total) || page.offset !== offset)
+      throw new ProviderError("История доставки не получена.", "invalid_response");
+    return page;
+  }
+  saveDeliveryPolicy(folderId: string, versionId: string, policy: DeliveryPolicy, signal: AbortSignal) {
+    return this.request<DeliveryVersion>(
+      `/api/deliveries/${encodeURIComponent(folderId)}/${encodeURIComponent(versionId)}`,
+      { method: "PATCH", body: JSON.stringify(policy), signal },
     );
   }
   listNodes() {
