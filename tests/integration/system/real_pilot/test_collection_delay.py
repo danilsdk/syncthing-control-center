@@ -12,6 +12,8 @@ from app.contracts.worker import WorkerContext
 from app.models import CommandExecution, Folder, ManagedNode, SyncRule
 from sqlalchemy import select
 
+pytestmark = pytest.mark.postgres
+
 ORIGIN = datetime(2026, 12, 20, 12, tzinfo=UTC)
 FAST_READ_MS = 50
 SLOW_READ_MS = 1_000

@@ -19,6 +19,8 @@ from app.registry.resolver import NodeResolver
 from app.syncthing_adapter import HttpAdapterFactory, HttpSyncthingAdapter
 from fastapi.testclient import TestClient
 
+pytestmark = pytest.mark.postgres
+
 ROOT = Path(__file__).resolve().parents[4]
 ORIGIN = "http://localhost:8000"
 
