@@ -315,9 +315,7 @@ def scenario(api, db, work, environment, install_service):
             {"id": UUID(new["agent_id"])},
         )
     rejected(lambda: another.claim(new["invitation"], UUID(new["agent_id"]), device_id), 410)
-    print(
-        "A18: real enrollment, direct registry, pause/resume, expiry, replay and revocation"
-    )
+    print("A18: real enrollment, direct registry, pause/resume, expiry, replay and revocation")
 
 
 def main():
