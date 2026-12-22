@@ -1,0 +1,58 @@
+.alert-panel {
+  margin-block: 1.25rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+}
+.alert-panel h2 {
+  margin: 0 0 1rem;
+}
+.alert-folder {
+  padding-block: 0.85rem;
+  border-top: 1px solid currentColor;
+  overflow-wrap: anywhere;
+}
+.alert-folder summary,
+.alert-journal summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.alert-folder summary span {
+  margin-inline-start: 0.4rem;
+  font-weight: 400;
+}
+.alert-items {
+  display: grid;
+  padding: 0;
+  list-style: none;
+  gap: 0.75rem;
+}
+.alert-items > li {
+  border-inline-start: 2px solid currentColor;
+  padding-inline-start: 0.75rem;
+}
+.alert-items p {
+  margin: 0.25rem 0;
+}
+.alert-fields,
+.alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+}
+.alert-fields dt {
+  font-size: 0.85rem;
+}
+.alert-fields dd {
+  margin: 0.25rem 0 0;
+}
+.alert-journal {
+  margin-top: 0.75rem;
+}
+.alert-settings .alert-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.alert-settings .alert-toggle input {
+  width: auto;
+  min-height: auto;
+}
