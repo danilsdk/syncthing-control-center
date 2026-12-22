@@ -1,5 +1,11 @@
 import type {
   AnalyticsSummary,
+  AgentInvitation,
+  AgentInvitationRequest,
+  DeviceAgent,
+  StorageChange,
+  StorageSettings,
+  TransferTicket,
   Connection,
   NodeChange,
   FolderAlerts,
@@ -58,6 +64,10 @@ function gatewayPath(folderId: string) {
   return `/api/files/${encodeURIComponent(folderId)}`;
 }
 
+function directPath(folderId: string) {
+  return `/api/direct-files/${encodeURIComponent(folderId)}`;
+}
+
 export type SyncStatus = {
   paused: boolean | null;
   indexed: boolean | null;
@@ -68,6 +78,15 @@ export type SyncStatus = {
 };
 
 const messages: Record<string, string> = {
+  agent_conflict: "Проверьте отпечаток и состояние регистрации. Для нового приглашения отзовите прежнюю заявку.",
+  invitation_expired: "Срок приглашения истёк. Отзовите его и создайте новое.",
+  storage_confirmation_required: "Настройки хранения изменились. Проверьте текущий режим и состав обмена.",
+  server_copy_unconfigured: "Сначала настройте серверную копию для этой папки.",
+  server_copy_attached: "Сначала отсоедините папку в Syncthing на VPS и исключите VPS из группы обмена.",
+  detach_unverified: "Сервер не смог подтвердить отсоединение папки от VPS. Проверьте связь и конфигурацию Syncthing.",
+  direct_member_invalid: "Выберите подтверждённые устройства с файловым доступом к этой папке. VPS не может входить в прямой обмен.",
+  direct_file_unavailable: "Устройство или свежая сверка этой версии недоступны.",
+  direct_file_missing: "Папка или разрешение на прямую передачу недоступны.",
   storage_full: "Для новых файлов на стенде нет места.",
   folder_unavailable: "Тестовая папка отключена или недоступна.",
   storage_unavailable: "Папка на сервере временно недоступна.",
@@ -224,11 +243,11 @@ export class ApiProvider implements Provider {
     await this.request<void>("/api/auth/logout", { method: "POST" });
     this.session.clearAuthentication();
   }
-  private async all<T>(path: string): Promise<T[]> {
+  private async all<T>(path: string, signal?: AbortSignal): Promise<T[]> {
     const items: T[] = [];
     for (let offset = 0; ; offset += 100) {
       const page = await this.request<Page<T>>(
-        `${path}?limit=100&offset=${offset}`,
+        `${path}?limit=100&offset=${offset}`, { signal },
       );
       if (!Array.isArray(page.items) || !Number.isInteger(page.total))
         throw new ProviderError(
@@ -342,20 +361,57 @@ export class ApiProvider implements Provider {
       { method: "DELETE", signal },
     );
   }
-  async deliveryHistory(folderId: string, offset: number, signal: AbortSignal) {
-    const page = await this.request<Page<DeliveryVersion>>(
-      `/api/deliveries/${encodeURIComponent(folderId)}?limit=100&offset=${offset}`,
-      { signal },
+  listAgents(signal?: AbortSignal) {
+    return this.all<DeviceAgent>("/api/agents", signal);
+  }
+  inviteAgent(input: AgentInvitationRequest) {
+    return this.request<AgentInvitation>("/api/agents", {
+      method: "POST", body: JSON.stringify(input),
+    });
+  }
+  confirmAgent(id: string, fingerprint: string) {
+    return this.request<DeviceAgent>(`/api/agents/${encodeURIComponent(id)}/confirm`, {
+      method: "POST", body: JSON.stringify({ fingerprint }),
+    });
+  }
+  revokeAgent(id: string) {
+    return this.request<DeviceAgent>(`/api/agents/${encodeURIComponent(id)}/revoke`, { method: "POST" });
+  }
+  async storageMode(folderId: string, signal: AbortSignal) {
+    const data = await this.request<StorageSettings>(`${directPath(folderId)}/storage`, { signal });
+    if ((data.mode !== "server_copy" && data.mode !== "device_only") ||
+        !Number.isInteger(data.revision) || !Array.isArray(data.members))
+      throw new ProviderError("Не удалось прочитать режим хранения.", "invalid_response");
+    return data;
+  }
+  changeStorage(folderId: string, input: StorageChange, signal: AbortSignal) {
+    return this.request<StorageSettings>(`${directPath(folderId)}/storage`, {
+      method: "PUT", body: JSON.stringify(input), signal,
+    });
+  }
+  directUpload(folderId: string, input: { name: string; size: number; sha256: string }, signal: AbortSignal) {
+    return this.request<TransferTicket>(`${directPath(folderId)}/uploads`, {
+      method: "POST", body: JSON.stringify(input), signal,
+    });
+  }
+  directDownload(folderId: string, versionId: string, deviceId: string, signal: AbortSignal) {
+    return this.request<TransferTicket>(
+      `${directPath(folderId)}/versions/${encodeURIComponent(versionId)}/download/${encodeURIComponent(deviceId)}`,
+      { method: "POST", signal },
     );
+  }
+  async deliveryHistory(folderId: string, offset: number, signal: AbortSignal, direct = false) {
+    const path = direct ? `${directPath(folderId)}/history` : `/api/deliveries/${encodeURIComponent(folderId)}`;
+    const page = await this.request<Page<DeliveryVersion>>(`${path}?limit=100&offset=${offset}`, { signal });
     if (!Array.isArray(page.items) || !Number.isInteger(page.total) || page.offset !== offset)
       throw new ProviderError("История доставки не получена.", "invalid_response");
     return page;
   }
-  saveDeliveryPolicy(folderId: string, versionId: string, policy: DeliveryPolicy, signal: AbortSignal) {
-    return this.request<DeliveryVersion>(
-      `/api/deliveries/${encodeURIComponent(folderId)}/${encodeURIComponent(versionId)}`,
-      { method: "PATCH", body: JSON.stringify(policy), signal },
-    );
+  saveDeliveryPolicy(folderId: string, versionId: string, policy: DeliveryPolicy, signal: AbortSignal, direct = false) {
+    const path = direct ? `${directPath(folderId)}/versions` : `/api/deliveries/${encodeURIComponent(folderId)}`;
+    return this.request<DeliveryVersion>(`${path}/${encodeURIComponent(versionId)}`, {
+      method: "PATCH", body: JSON.stringify(policy), signal,
+    });
   }
   listNodes() {
     return this.all<Node>("/api/nodes");

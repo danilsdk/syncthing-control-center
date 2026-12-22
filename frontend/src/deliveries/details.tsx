@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ApiProvider } from "../provider";
 import type { DeliveryPolicy, DeliveryRecipient, DeliveryVersion } from "../types";
-import { formatTime, type OnFailure } from "../ui";
+import { Badge, formatTime, type OnFailure } from "../ui";
 
 const stateLabels: Record<DeliveryRecipient["state"], string> = {
   available: "Полная копия по данным Syncthing",
@@ -19,6 +19,7 @@ const evidenceLabels: Record<DeliveryPolicy["required_evidence"], string> = {
 type Props = {
   version: DeliveryVersion;
   sourceId?: string;
+  direct?: boolean;
   deviceNames: Map<string, string>;
   configuredPeers?: string[];
   folderId: string;
@@ -28,8 +29,14 @@ type Props = {
   onOpenVersion: (id: string) => void;
 };
 
+export function hasCurrentContentCheck(version: DeliveryVersion, recipient: DeliveryRecipient) {
+  const check = recipient.content_check;
+  return !!check?.current && check.result === "match" && !version.ended_at &&
+    recipient.state !== "offline" && recipient.state !== "stale";
+}
+
 export function DeliveryDetails(props: Props) {
-  const { version, sourceId, deviceNames, configuredPeers, onOpenVersion } = props;
+  const { version, sourceId, deviceNames, configuredPeers, onOpenVersion, direct } = props;
   const [editing, setEditing] = useState(false);
   const source = version.recipients.find((recipient) => recipient.device_id === sourceId);
   const peers = version.recipients.filter((recipient) => recipient !== source);
@@ -42,16 +49,34 @@ export function DeliveryDetails(props: Props) {
   function observations(devices: DeliveryRecipient[]) {
     return (
       <ul className="delivery-observations">
-        {devices.map((recipient) => (
-          <li key={recipient.device_id}>
+        {devices.map((recipient) => {
+          const check = recipient.content_check;
+          const current = hasCurrentContentCheck(version, recipient);
+          const indexCurrent = !version.ended_at && recipient.state === "available";
+          const observedBySyncthing = recipient.evidence === "syncthing" && recipient.confirmed_at;
+          return <li key={recipient.device_id}>
             <strong>{names(recipient)}</strong>
-            <p>{stateLabels[recipient.state]}</p>
-            <p>Наблюдение {formatTime(recipient.observed_at, "medium")}</p>
-            <p>{recipient.confirmed_at && recipient.evidence === "syncthing"
-              ? "Подтверждение Syncthing " + formatTime(recipient.confirmed_at, "medium")
-              : "Подтверждения пока нет"}</p>
-          </li>
-        ))}
+            {!direct && !version.ended_at && (recipient.state !== "available" || observedBySyncthing) && (
+              <p>{stateLabels[recipient.state]} · {formatTime(recipient.observed_at, "medium")}</p>
+            )}
+            <p>{observedBySyncthing
+              ? (indexCurrent ? "Подтверждение Syncthing " : "Подтверждение Syncthing ранее ") +
+                formatTime(observedBySyncthing, "medium")
+              : "Наблюдение Syncthing для этой версии отсутствует."}</p>
+            {check ? (
+              <>
+                <p><Badge value={current ? "ok" : "neutral"}
+                  label={current ? "SHA-256 совпал · актуально" :
+                    check.result === "match" ? "SHA-256 совпал ранее · историческая сверка" :
+                    check.result === "mismatch" ? "SHA-256 или размер не совпали" : "Сверка SHA-256 недоступна"} />
+                  {" · "}{formatTime(check.checked_at, "medium")}</p>
+                {!current && check.verified_at && check.result !== "match" && (
+                  <p>Последнее совпадение {formatTime(check.verified_at, "medium")} · историческая сверка</p>
+                )}
+              </>
+            ) : <p>Сверки SHA-256 пока нет. Для неё нужна локальная служба с файловым доступом, которой может не быть на телефоне.</p>}
+          </li>;
+        })}
       </ul>
     );
   }
@@ -61,8 +86,8 @@ export function DeliveryDetails(props: Props) {
       <h3>Доставка этой версии</h3>
       <dl className="delivery-meta">
         <div>
-          <dt>Добавлен</dt>
-          <dd>{version.source === "web" ? "Из панели" : "С устройства"} · {formatTime(version.discovered_at)}</dd>
+          <dt>{version.source === "web" ? "Запись на источнике" : "Обнаружена версия на источнике"}</dt>
+          <dd>{version.source === "web" ? "Из панели" : "С устройства"} · {formatTime(version.discovered_at, "medium")}</dd>
         </div>
         <div>
           <dt>Срок</dt>
@@ -116,6 +141,7 @@ export function DeliveryDetails(props: Props) {
 function DeliveryPolicyForm({
   version,
   sourceId,
+  direct,
   deviceNames,
   configuredPeers,
   folderId,
@@ -159,7 +185,7 @@ function DeliveryPolicyForm({
         required_device_ids: [...selected],
         deadline_at: deadline === (initialDeadline?.slice(0, 19) ?? "") ? initialDeadline : date ? date.toISOString() : null,
         required_evidence: evidence,
-      }, signal);
+      }, signal, direct);
       if (saved.id !== version.id || saved.sha256 !== version.sha256)
         throw new Error("Сервер вернул политику другой версии.");
       if (!signal.aborted) {
@@ -207,7 +233,7 @@ function DeliveryPolicyForm({
         Вид подтверждения
         <select value={evidence} disabled={saving}
           onChange={(event) => setEvidence(event.target.value as DeliveryPolicy["required_evidence"])}>
-          <option value="syncthing">{evidenceLabels.syncthing}</option>
+          <option value="syncthing" disabled={direct}>{evidenceLabels.syncthing}</option>
           <option value="device_bytes">{evidenceLabels.device_bytes}</option>
         </select>
       </label>

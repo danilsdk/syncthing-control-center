@@ -1,4 +1,6 @@
 import { useCallback, useRef, useState } from "react";
+import { AgentSetup } from "./agents/AgentSetup";
+import { ApiProvider } from "./provider";
 import type { WorkspaceData } from "./folders";
 import { Icon } from "./icons";
 import { folderPath } from "./identity";
@@ -409,6 +411,7 @@ function DeviceRow({
 export function Devices(props: Props) {
   const { nodes, folders, foldersReady, provider, revision, onFailure } = props;
   const [adding, setAdding] = useState(!nodes.length);
+  const [showAgents, setShowAgents] = useState(false);
   const peers = useResource(
     useCallback(
       (signal: AbortSignal) =>
@@ -430,6 +433,14 @@ export function Devices(props: Props) {
   return (
     <div className="device-layout">
       <section className="device-list">
+        {provider instanceof ApiProvider && (
+          <>
+            <button type="button" className="btn" aria-expanded={showAgents} onClick={() => setShowAgents(!showAgents)}>
+              Локальные службы
+            </button>
+            {showAgents && <AgentSetup provider={provider} onFailure={onFailure} />}
+          </>
+        )}
         <div className="device-toolbar">
           <h2>
             {!nodes.length

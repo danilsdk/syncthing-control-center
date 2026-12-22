@@ -12,7 +12,7 @@ import { FolderCatalog, FolderAppearance, FolderDetail } from "./folders";
 import { Rules } from "./rules";
 import { RecordDetail } from "./records";
 import { Files } from "./files";
-import { GatewayFiles } from "./files/gateway";
+import { FolderFiles } from "./files/FolderFiles";
 import { Icon } from "./icons";
 import { Brand, Mast, sectionName } from "./chrome";
 import { PageLink, navigate, useRoute } from "./navigation";
@@ -465,7 +465,7 @@ function WorkspaceScreen({
     case "files":
       if (route.sub || !(data.provider instanceof ApiProvider)) return missing;
       if (route.id)
-        return <GatewayFiles {...data} provider={data.provider} folderId={route.id} />;
+        return <FolderFiles {...data} provider={data.provider} folderId={route.id} />;
       return <Files key={data.fileFolderId} {...data} provider={data.provider} />;
     case "analytics":
       return route.id ? missing : <Analytics {...data} />;
