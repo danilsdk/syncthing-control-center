@@ -50,12 +50,19 @@ def test_profile_requires_local_syncthing_and_explicit_scope(change):
         Profile.model_validate(original.model_dump() | change)
 
 
-def test_late_lease_does_not_touch_syncthing():
+@pytest.mark.parametrize("asleep", [False, True])
+def test_late_lease_does_not_touch_syncthing(asleep):
     center = Mock()
     center.start.return_value = wire.AgentLease(valid_seconds=2)
     adapter = Mock()
-    tick = iter((0, 3))
-    worker = Worker(profile(), center, adapter, ticks=lambda: next(tick))
+    elapsed = iter((0, 3))
+    worker = Worker(
+        profile(),
+        center,
+        adapter,
+        ticks=(lambda: 0) if asleep else (lambda: next(elapsed)),
+        wall_time=(lambda: next(elapsed)) if asleep else (lambda: 0),
+    )
     receipt = worker._perform(SimpleNamespace(command_id=uuid4()))
     assert receipt.status == "rejected"
     assert not adapter.mock_calls

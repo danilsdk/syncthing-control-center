@@ -1,7 +1,7 @@
 """Poll the center, collect local evidence and execute only a fresh reserved command."""
 
 from collections.abc import Callable
-from time import monotonic
+from time import monotonic, time
 from uuid import UUID
 
 from app.agents import protocol as wire
@@ -23,11 +23,13 @@ class Worker:
         adapter: HttpSyncthingAdapter,
         *,
         ticks: Callable[[], float] = monotonic,
+        wall_time: Callable[[], float] = time,
     ):
         self.profile = profile
         self.center = center
         self.adapter = adapter
         self.ticks = ticks
+        self.wall_time = wall_time
         self.pending_receipt: tuple[UUID, wire.AgentReceipt] | None = None
 
     def _observe(self, policy: dict[str, bool]) -> wire.AgentHeartbeat:
@@ -77,12 +79,14 @@ class Worker:
 
     def _perform(self, command: wire.AgentCommand) -> wire.AgentReceipt:
         identity = wire.AgentIdentity(device_id=self.profile.device_id)
-        started = self.ticks()
+        monotonic_start, wall_start = self.ticks(), self.wall_time()
         lease = self.center.start(command.command_id, identity)
-        deadline = started + lease.valid_seconds
 
         def can_write() -> bool:
-            return self.ticks() < deadline
+            # Some monotonic clocks stop while the device is asleep. Check elapsed wall
+            # time as well, without depending on the device clock agreeing with SCC.
+            elapsed = max(self.ticks() - monotonic_start, self.wall_time() - wall_start)
+            return elapsed < lease.valid_seconds
 
         def verify(epoch: str) -> bool:
             observed = self.adapter.read_folder(command.folder_id)
