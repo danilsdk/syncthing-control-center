@@ -20,6 +20,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app import __version__
 from app.api.access import management as access_management_router
 from app.api.access import router as access_router
+from app.api.agents import device as device_agent_router
+from app.api.agents import management as device_agent_management
 from app.api.analytics import router as analytics_router
 from app.api.auth import (
     PrivateApiHeadersMiddleware,
@@ -295,6 +297,7 @@ def create_app(
     scoped.include_router(access_router)
     scoped.include_router(notifications_router)
     protected.include_router(access_management_router)
+    protected.include_router(device_agent_management)
     protected.include_router(nodes_router)
     protected.include_router(folders_router)
     protected.include_router(topology_router)
@@ -313,6 +316,7 @@ def create_app(
     app.include_router(protected)
     app.include_router(scoped)
     app.include_router(public_router)
+    app.include_router(device_agent_router)
     return app
 
 
