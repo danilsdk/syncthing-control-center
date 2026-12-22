@@ -92,7 +92,10 @@ def exercise(api, db, mesh, nodes, roots, cert, stack, password):
     members = [
         {"name": name, "deviceId": agent.profile.device_id, "endpoint": endpoint}
         for (agent, _), name, endpoint in zip(
-            workers, [source_name, *(node.node["name"] for node in nodes[2:])], endpoints, strict=True
+            workers,
+            [source_name, *(node.node["name"] for node in nodes[2:])],
+            endpoints,
+            strict=True,
         )
     ]
     browser("switchMode", common, mode="device_only", members=members, source=invite["agent_id"])
@@ -105,12 +108,23 @@ def exercise(api, db, mesh, nodes, roots, cert, stack, password):
     result = browser("upload", common, data=data)
     version = result["version_id"]
     assert UUID(version)
-    entry = next(item for item in api.request("GET", path + "/history")[1]["items"] if item["id"] == version)
+    entry = next(
+        item for item in api.request("GET", path + "/history")[1]["items"] if item["id"] == version
+    )
     a19.exchange(restarted, roots, entry["filename"], data.encode(), source=1, receivers=(2, 3))
     a19.evidence(api, workers, path + "/history", version, 3)
-    browser("download", common, mobile=True, version=version, data=data, recipient=receivers[0][0].profile.device_id)
+    browser(
+        "download",
+        common,
+        mobile=True,
+        version=version,
+        data=data,
+        recipient=receivers[0][0].profile.device_id,
+    )
     assert {file.name for file in roots[0].iterdir() if file.is_file()} == vps_before
-    print("PASS B17 mode change, direct upload, peer checks and mobile browser download", flush=True)
+    print(
+        "PASS B17 mode change, direct upload, peer checks and mobile browser download", flush=True
+    )
 
     browser("revoke", common)
     browser("historical", common, version=version, ended=False)
@@ -118,7 +132,10 @@ def exercise(api, db, mesh, nodes, roots, cert, stack, password):
     browser("historical", common, version=version, ended=True)
     _, mode = api.request("GET", path + "/storage")
     assert mode["mode"] == "server_copy"
-    print("PASS B17 revocation preserved historical proof and mode switch archived the version", flush=True)
+    print(
+        "PASS B17 revocation preserved historical proof and mode switch archived the version",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":
