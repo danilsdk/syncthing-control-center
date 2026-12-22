@@ -86,6 +86,32 @@ def test_replacement_during_read_is_unavailable(tmp_path, monkeypatch):
     assert device.verify(request).result == "unavailable"
 
 
+def test_windows_snapshot_compares_timestamps_only_on_the_locked_handle(tmp_path, monkeypatch):
+    request = plan()
+    path = tmp_path / request.filename
+    path.write_bytes(b"nope")
+    read_metadata = files.os.fstat
+
+    def handle_metadata(fd):
+        info = read_metadata(fd)
+        return SimpleNamespace(
+            st_dev=info.st_dev,
+            st_ino=info.st_ino,
+            st_size=info.st_size,
+            st_mode=info.st_mode,
+            st_nlink=info.st_nlink,
+            st_ctime_ns=info.st_ctime_ns,
+            st_mtime_ns=info.st_mtime_ns + 100,
+        )
+
+    monkeypatch.setattr(files.os, "fstat", handle_metadata)
+    if files.os.name != "nt":
+        monkeypatch.setattr(files, "_windows_read", lambda target: target.open("rb"))
+    metadata, contents = files.WindowsDirectory(files.Root(tmp_path)).snapshot(request.filename)
+    assert contents == b"nope"
+    assert metadata["sha256"] == hashlib.sha256(contents).hexdigest()
+
+
 def test_root_replacement_fails_closed(tmp_path):
     path = tmp_path / "approved"
     path.mkdir()

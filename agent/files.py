@@ -136,7 +136,9 @@ class WindowsDirectory:
             raise changed()
         with _windows_read(path) as file:
             opened = os.fstat(file.fileno())
-            if not _readable(opened) or _reparse(opened) or _version(opened) != _version(before):
+            # Compare names with the handle by identity. Windows path and handle
+            # queries can report different cached timestamps after a completed write.
+            if not _readable(opened) or _reparse(opened) or not os.path.samestat(opened, before):
                 raise changed()
             content = file.read(opened.st_size + 1)
             final = path.lstat()
@@ -144,7 +146,7 @@ class WindowsDirectory:
                 len(content) != opened.st_size
                 or _reparse(final)
                 or not _readable(final)
-                or _version(final) != _version(opened)
+                or not os.path.samestat(final, opened)
                 or _version(os.fstat(file.fileno())) != _version(opened)
             ):
                 raise changed()
