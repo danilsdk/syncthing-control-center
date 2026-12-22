@@ -5,12 +5,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, aliased, load_only
 
 from app.contracts.dto import NotificationReceipt, NotificationSettings, RuleFields
 from app.contracts.types import DTO, UtcDateTime, mask_to_days, time_to_hhmm
 from app.delivery import store
+from app.file_gateway.service import _binding
 from app.models import (
     AppUser,
     CommandExecution,
@@ -53,7 +54,6 @@ class Observation:
     discovered_at: datetime
     deadline_at: datetime | None
     reason: Reason | None
-    confirmed_at: datetime | None = None
 
     def assess(self, now: datetime, delay_seconds: int) -> Diagnosis | None:
         if self.reason is None:
@@ -222,7 +222,6 @@ def _diagnoses(db, folder_id, target, now, max_age):
                 version.discovered_at,
                 version.deadline_at if recipient.required else None,
                 reason,
-                confirmed,
             )
         if not group:
             yield Observation(
@@ -296,6 +295,59 @@ def read_folder(db, settings, folder_id, user_id, now) -> FolderAlerts:
     )
 
 
+def _recoverable_delays(db, folder_id, target, users, now):
+    recovery = aliased(NotificationDelivery)
+    delays = db.scalars(
+        select(NotificationDelivery).where(
+            NotificationDelivery.folder_id == folder_id,
+            NotificationDelivery.user_id.in_(users),
+            NotificationDelivery.kind == "delivery_delayed",
+            or_(
+                NotificationDelivery.state == "pending",
+                ~select(recovery.id)
+                .where(
+                    recovery.folder_id == folder_id,
+                    recovery.user_id == NotificationDelivery.user_id,
+                    recovery.event_id == NotificationDelivery.event_id,
+                    recovery.kind == "delivery_recovered",
+                )
+                .exists(),
+            ),
+        )
+    ).all()
+    result = defaultdict(list)
+    if not delays:
+        return result
+
+    delay_event_ids = {delay.event_id for delay in delays}
+    oldest = min(delay.created_at for delay in delays)
+    # A16's first proof can survive version replacement or a gap in observer runs.
+    confirmations = db.execute(
+        select(DeliveryVersion.id, DeliveryRecipient.device_id)
+        .join(DeliveryRecipient, DeliveryRecipient.version_id == DeliveryVersion.id)
+        .where(
+            DeliveryVersion.folder_id == folder_id,
+            DeliveryVersion.binding == _binding(target),
+            or_(DeliveryVersion.ended_at.is_(None), DeliveryVersion.ended_at >= oldest),
+            DeliveryRecipient.confirmed_at <= now,
+            or_(
+                DeliveryRecipient.required.is_(False),
+                DeliveryVersion.required_evidence == "syncthing",
+            ),
+        )
+        .execution_options(yield_per=1000)
+    )
+    confirmed_ids = set()
+    for version_id, device_id in confirmations:
+        identifier = event_id(version_id, device_id)
+        if identifier in delay_event_ids:
+            confirmed_ids.add(identifier)
+    for delay in delays:
+        if delay.event_id in confirmed_ids:
+            result[delay.user_id].append(delay)
+    return result
+
+
 def reconcile_folder(db, settings, folder_id, target, now, *, operators_enabled):
     """Run under the existing folder lock. A version/recipient has at most one lifecycle."""
     if store.target_node(db, folder_id, target) is None:
@@ -308,7 +360,8 @@ def reconcile_folder(db, settings, folder_id, target, now, *, operators_enabled)
     if not users:
         return
     observations = list(_diagnoses(db, folder_id, target, now, _age(settings)))
-    if not observations:
+    recoveries = _recoverable_delays(db, folder_id, target, users, now)
+    if not observations and not recoveries:
         return
     for user_id in users:
         user = account_for_access(db, user_id)
@@ -319,30 +372,53 @@ def reconcile_folder(db, settings, folder_id, target, now, *, operators_enabled)
         preference = lock_preference(db, user_id, folder_id)
         if preference is None or not preference.enabled:
             continue
-        records = db.execute(
-            select(NotificationDelivery.event_id, NotificationDelivery.kind).where(
-                NotificationDelivery.user_id == user_id,
-                NotificationDelivery.folder_id == folder_id,
-                NotificationDelivery.event_id.in_([obs.id for obs in observations]),
-                NotificationDelivery.kind.in_(("delivery_delayed", "delivery_recovered")),
+        for delay in recoveries.get(user_id, ()):
+            recovery = enqueue(
+                db,
+                user_id=user_id,
+                folder_id=folder_id,
+                kind="delivery_recovered",
+                event_id=delay.event_id,
+                now=now,
+                operators_enabled=operators_enabled,
+            )
+            if recovery is not None:
+                # The dispatcher's row lock serializes this with any send in progress.
+                db.execute(
+                    update(NotificationDelivery)
+                    .where(
+                        NotificationDelivery.id == delay.id,
+                        NotificationDelivery.state == "pending",
+                    )
+                    .values(state="cancelled", finished_at=now)
+                )
+
+        due_ids = []
+        for observation in observations:
+            result = observation.assess(now, preference.delay_seconds)
+            if result and result.state == "delayed":
+                due_ids.append(observation.id)
+        if not due_ids:
+            continue
+        existing_ids = set(
+            db.scalars(
+                select(NotificationDelivery.event_id).where(
+                    NotificationDelivery.user_id == user_id,
+                    NotificationDelivery.folder_id == folder_id,
+                    NotificationDelivery.kind == "delivery_delayed",
+                    NotificationDelivery.event_id.in_(due_ids),
+                )
             )
         )
-        seen = {(identifier, kind) for identifier, kind in records}
-        for observation in observations:
-            identifier = observation.id
-            delayed = (identifier, "delivery_delayed") in seen
-            if delayed:
-                kind = "delivery_recovered" if observation.confirmed_at is not None else None
-            else:
-                result = observation.assess(now, preference.delay_seconds)
-                kind = "delivery_delayed" if result and result.state == "delayed" else None
-            if kind is not None and (identifier, kind) not in seen:
-                enqueue(
-                    db,
-                    user_id=user_id,
-                    folder_id=folder_id,
-                    kind=kind,
-                    event_id=identifier,
-                    now=now,
-                    operators_enabled=operators_enabled,
-                )
+        for identifier in due_ids:
+            if identifier in existing_ids:
+                continue
+            enqueue(
+                db,
+                user_id=user_id,
+                folder_id=folder_id,
+                kind="delivery_delayed",
+                event_id=identifier,
+                now=now,
+                operators_enabled=operators_enabled,
+            )

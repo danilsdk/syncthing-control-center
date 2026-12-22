@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 from time import monotonic
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from app.analytics.alerts.service import reconcile_folder
@@ -18,6 +18,8 @@ from app.delivery.tracker import DeliveryTracker
 from app.file_gateway.service import _binding
 from app.main import create_app
 from app.models import (
+    AccessAudit,
+    AppUser,
     DeliveryRecipient,
     DeliveryVersion,
     Folder,
@@ -29,7 +31,7 @@ from app.notifications.queue import dispatch_due
 from app.notifications.webhook import Webhook
 from app.registry.admin import create_administrator
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.engine import make_url
 
 pytestmark = pytest.mark.postgres
@@ -96,7 +98,7 @@ def bench(tmp_path, monkeypatch):
     clock.now_utc = lambda: clock.now
     database = Database(settings)
     database.check_ready()
-    create_administrator(database, "admin", PASSWORD)
+    fixture_users = [create_administrator(database, "admin", PASSWORD)]
     target = settings.file_targets[folder_id]
     with database.session() as db:
         node = ManagedNode(
@@ -109,6 +111,7 @@ def bench(tmp_path, monkeypatch):
         )
         db.add_all([node, second])
         db.flush()
+        node_ids = (node.id, second.id)
         db.add_all(
             [
                 Folder(
@@ -197,12 +200,20 @@ def bench(tmp_path, monkeypatch):
         )
         assert result.status_code == 201, result.text
         with_open.user = result.json()["id"]
+        fixture_users.append(UUID(with_open.user))
         with_open.operator_headers = login(with_open.operator, "observer")
         yield with_open
     finally:
         with_open.admin.close()
         with_open.operator.close()
         app.state.adapters.close()
+        with database.session() as db:
+            db.execute(delete(AccessAudit).where(AccessAudit.actor_id.in_(fixture_users)))
+            db.execute(delete(SyncRule).where(SyncRule.id == rule_id))
+            db.execute(delete(Folder).where(Folder.id.in_((folder_id, other_id))))
+            db.execute(delete(ManagedNode).where(ManagedNode.id.in_(node_ids)))
+            db.execute(delete(AppUser).where(AppUser.id.in_(fixture_users)))
+            db.commit()
         database.close()
 
 
@@ -234,6 +245,25 @@ def set_grant(bench, enabled):
         },
     )
     assert result.status_code == 200, result.text
+
+
+def observe_offline(bench):
+    with bench.database.session() as db:
+        db.get(SyncRule, bench.rule).enabled = False
+        source = db.get(DeliveryRecipient, (bench.version, SOURCE))
+        source.state = "available"
+        source.confirmed_at = NOW
+        db.get(DeliveryRecipient, (bench.version, PEER)).state = "offline"
+        db.get(DeliveryVersion, bench.version).deadline_at = None
+        db.commit()
+
+
+def confirm_delivery(bench):
+    with bench.database.session() as db:
+        peer = db.get(DeliveryRecipient, (bench.version, PEER))
+        peer.state = "available"
+        peer.observed_at = peer.confirmed_at = bench.clock.now
+        db.commit()
 
 
 def test_delay_restarts_recovers_and_uses_current_access(bench, monkeypatch):
@@ -272,14 +302,7 @@ def test_delay_restarts_recovers_and_uses_current_access(bench, monkeypatch):
     assert warning["device_name"] == "Fixture laptop"
     assert warning["deadline_at"] is not None
 
-    with bench.database.session() as db:
-        db.get(SyncRule, bench.rule).enabled = False
-        source = db.get(DeliveryRecipient, (bench.version, SOURCE))
-        source.state = "available"
-        source.confirmed_at = NOW
-        db.get(DeliveryRecipient, (bench.version, PEER)).state = "offline"
-        db.get(DeliveryVersion, bench.version).deadline_at = None
-        db.commit()
+    observe_offline(bench)
     run_pass(bench)
     assert bench.admin.get(url).json()["items"] == []
     bench.clock.now += timedelta(seconds=1)
@@ -302,11 +325,7 @@ def test_delay_restarts_recovers_and_uses_current_access(bench, monkeypatch):
 
     set_grant(bench, False)
     assert bench.operator.get(settings).status_code == 404
-    with bench.database.session() as db:
-        peer = db.get(DeliveryRecipient, (bench.version, PEER))
-        peer.state = "available"
-        peer.observed_at = peer.confirmed_at = bench.clock.now
-        db.commit()
+    confirm_delivery(bench)
     # Restart the API. Its observer must queue recovery before any client logs in.
     original_database = bench.database
     bench.database = Database(bench.settings)
@@ -335,7 +354,7 @@ def test_delay_restarts_recovers_and_uses_current_access(bench, monkeypatch):
             "delivery_recovered",
             "delivery_delayed",
         ]
-        assert all(item["state"] == "pending" for item in restored["journal"])
+        assert [item["state"] for item in restored["journal"]] == ["pending", "cancelled"]
         assert "private-fixture" not in json.dumps(restored)
 
         received = []
@@ -360,11 +379,7 @@ def test_delay_restarts_recovers_and_uses_current_access(bench, monkeypatch):
             finally:
                 server.shutdown()
                 observer.join()
-        assert [body["kind"] for _, body in received] == [
-            "delivery_delayed",
-            "delivery_recovered",
-        ]
-        assert len({key for key, _ in received}) == 2
+        assert [body["kind"] for _, body in received] == ["delivery_recovered"]
         assert all(body["id"] == key for key, body in received)
         assert all(body["recipient_id"] != bench.user for _, body in received)
         assert all(
@@ -375,3 +390,91 @@ def test_delay_restarts_recovers_and_uses_current_access(bench, monkeypatch):
         app.state.adapters.close()
         bench.database.close()
         original_database.close()
+
+
+def queue_delay(bench):
+    settings = f"/api/notifications/{bench.folder}/settings"
+    response = bench.admin.put(
+        settings, headers=bench.admin_headers, json={"enabled": True, "delay_seconds": 60}
+    )
+    assert response.status_code == 200, response.text
+    observe_offline(bench)
+    bench.clock.now += timedelta(seconds=1)
+    run_pass(bench)
+    with bench.database.session() as db:
+        return db.scalars(
+            select(NotificationDelivery).where(
+                NotificationDelivery.folder_id == bench.folder,
+                NotificationDelivery.kind == "delivery_delayed",
+            )
+        ).one().event_id
+
+
+def test_recovery_cancels_pending_delay_retry(bench):
+    identifier = queue_delay(bench)
+    attempts = []
+
+    def send(row):
+        attempts.append((row.kind, row.event_id))
+        return len(attempts) > 1
+
+    dispatch_due(bench.database, bench.clock, send, operators_enabled=True)
+    assert attempts == [("delivery_delayed", identifier)]
+    bench.clock.now += timedelta(seconds=10)
+    confirm_delivery(bench)
+    run_pass(bench)
+    dispatch_due(bench.database, bench.clock, send, operators_enabled=True)
+    bench.clock.now += timedelta(seconds=20)
+    dispatch_due(bench.database, bench.clock, send, operators_enabled=True)
+    assert attempts == [("delivery_delayed", identifier), ("delivery_recovered", identifier)]
+    journal = bench.admin.get(f"/api/delivery-alerts/{bench.folder}").json()["journal"]
+    assert [(row["state"], row["attempts"]) for row in journal] == [("sent", 1), ("cancelled", 1)]
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_recovery_uses_proof_for_the_replaced_version(bench, confirmed):
+    identifier = queue_delay(bench)
+    dispatch_due(bench.database, bench.clock, lambda _: True, operators_enabled=True)
+    bench.clock.now += timedelta(seconds=1)
+    if confirmed:
+        confirm_delivery(bench)
+    bench.clock.now += timedelta(seconds=1)
+    with bench.database.session() as db:
+        prior = db.get(DeliveryVersion, bench.version)
+        prior.ended_at = bench.clock.now
+        db.flush()
+        replacement = DeliveryVersion(
+            folder_id=prior.folder_id,
+            binding=prior.binding,
+            filename=prior.filename,
+            previous_id=prior.id,
+            size=prior.size,
+            sha256="e" * 64,
+            source="local",
+            discovered_at=bench.clock.now,
+        )
+        db.add(replacement)
+        db.flush()
+        db.add(
+            DeliveryRecipient(
+                version_id=replacement.id,
+                device_id=PEER,
+                state="available",
+                observed_at=bench.clock.now,
+                confirmed_at=bench.clock.now,
+            )
+        )
+        db.commit()
+
+    run_pass(bench)
+    run_pass(bench)
+    expected = [("delivery_delayed", "sent", identifier)]
+    if confirmed:
+        expected.append(("delivery_recovered", "pending", identifier))
+    with bench.database.session() as db:
+        entries = db.scalars(
+            select(NotificationDelivery)
+            .where(NotificationDelivery.folder_id == bench.folder)
+            .order_by(NotificationDelivery.created_at)
+        )
+        assert [(row.kind, row.state, row.event_id) for row in entries] == expected
