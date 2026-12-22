@@ -402,12 +402,16 @@ def queue_delay(bench):
     bench.clock.now += timedelta(seconds=1)
     run_pass(bench)
     with bench.database.session() as db:
-        return db.scalars(
-            select(NotificationDelivery).where(
-                NotificationDelivery.folder_id == bench.folder,
-                NotificationDelivery.kind == "delivery_delayed",
+        return (
+            db.scalars(
+                select(NotificationDelivery).where(
+                    NotificationDelivery.folder_id == bench.folder,
+                    NotificationDelivery.kind == "delivery_delayed",
+                )
             )
-        ).one().event_id
+            .one()
+            .event_id
+        )
 
 
 def test_recovery_cancels_pending_delay_retry(bench):
