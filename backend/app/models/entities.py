@@ -197,6 +197,72 @@ class ManagedNode(IdentityMixin, TimestampsMixin, Base):
     last_event_id: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
 
 
+class DeviceAgent(IdentityMixin, Base):
+    __tablename__ = "device_agents"
+    __table_args__ = (
+        Index(
+            "uq_device_agents_live_device",
+            "device_id",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        CheckConstraint(
+            "confirmed_at IS NULL OR credential_digest IS NOT NULL", name="confirmed_claim"
+        ),
+    )
+
+    device_id: Mapped[str] = mapped_column(String(63))
+    display_name: Mapped[str] = mapped_column(String(80))
+    folders: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    invitation_digest: Mapped[str] = mapped_column(CHAR(64))
+    credential_digest: Mapped[str | None] = mapped_column(CHAR(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_contact_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    observation: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    error: Mapped[str | None] = mapped_column(Text)
+    version: Mapped[str | None] = mapped_column(String(14))
+
+
+class DeviceAgentCommand(Base):
+    __tablename__ = "device_agent_commands"
+    __table_args__ = (
+        Index(
+            "uq_device_agent_commands_active",
+            "agent_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'started')"),
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'started', 'applied', 'unchanged', 'rejected', "
+            "'unknown', 'expired', 'revoked')",
+            name="valid_status",
+        ),
+        CheckConstraint(
+            "(status IN ('applied', 'unchanged')) = (observed_paused IS NOT NULL) "
+            "AND (observed_paused IS NULL OR observed_paused = paused)",
+            name="verified_result",
+        ),
+    )
+
+    agent_id: Mapped[UUID] = mapped_column(
+        ForeignKey("device_agents.id", ondelete="RESTRICT"), primary_key=True
+    )
+    command_id: Mapped[UUID] = mapped_column(primary_key=True)
+    folder_id: Mapped[str] = mapped_column(String(255))
+    paused: Mapped[bool] = mapped_column(Boolean)
+    status: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    observed_paused: Mapped[bool | None] = mapped_column(Boolean)
+
+
 class Folder(IdentityMixin, TimestampsMixin, Base):
     __tablename__ = "folders"
     __table_args__ = (

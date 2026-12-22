@@ -6,6 +6,20 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from app.agents.protocol import (
+    AgentFolderObservation,
+    AgentFolderPolicy,
+    AgentObservation,
+    AgentPauseRequest,
+)
+from app.agents.schemas import (
+    AgentApproval,
+    AgentCommandStatus,
+    AgentInvitation,
+    AgentInvitationRequest,
+    AgentStatus,
+    AgentStatusPage,
+)
 from app.api.files import FileChunk, GatewayCatalog, GatewayFile, UploadProgress
 from app.contracts import WIRE_TYPES
 from app.contracts.dto import (
@@ -50,6 +64,16 @@ TYPES = {
     item.__name__: item
     for item in (
         *WIRE_TYPES,
+        AgentApproval,
+        AgentCommandStatus,
+        AgentFolderObservation,
+        AgentFolderPolicy,
+        AgentInvitation,
+        AgentInvitationRequest,
+        AgentObservation,
+        AgentPauseRequest,
+        AgentStatus,
+        AgentStatusPage,
         AccessAuditEntry,
         AccessAuditPage,
         FolderPermissions,
