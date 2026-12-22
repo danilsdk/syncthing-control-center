@@ -12,6 +12,7 @@
     "frontend/src/provider.ts",
     "frontend/e2e/access.spec.ts",
     "tests/integration/analytics/test_alerts.py",
+    "docs/design/a/openapi.json",
     "docs/design/b/delivery-alerts.md",
     "docs/agent-log/b/B18.md"
   ],
