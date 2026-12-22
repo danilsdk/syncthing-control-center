@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session, aliased, load_only
+
 from app.contracts.dto import NotificationReceipt, NotificationSettings, RuleFields
 from app.contracts.types import DTO, UtcDateTime, mask_to_days, time_to_hhmm
 from app.delivery import store
@@ -22,8 +25,6 @@ from app.models import (
 from app.notifications.queue import enqueue, lock_preference
 from app.registry.permissions import account_for_access, has_access
 from app.scheduling.engine import calculate_desired_paused
-from sqlalchemy import select
-from sqlalchemy.orm import Session, aliased, load_only
 
 from .diagnosis import Diagnosis, Reason, State, diagnose, event_id
 

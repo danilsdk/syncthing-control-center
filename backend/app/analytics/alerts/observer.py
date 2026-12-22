@@ -5,9 +5,10 @@ import logging
 from contextlib import asynccontextmanager
 from threading import Event
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from app.contracts.locks import AdvisoryLocks, LockBusy, LockLost
 from app.db import DatabaseNotReady
-from sqlalchemy.exc import SQLAlchemyError
 
 from .service import reconcile_folder
 
