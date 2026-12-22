@@ -2,6 +2,10 @@ import type {
   AnalyticsSummary,
   Connection,
   NodeChange,
+  FolderAlerts,
+  NotificationReceipt,
+  NotificationSettings,
+  ScopedFolder,
   AnalyticsQuery,
   EventQuery,
   DeliveryPolicy,
@@ -235,6 +239,37 @@ export class ApiProvider implements Provider {
       if (!page.items.length || offset + page.items.length >= page.total)
         return items;
     }
+  }
+  listAccessibleFolders() {
+    return this.all<ScopedFolder>("/api/access/folders");
+  }
+  folderAlerts(folderId: string, signal?: AbortSignal) {
+    return this.request<FolderAlerts>(
+      `/api/delivery-alerts/${encodeURIComponent(folderId)}`, { signal },
+    );
+  }
+  notificationSettings(folderId: string, signal?: AbortSignal) {
+    return this.request<NotificationSettings>(
+      `/api/notifications/${encodeURIComponent(folderId)}/settings`, { signal },
+    );
+  }
+  saveNotificationSettings(folderId: string, settings: NotificationSettings) {
+    return this.request<NotificationSettings>(
+      `/api/notifications/${encodeURIComponent(folderId)}/settings`,
+      { method: "PUT", body: JSON.stringify(settings) },
+    );
+  }
+  testNotification(folderId: string, eventId: string) {
+    return this.request<NotificationReceipt>(
+      `/api/notifications/${encodeURIComponent(folderId)}/test`,
+      { method: "POST", body: JSON.stringify({ event_id: eventId }) },
+    );
+  }
+  notificationReceipt(folderId: string, id: string, signal?: AbortSignal) {
+    return this.request<NotificationReceipt>(
+      `/api/notifications/${encodeURIComponent(folderId)}/deliveries/${encodeURIComponent(id)}`,
+      { signal },
+    );
   }
   fileTarget() {
     return this.request<{ folder_id: string }>("/api/demo-files/target");

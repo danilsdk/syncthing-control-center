@@ -15,9 +15,58 @@ export type ExecutionStatus =
   | "cancelled";
 
 export interface Session {
-  user: { id: string; login: string };
+  user: { id: string; login: string; role?: "administrator" | "operator" };
   csrf_token: string;
   expires_at: string;
+}
+
+export interface FolderPermissions {
+  view_status: boolean;
+  read_files: boolean;
+  upload_files: boolean;
+  manage_folder: boolean;
+}
+
+export interface ScopedFolder {
+  id: string;
+  node_id: string;
+  label: string;
+  present: boolean | null;
+  actual_paused: boolean | null;
+  config_observed_at: string | null;
+  runtime_state: string | null;
+  runtime_observed_at: string | null;
+  permissions: FolderPermissions;
+}
+
+export interface NotificationSettings {
+  enabled: boolean;
+  delay_seconds: number;
+}
+
+export interface NotificationReceipt {
+  id: string;
+  kind: "test" | "delivery_delayed" | "delivery_recovered";
+  state: "pending" | "sent" | "cancelled" | "failed";
+  attempts: number;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface DeliveryAlert {
+  id: string;
+  device_id: string | null;
+  device_name: string | null;
+  state: "delayed" | "at_risk" | "planned" | "unknown";
+  reason: "offline" | "source_offline" | "paused" | "scheduled_pause" | "waiting" | "unknown" | "evidence_unavailable";
+  elapsed_seconds: number | null;
+  deadline_at: string | null;
+}
+
+export interface FolderAlerts {
+  folder_id: string;
+  items: DeliveryAlert[];
+  journal: NotificationReceipt[];
 }
 
 export interface Connection {
