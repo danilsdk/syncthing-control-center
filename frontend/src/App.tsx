@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { OperatorWorkspace } from "./access/OperatorWorkspace";
+import { NotificationForm } from "./alerts/NotificationForm";
 import { Devices } from "./devices";
 import { MockProvider } from "./mock";
 import { ApiProvider, isProviderError } from "./provider";
@@ -205,6 +207,16 @@ export default function App() {
           setLoginError("");
           setSession(value);
         }}
+      />
+    );
+  if (session.user.role === "operator" && provider instanceof ApiProvider)
+    return (
+      <OperatorWorkspace
+        key={session.csrf_token}
+        user={session.user.login}
+        provider={provider}
+        onFailure={invalidate}
+        onLogout={() => setSession(null)}
       />
     );
   return (
@@ -481,11 +493,22 @@ function WorkspaceScreen({
         ) : null;
       if (route.sub === "appearance") return <FolderAppearance f={folder} />;
       return (
-        <FolderDetail
-          {...data}
-          f={folder}
-          n={data.nodes.find((n) => n.id === folder.node_id)}
-        />
+        <>
+          <FolderDetail
+            {...data}
+            f={folder}
+            n={data.nodes.find((n) => n.id === folder.node_id)}
+          />
+          {data.provider instanceof ApiProvider && folder.present && (
+            <NotificationForm
+              key={folder.id}
+              folderId={folder.id}
+              provider={data.provider}
+              onFailure={data.onFailure}
+              deferred
+            />
+          )}
+        </>
       );
     }
     default:

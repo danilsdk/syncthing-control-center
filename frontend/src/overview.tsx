@@ -20,6 +20,8 @@ import {
   attemptPath,
 } from "./identity";
 import { Icon } from "./icons";
+import { ApiProvider } from "./provider";
+import { DeliveryAlerts } from "./alerts/DeliveryAlerts";
 import { eventName } from "./event-history";
 
 export function PaperFront() {
@@ -257,6 +259,15 @@ export function Overview({
           </section>
         </aside>
       </div>
+      {provider instanceof ApiProvider && folders.some((folder) => folder.present) && (
+        <section className="panel alert-panel">
+          <h2>Задержки доставки</h2>
+          {folders.filter((folder) => folder.present).map((folder) => (
+            <DeliveryAlerts key={folder.id} folder={folder} provider={provider}
+              revision={revision} onFailure={onFailure} onRefresh={onRefresh} />
+          ))}
+        </section>
+      )}
       <section className="log-a">
         <div className="log-head">
           <h2>
