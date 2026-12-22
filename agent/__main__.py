@@ -12,11 +12,14 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from app.agents import protocol as wire
+from app.contracts.errors import AppError
 from app.contracts.interfaces import AdapterError, NodeConnection
 from app.syncthing_adapter.client import HttpSyncthingAdapter
 from pydantic import SecretStr, ValidationError
 
+from agent.browser import listener
 from agent.center import Center, CenterError
+from agent.files import DeviceFiles, LocalFiles
 from agent.profile import LOOPBACK, Profile, default_home, load_profile, save_profile
 from agent.worker import Worker
 
@@ -72,29 +75,36 @@ def claim(args, path: Path) -> int:
     return 0
 
 
-def run(profile: Profile, *, once: bool = False) -> int:
+def run(profile: Profile, *, once: bool = False, file_config: LocalFiles | None = None) -> int:
     stop = Event()
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda *_: stop.set())
     center = Center(profile)
     adapter = HttpSyncthingAdapter(profile.connection(), expected_device_id=profile.device_id)
-    worker = Worker(profile, center, adapter)
+    files = DeviceFiles(profile, file_config, center) if file_config else None
+    worker = Worker(profile, center, adapter, files=files)
     previous = None
     try:
-        while not stop.is_set():
-            try:
-                status = worker.poll()
-            except CenterError as error:
-                if error.status == 401:
-                    print("SCC authorization ended. Local Syncthing is independent.", flush=True)
-                    return 1 if once else 0
-                status = "awaiting confirmation" if error.status == 403 else "center unavailable"
-            if status != previous:
-                print(f"SCC agent: {status}", flush=True)
-                previous = status
-            if once:
-                return 0 if status == "ok" else 1
-            stop.wait(wire.POLL_SECONDS)
+        with listener(files if not once else None):
+            while not stop.is_set():
+                try:
+                    status = worker.poll()
+                except CenterError as error:
+                    if error.status == 401:
+                        print(
+                            "SCC authorization ended. Local Syncthing is independent.",
+                            flush=True,
+                        )
+                        return 1 if once else 0
+                    status = (
+                        "awaiting confirmation" if error.status == 403 else "center unavailable"
+                    )
+                if status != previous:
+                    print(f"SCC agent: {status}", flush=True)
+                    previous = status
+                if once:
+                    return 0 if status == "ok" else 1
+                stop.wait(wire.POLL_SECONDS)
     finally:
         adapter.close()
     return 0
@@ -118,13 +128,29 @@ def main() -> int:
     try:
         if args.action == "claim":
             return claim(args, path)
-        return run(load_profile(path), once=args.action == "poll")
+        config_path = args.home / "files.json"
+        files = (
+            LocalFiles.model_validate_json(config_path.read_bytes())
+            if config_path.is_file()
+            else None
+        )
+        return run(load_profile(path), once=args.action == "poll", file_config=files)
     except CenterError as error:
         print(f"Claim failed (center status {error.status}).", file=sys.stderr)
     except AdapterError as error:
         print(f"Local Syncthing is unavailable ({error.code}).", file=sys.stderr)
-    except (OSError, EOFError, ValueError, ValidationError, getpass.GetPassWarning):
-        print("Check the local profile, permissions and interactive terminal.", file=sys.stderr)
+    except (
+        AppError,
+        OSError,
+        EOFError,
+        ValueError,
+        ValidationError,
+        getpass.GetPassWarning,
+    ):
+        print(
+            "Check the local profile, permissions and interactive terminal.",
+            file=sys.stderr,
+        )
     return 1
 
 

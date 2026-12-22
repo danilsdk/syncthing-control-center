@@ -6,6 +6,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from app.agents.files_protocol import (
+    DirectMember,
+    StorageChange,
+    StorageView,
+    TransferTicket,
+    UploadRequest,
+)
 from app.agents.protocol import (
     AgentFolderObservation,
     AgentFolderPolicy,
@@ -26,6 +33,7 @@ from app.contracts.dto import (
     AccessAuditEntry,
     AccessAuditPage,
     Analytics,
+    DeliveryContentCheck,
     DeliveryDevice,
     DeliveryHistory,
     DeliveryPolicy,
@@ -86,7 +94,13 @@ TYPES = {
         OperatorState,
         ScopedFolder,
         ScopedFolderPage,
+        DeliveryContentCheck,
         DeliveryDevice,
+        DirectMember,
+        StorageChange,
+        StorageView,
+        TransferTicket,
+        UploadRequest,
         DeliveryHistory,
         DeliveryPolicy,
         DeliveryVersionView,
@@ -117,10 +131,14 @@ def assert_wire(name, value):
 
 
 @pytest.mark.parametrize("event_type", ["SourceRestarted", "SourceContinuityLost"])
-def test_source_boundary_markers_keep_restart_and_unknown_continuity_distinct(event_type):
+def test_source_boundary_markers_keep_restart_and_unknown_continuity_distinct(
+    event_type,
+):
     value = fixture_value("sequence_gap")
     value.update(
-        kind="restart", event_type=event_type, payload_summary={"previous_session_id": "a" * 64}
+        kind="restart",
+        event_type=event_type,
+        payload_summary={"previous_session_id": "a" * 64},
     )
     event = TYPES["Event"].model_validate(value)
     assert event.event_type == event_type and event.source_event_id is None
@@ -218,7 +236,11 @@ def test_manual_operation_publishes_the_same_discriminated_request_contract():
     adapter = TypeAdapter(ManualPauseRequest)
     actual = adapter.json_schema(ref_template="#/components/schemas/{model}")
     assert expand(actual, actual["$defs"]) == expand(expected, SPEC["components"]["schemas"])
-    for name in ("manual_pause_requested", "disable_rule_and_resume", "temporary_pause_requested"):
+    for name in (
+        "manual_pause_requested",
+        "disable_rule_and_resume",
+        "temporary_pause_requested",
+    ):
         input_value = fixture_value(name)
         assert adapter.dump_python(adapter.validate_python(input_value), mode="json") == input_value
     with pytest.raises(ValidationError):

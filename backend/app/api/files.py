@@ -3,15 +3,20 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Path, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
-from app.api.auth import CSRF_PARAMETER, ORIGIN_PARAMETER
+from app.agents import direct_files
+from app.agents import files_protocol as direct_wire
+from app.api.auth import CSRF_PARAMETER, ORIGIN_PARAMETER, require_admin, require_user
 from app.api.dependencies import scoped_folder
 from app.contracts.dto import DeviceId, Error, FolderTopology
 from app.contracts.types import DTO, NonEmpty, UtcDateTime
 from app.demo_files import CHUNK, MAX_FILE, Part
 
 router = APIRouter(prefix="/files", tags=["file-gateway"])
+direct_router = APIRouter(
+    prefix="/api/direct-files", tags=["Direct files"], dependencies=[Depends(require_user)]
+)
 FileID = Annotated[str, Path(pattern=r"^[a-f0-9]{16}$")]
 Digest = Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")]
 Offset = Annotated[int, Query(ge=0, lt=MAX_FILE, multiple_of=CHUNK)]
@@ -112,3 +117,66 @@ def abort(request: Request, folder_id: UUID, upload_id: FileID):
 def read(request: Request, folder_id: UUID, file_id: FileID, sha256: Digest, offset: Offset = 0):
     with scoped_folder(request, folder_id, "file_read", "read_files", external=True):
         return request.app.state.file_gateway.read(folder_id, file_id, offset, sha256)
+
+
+@direct_router.get("/{folder_id}/storage", operation_id="file_storage_mode", responses=READ_ERRORS)
+def storage_mode(request: Request, folder_id: UUID) -> direct_wire.StorageView:
+    with scoped_folder(request, folder_id, "file_storage_mode", "view_status") as db:
+        return direct_files.storage(db, folder_id, request.app.state.settings)
+
+
+@direct_router.put(
+    "/{folder_id}/storage",
+    operation_id="change_file_storage_mode",
+    responses=WRITE_ERRORS,
+    dependencies=[Depends(require_admin)],
+    openapi_extra=MUTATION,
+)
+def change_storage_mode(
+    request: Request, folder_id: UUID, change: direct_wire.StorageChange
+) -> direct_wire.StorageView:
+    with scoped_folder(request, folder_id, "change_file_storage_mode", "manage_folder") as db:
+        return direct_files.change_storage(
+            db, request.app.state.settings, folder_id, change, request.app.state.clock.now_utc()
+        )
+
+
+@direct_router.post(
+    "/{folder_id}/uploads",
+    operation_id="issue_direct_upload",
+    responses=WRITE_ERRORS,
+    openapi_extra=MUTATION,
+)
+def direct_upload(
+    request: Request, folder_id: UUID, upload: direct_wire.UploadRequest
+) -> direct_wire.TransferTicket:
+    with scoped_folder(request, folder_id, "issue_direct_upload", "upload_files") as db:
+        return direct_files.issue(
+            db,
+            request.app.state.clock,
+            folder_id,
+            request.state.user_session,
+            request.headers["origin"],
+            upload=upload,
+        )
+
+
+@direct_router.post(
+    "/{folder_id}/versions/{version_id}/download/{device_id}",
+    operation_id="issue_direct_download",
+    responses=WRITE_ERRORS,
+    openapi_extra=MUTATION,
+)
+def direct_download(
+    request: Request, folder_id: UUID, version_id: UUID, device_id: DeviceId
+) -> direct_wire.TransferTicket:
+    with scoped_folder(request, folder_id, "issue_direct_download", "read_files") as db:
+        return direct_files.issue(
+            db,
+            request.app.state.clock,
+            folder_id,
+            request.state.user_session,
+            request.headers["origin"],
+            version_id=version_id,
+            device_id=device_id,
+        )

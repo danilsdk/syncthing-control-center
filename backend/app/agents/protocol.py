@@ -52,6 +52,7 @@ def token_digest(value: str) -> str:
 class AgentFolderPolicy(DTO):
     folder_id: FolderId
     allow_pause: StrictBool = False
+    allow_files: StrictBool = False
 
 
 class AgentPolicy(DTO):
@@ -80,6 +81,8 @@ class AgentFolderObservation(DTO):
     folder_id: FolderId
     paused: StrictBool
     can_pause: StrictBool
+    can_verify_files: StrictBool = False
+    can_transfer_files: StrictBool = False
     runtime_state: Annotated[str, Field(min_length=1, max_length=80)] | None
     need_bytes: Annotated[NonNegative, Field(le=2**63 - 1)] | None
 

@@ -3,20 +3,24 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Security
+from fastapi import APIRouter, Depends, Request, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from app.agents import direct_files, file_checks
+from app.agents import files_protocol as direct_wire
 from app.agents import protocol as wire
 from app.agents import schemas as admin
 from app.agents.service import AgentService
 from app.api.auth import CSRF_PARAMETER, ORIGIN_PARAMETER
+from app.api.deliveries import direct_history_router
 from app.api.dependencies import Limit, Offset, get_clock, get_session
+from app.api.files import direct_router
 from app.contracts.dto import Error
 from app.contracts.interfaces import Clock
 
 management = APIRouter(prefix="/agents", tags=["Device agents"])
-device = APIRouter(prefix=wire.PREFIX, tags=["Device agent protocol"])
+protocol = APIRouter(prefix=wire.PREFIX, tags=["Device agent protocol"])
 bearer = HTTPBearer(scheme_name="deviceAgent", auto_error=False)
 Credentials = Annotated[HTTPAuthorizationCredentials | None, Security(bearer)]
 CSRF = {"parameters": [ORIGIN_PARAMETER, CSRF_PARAMETER]}
@@ -87,31 +91,36 @@ def credential(credentials: HTTPAuthorizationCredentials | None) -> str:
     return credentials.credentials if credentials is not None else ""
 
 
-@device.post("/claim", operation_id="claim_agent_invitation", status_code=204, responses=ERRORS)
+@protocol.post("/claim", operation_id="claim_agent_invitation", status_code=204, responses=ERRORS)
 def claim(payload: wire.AgentClaim, service: Service) -> None:
     service.claim(payload)
 
 
-@device.get("/session", operation_id="get_agent_session", responses=ERRORS)
+@protocol.get(
+    "/session",
+    operation_id="get_agent_session",
+    responses=ERRORS,
+    response_model_exclude_defaults=True,
+)
 def session(service: Service, credentials: Credentials) -> wire.AgentSession:
     return service.session(credential(credentials))
 
 
-@device.post("/heartbeat", operation_id="report_agent_observation", responses=ERRORS)
+@protocol.post("/heartbeat", operation_id="report_agent_observation", responses=ERRORS)
 def heartbeat(
     payload: wire.AgentHeartbeat, service: Service, credentials: Credentials
 ) -> wire.AgentOffer:
     return service.heartbeat(credential(credentials), payload)
 
 
-@device.post("/commands/{command_id}/start", operation_id="start_agent_command", responses=ERRORS)
+@protocol.post("/commands/{command_id}/start", operation_id="start_agent_command", responses=ERRORS)
 def start(
     command_id: UUID, payload: wire.AgentIdentity, service: Service, credentials: Credentials
 ) -> wire.AgentLease:
     return service.start(credential(credentials), command_id, payload.device_id)
 
 
-@device.post(
+@protocol.post(
     "/commands/{command_id}/receipt",
     operation_id="report_agent_command",
     status_code=204,
@@ -121,3 +130,48 @@ def receipt(
     command_id: UUID, payload: wire.AgentReceipt, service: Service, credentials: Credentials
 ) -> None:
     service.receipt(credential(credentials), command_id, payload)
+
+
+@protocol.post("/files/authorize", operation_id="authorize_direct_transfer", responses=ERRORS)
+def authorize_transfer(
+    payload: direct_wire.TransferUse, service: Service, credentials: Credentials
+) -> direct_wire.TransferPlan:
+    return direct_files.authorize(service, credential(credentials), payload)[2]
+
+
+@protocol.post(
+    "/files/finish", operation_id="finish_direct_upload", status_code=204, responses=ERRORS
+)
+def finish_transfer(
+    payload: direct_wire.TransferUse, service: Service, credentials: Credentials
+) -> None:
+    direct_files.finish(service, credential(credentials), payload)
+    service.db.commit()
+
+
+@protocol.post("/files/checks", operation_id="offer_file_checks", responses=ERRORS)
+def file_check_batch(
+    request: Request, service: Service, credentials: Credentials
+) -> tuple[direct_wire.VerificationPlan, ...]:
+    plans = file_checks.offer(service, credential(credentials), request.app.state.settings)
+    service.db.commit()
+    return plans
+
+
+@protocol.post(
+    "/files/checks/receipt", operation_id="report_file_check", status_code=204, responses=ERRORS
+)
+def file_check_receipt(
+    request: Request,
+    payload: direct_wire.VerificationReceipt,
+    service: Service,
+    credentials: Credentials,
+) -> None:
+    file_checks.receipt(service, credential(credentials), request.app.state.settings, payload)
+    service.db.commit()
+
+
+device = APIRouter()
+device.include_router(protocol)
+device.include_router(direct_router)
+device.include_router(direct_history_router)

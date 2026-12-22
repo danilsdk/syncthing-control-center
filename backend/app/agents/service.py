@@ -241,11 +241,17 @@ class AgentService:
         agent.version = payload.version
         agent.error = payload.error
         if payload.observation is not None:
-            allowed = {entry["folder_id"]: entry["allow_pause"] for entry in agent.folders}
+            allowed = {entry["folder_id"]: entry for entry in agent.folders}
             observations = payload.observation.model_dump(mode="json")
             for row in observations["folders"]:
-                if row["folder_id"] not in allowed or (
-                    row["can_pause"] and not allowed[row["folder_id"]]
+                if (
+                    row["folder_id"] not in allowed
+                    or (row["can_pause"] and not allowed[row["folder_id"]]["allow_pause"])
+                    or (
+                        (row["can_verify_files"] or row["can_transfer_files"])
+                        and not allowed[row["folder_id"]].get("allow_files")
+                    )
+                    or (row["can_transfer_files"] and not row["can_verify_files"])
                 ):
                     raise _conflict("Observation exceeds registered folder permissions")
             agent.observation = observations

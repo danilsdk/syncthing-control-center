@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from agent.center import Center, CenterError
 from agent.profile import Profile
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 class Worker:
@@ -22,17 +22,19 @@ class Worker:
         center: Center,
         adapter: HttpSyncthingAdapter,
         *,
+        files=None,
         ticks: Callable[[], float] = monotonic,
         wall_time: Callable[[], float] = time,
     ):
         self.profile = profile
         self.center = center
         self.adapter = adapter
+        self.files = files
         self.ticks = ticks
         self.wall_time = wall_time
         self.pending_receipt: tuple[UUID, wire.AgentReceipt] | None = None
 
-    def _observe(self, policy: dict[str, bool]) -> wire.AgentHeartbeat:
+    def _observe(self, policy: dict[str, bool], file_permissions: set[str]) -> wire.AgentHeartbeat:
         def collect(folder):
             state = need_bytes = None
             if not folder.paused:
@@ -47,6 +49,10 @@ class Worker:
                 folder_id=folder_id,
                 paused=folder.paused,
                 can_pause=policy[folder_id],
+                can_verify_files=folder_id in file_permissions and not folder.paused,
+                can_transfer_files=folder_id in file_permissions
+                and not folder.paused
+                and self.files.listening,
                 runtime_state=state,
                 need_bytes=need_bytes,
             )
@@ -149,7 +155,12 @@ class Worker:
             for entry in session.folders
             if entry.folder_id in self.profile.watch
         }
-        heartbeat = self._observe(policy)
+        file_permissions = {
+            entry.folder_id
+            for entry in session.folders
+            if self.files and entry.allow_files and entry.folder_id in self.files.roots
+        }
+        heartbeat = self._observe(policy, file_permissions)
         offer = self.center.heartbeat(heartbeat)
         if (
             offer.command is not None
@@ -167,4 +178,6 @@ class Worker:
             else:
                 self.pending_receipt = (offer.command.command_id, receipt)
                 self._send_receipt()
+        if file_permissions and heartbeat.observation is not None:
+            self.files.poll()
         return heartbeat.error or "ok"

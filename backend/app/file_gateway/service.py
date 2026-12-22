@@ -10,6 +10,7 @@ from datetime import timedelta
 from app.contracts.errors import AppError
 from app.contracts.locks import AdvisoryLocks
 from app.demo_files import CHUNK, MAX_FILES, QUOTA, conflict, invalid, parse_part, supported
+from app.file_gateway.mode import require_server_copy
 from app.file_gateway.source import hidden, verify_source
 from app.file_gateway.storage import changed, open_target
 from app.models import FileUpload, Folder, ManagedNode
@@ -69,6 +70,7 @@ class FileGateway:
         if self.database.engine is None:
             raise AppError(503, "service_unavailable", "Database is not configured")
         with AdvisoryLocks(self.database.engine).folder(folder_id) as lease, lease.session() as db:
+            require_server_copy(db, folder_id)
             node_id = self._node(db, folder_id, target)
             devices = self._verify_source(node_id, target)
             with open_target(self.settings.file_root, target) as directory:
