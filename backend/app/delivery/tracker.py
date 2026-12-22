@@ -9,6 +9,7 @@ from app.contracts.locks import AdvisoryLocks, LockBusy, LockLost
 from app.db import DatabaseNotReady
 from app.delivery import store
 from app.delivery.inventory import InventoryLimit, inventory
+from app.file_gateway.mode import device_only
 from app.file_gateway.storage import open_target
 from app.models import DeliveryVersion
 from sqlalchemy.exc import SQLAlchemyError
@@ -40,6 +41,8 @@ class DeliveryTracker:
     def collect(self, folder_id, stop):
         target = self.settings.file_targets[folder_id]
         with self.database.session() as db:
+            if device_only(db, folder_id):
+                return
             node_id = store.target_node(db, folder_id, target)
         if node_id is None:
             return
@@ -57,7 +60,10 @@ class DeliveryTracker:
                 AdvisoryLocks(self.database.engine).folder(folder_id, timeout_seconds=0) as lease,
                 lease.session() as db,
             ):
-                if store.target_node(db, folder_id, target) != node_id:
+                if (
+                    device_only(db, folder_id)
+                    or store.target_node(db, folder_id, target) != node_id
+                ):
                     return
                 with open_target(self.settings.file_root, target) as directory:
                     files = inventory(directory, self.snapshots.get(folder_id))
@@ -119,7 +125,7 @@ class DeliveryTracker:
                 AdvisoryLocks(self.database.engine).folder(folder_id, timeout_seconds=0) as lease,
                 lease.session() as db,
             ):
-                if store.target_node(db, folder_id, target) is None:
+                if device_only(db, folder_id) or store.target_node(db, folder_id, target) is None:
                     return
                 versions = db.scalars(store.current_versions(folder_id, target)).all()
                 store.record_observations(db, versions, states, proofs, self.clock.now_utc())

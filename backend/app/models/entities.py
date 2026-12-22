@@ -101,6 +101,7 @@ class DeliveryVersion(IdentityMixin, Base):
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     required_evidence: Mapped[str] = mapped_column(Text, server_default=text("'syncthing'"))
+    device_only: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
 
 class DeliveryRecipient(Base):
@@ -121,6 +122,55 @@ class DeliveryRecipient(Base):
     required: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    bytes_agent_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("device_agents.id", ondelete="RESTRICT")
+    )
+    bytes_check_id: Mapped[UUID | None]
+    bytes_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    bytes_result: Mapped[str | None] = mapped_column(Text)
+    bytes_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    bytes_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    bytes_first_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DirectFolder(Base):
+    __tablename__ = "direct_folders"
+    __table_args__ = (
+        CheckConstraint("revision > 0", name="positive_revision"),
+        CheckConstraint("device_only = (source_agent_id IS NOT NULL)", name="mode_source"),
+    )
+
+    folder_id: Mapped[UUID] = mapped_column(
+        ForeignKey("folders.id", ondelete="CASCADE"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(Integer)
+    device_only: Mapped[bool] = mapped_column(Boolean)
+    source_agent_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("device_agents.id", ondelete="RESTRICT")
+    )
+    members: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+
+
+class DirectTransfer(Base):
+    __tablename__ = "direct_transfers"
+    __table_args__ = (
+        CheckConstraint("method IN ('GET', 'PUT')", name="method"),
+        Index("ix_direct_transfers_expiry", "expires_at"),
+    )
+
+    token_digest: Mapped[str] = mapped_column(CHAR(64), primary_key=True)
+    folder_id: Mapped[UUID] = mapped_column(ForeignKey("folders.id", ondelete="CASCADE"))
+    agent_id: Mapped[UUID] = mapped_column(ForeignKey("device_agents.id", ondelete="CASCADE"))
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("app_users.id", ondelete="CASCADE"))
+    version_id: Mapped[UUID]
+    revision: Mapped[int] = mapped_column(Integer)
+    origin: Mapped[str] = mapped_column(String(255))
+    method: Mapped[str] = mapped_column(String(3))
+    filename: Mapped[str] = mapped_column(String(255))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(CHAR(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class AppUser(IdentityMixin, TimestampsMixin, Base):

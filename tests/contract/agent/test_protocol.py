@@ -36,13 +36,19 @@ def test_device_protocol_has_its_own_authentication_and_admin_schema_is_in_sync(
                     assert {"Origin", "X-CSRF-Token"} <= {
                         param["name"] for param in operation["parameters"] if param["required"]
                     }
+        elif path.startswith("/api/direct-files/"):
+            assert methods == spec["paths"][path]
+            assert all(op["security"] == [{"adminSession": []}] for op in methods.values())
         elif path.startswith("/api/agent/v1") and not path.endswith("/claim"):
             assert all(op["security"] == [{"deviceAgent": []}] for op in methods.values())
 
 
 def test_claim_secrets_are_redacted_and_observation_cannot_contradict_its_status():
     claim = AgentClaim(
-        invitation_id=uuid4(), invitation="a" * 43, credential="b" * 43, device_id=DEVICE
+        invitation_id=uuid4(),
+        invitation="a" * 43,
+        credential="b" * 43,
+        device_id=DEVICE,
     )
     for output in (repr(claim), claim.model_dump_json()):
         assert "a" * 43 not in output and "b" * 43 not in output

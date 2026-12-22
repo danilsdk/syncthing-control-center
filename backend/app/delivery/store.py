@@ -3,11 +3,17 @@
 from collections import defaultdict
 from datetime import timedelta
 
-from app.contracts.dto import DeliveryDevice, DeliveryHistory, DeliveryVersionView
+from app.agents.direct_files import file_agent, recent_match
+from app.contracts.dto import (
+    DeliveryContentCheck,
+    DeliveryDevice,
+    DeliveryHistory,
+    DeliveryVersionView,
+)
 from app.contracts.errors import AppError
 from app.file_gateway.events import published_uploads
 from app.file_gateway.service import _binding
-from app.models import DeliveryRecipient, DeliveryVersion, Folder, ManagedNode
+from app.models import DeliveryRecipient, DeliveryVersion, DeviceAgent, Folder, ManagedNode
 from sqlalchemy import func, select
 
 
@@ -169,10 +175,13 @@ def record_observations(db, versions, states, proofs, now):
 
 
 def history(db, folder_id, target, limit, offset, now, max_age):
-    where = (
-        DeliveryVersion.folder_id == folder_id,
-        DeliveryVersion.binding == _binding(target),
+    return history_where(
+        db, folder_id, (DeliveryVersion.binding == _binding(target),), limit, offset, now, max_age
     )
+
+
+def history_where(db, folder_id, filters, limit, offset, now, max_age, allowed_agents=None):
+    where = (DeliveryVersion.folder_id == folder_id, *filters)
     versions = db.scalars(
         select(DeliveryVersion)
         .where(*where)
@@ -181,8 +190,9 @@ def history(db, folder_id, target, limit, offset, now, max_age):
         .offset(offset)
     ).all()
     parties = _parties(db, versions)
+    agents = _verification_agents(db, folder_id, now, allowed_agents)
     return DeliveryHistory(
-        items=tuple(view(row, parties[row.id], now, max_age) for row in versions),
+        items=tuple(view(row, parties[row.id], now, max_age, agents) for row in versions),
         limit=limit,
         offset=offset,
         total=db.scalar(select(func.count()).select_from(DeliveryVersion).where(*where)),
@@ -197,6 +207,10 @@ def update_policy(db, folder_id, target, version_id, policy, now, max_age):
     )
     if row is None:
         raise unavailable()
+    return apply_policy(db, row, policy, now, max_age)
+
+
+def apply_policy(db, row, policy, now, max_age, allowed_agents=None):
     parties = _parties(db, [row])[row.id]
     required = set(policy.required_device_ids)
     if not required <= {device.device_id for device in parties}:
@@ -207,19 +221,64 @@ def update_policy(db, folder_id, target, version_id, policy, now, max_age):
     row.required_evidence = policy.required_evidence
     for device in parties:
         device.required = device.device_id in required
-    return view(row, parties, now, max_age)
+    return view(
+        row, parties, now, max_age, _verification_agents(db, row.folder_id, now, allowed_agents)
+    )
 
 
-def view(row, parties, now, max_age: timedelta):
+def _verification_agents(db, folder_id, now, allowed_agents):
+    folder = db.get(Folder, folder_id)
+    if folder is None:
+        return {}
+    folder_id_on_device = folder.syncthing_folder_id
+    agents = db.scalars(
+        select(DeviceAgent).where(
+            DeviceAgent.confirmed_at.is_not(None), DeviceAgent.revoked_at.is_(None)
+        )
+    )
+    return {
+        agent.device_id: agent
+        for agent in agents
+        if (allowed_agents is None or agent.id in allowed_agents)
+        and file_agent(agent, folder_id_on_device, now)
+    }
+
+
+def _content_check(row, recipient, agents, now):
+    if recipient.bytes_checked_at is None:
+        return None
+    current_agent = agents.get(recipient.device_id)
+    return DeliveryContentCheck(
+        verified_at=recipient.bytes_verified_at,
+        checked_at=recipient.bytes_checked_at,
+        result=recipient.bytes_result,
+        current=row.ended_at is None
+        and current_agent is not None
+        and recent_match(recipient, current_agent, now),
+    )
+
+
+def _deadline_met(row, recipient, deadline):
+    confirmed = (
+        recipient.bytes_first_verified_at
+        if row.required_evidence == "device_bytes"
+        else recipient.confirmed_at
+    )
+    return confirmed is not None and confirmed <= deadline
+
+
+def view(row, parties, now, max_age: timedelta, agents=None):
+    agents = agents or {}
     deadline = row.deadline_at
-    supported = row.required_evidence == "syncthing"
+    supported = (
+        not row.device_only
+        if row.required_evidence == "syncthing"
+        else any(p.device_id in agents or p.bytes_verified_at for p in parties)
+    )
     missed = (
         deadline is not None
         and deadline <= now
-        and any(
-            p.required and (not supported or p.confirmed_at is None or p.confirmed_at > deadline)
-            for p in parties
-        )
+        and any(p.required and not _deadline_met(row, p, deadline) for p in parties)
     )
     return DeliveryVersionView(
         id=row.id,
@@ -235,16 +294,26 @@ def view(row, parties, now, max_age: timedelta):
         required_evidence=row.required_evidence,
         evidence_supported=supported,
         recipients=tuple(
-            DeliveryDevice(
-                device_id=p.device_id,
-                required=p.required,
-                observed_at=p.observed_at,
-                state="stale"
-                if row.ended_at is None and p.observed_at + max_age < now
-                else p.state,
-                confirmed_at=p.confirmed_at,
-                evidence="syncthing" if p.confirmed_at else None,
-            )
-            for p in parties
+            _device_view(row, recipient, agents, now, max_age) for recipient in parties
         ),
+    )
+
+
+def _device_view(row, recipient, agents, now, max_age):
+    check = _content_check(row, recipient, agents, now)
+    observed_at = recipient.observed_at
+    state = recipient.state
+    if row.device_only and check is not None:
+        observed_at = check.checked_at
+        state = "available" if check.current else "waiting"
+    if row.ended_at is None and observed_at + max_age < now:
+        state = "stale"
+    return DeliveryDevice(
+        device_id=recipient.device_id,
+        required=recipient.required,
+        observed_at=observed_at,
+        state=state,
+        confirmed_at=recipient.confirmed_at,
+        evidence="syncthing" if recipient.confirmed_at else None,
+        content_check=check,
     )

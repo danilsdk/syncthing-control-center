@@ -571,6 +571,13 @@ class DeliveryPolicy(DTO):
         return self
 
 
+class DeliveryContentCheck(DTO):
+    verified_at: UtcDateTime | None
+    checked_at: UtcDateTime
+    result: Literal["match", "mismatch", "unavailable"]
+    current: StrictBool
+
+
 class DeliveryDevice(DTO):
     device_id: DeviceId
     state: DeliveryState
@@ -578,6 +585,7 @@ class DeliveryDevice(DTO):
     observed_at: UtcDateTime
     confirmed_at: UtcDateTime | None
     evidence: Literal["syncthing"] | None
+    content_check: DeliveryContentCheck | None = None
 
 
 class DeliveryVersionView(DTO):

@@ -5,9 +5,10 @@ import json
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from app.agents import files_protocol as files
 from app.agents import protocol as wire
 from app.contracts.types import DTO
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from agent.profile import Profile
 
@@ -27,7 +28,7 @@ class Center:
         self,
         method: str,
         suffix: str,
-        schema: type[T] | None,
+        schema: type[T] | TypeAdapter | None,
         body: bytes | None = None,
         *,
         authenticate: bool = True,
@@ -54,6 +55,8 @@ class Center:
             data = response.read(maximum + 1)
             if len(data) > maximum:
                 raise CenterError()
+            if isinstance(schema, TypeAdapter):
+                return schema.validate_json(data)
             return schema.model_validate_json(data)
         except (OSError, http.client.HTTPException, ValidationError):
             raise CenterError() from None
@@ -91,5 +94,27 @@ class Center:
 
     def receipt(self, command_id: UUID, receipt: wire.AgentReceipt) -> None:
         self.request(
-            "POST", f"/commands/{command_id}/receipt", None, receipt.model_dump_json().encode()
+            "POST",
+            f"/commands/{command_id}/receipt",
+            None,
+            receipt.model_dump_json().encode(),
         )
+
+    def authorize_transfer(self, use: files.TransferUse) -> files.TransferPlan:
+        return self.request(
+            "POST",
+            "/files/authorize",
+            files.TransferPlan,
+            use.model_dump_json().encode(),
+        )
+
+    def finish_transfer(self, use: files.TransferUse) -> None:
+        self.request("POST", "/files/finish", None, use.model_dump_json().encode())
+
+    def file_checks(self) -> tuple[files.VerificationPlan, ...]:
+        return self.request(
+            "POST", "/files/checks", TypeAdapter(tuple[files.VerificationPlan, ...])
+        )
+
+    def file_receipt(self, receipt: files.VerificationReceipt) -> None:
+        self.request("POST", "/files/checks/receipt", None, receipt.model_dump_json().encode())
