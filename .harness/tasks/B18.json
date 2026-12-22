@@ -11,6 +11,7 @@
     "frontend/src/alerts/DeliveryAlerts.tsx",
     "frontend/src/provider.ts",
     "frontend/e2e/access.spec.ts",
+    "tests/contract/shared/test_dto.py",
     "tests/integration/analytics/test_alerts.py",
     "docs/design/a/openapi.json",
     "docs/design/b/delivery-alerts.md",
