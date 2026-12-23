@@ -30,7 +30,8 @@ dev = [
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["app", "app.*"]
-namespaces = false
+# delivery, file_gateway and reconciliation are implicit namespace packages.
+namespaces = true
 
 [tool.ruff]
 target-version = "py312"
