@@ -1,0 +1,56 @@
+// Run from check_package.py using the frontend's locked Playwright dependency.
+const { readFileSync } = require("node:fs")
+const { resolve } = require("node:path")
+const { randomBytes } = require("node:crypto")
+const { createRequire } = require("node:module")
+const assert = require("node:assert/strict")
+const frontend = createRequire(resolve(__dirname, "../../../frontend/package.json"))
+const { chromium, expect } = frontend("@playwright/test")
+
+async function main() {
+  const url = readFileSync(process.argv[2], "ascii")
+  const origin = new URL(url).origin
+  const browser = await chromium.launch({channel: 'chromium'})
+  const external = []
+  const errors = []
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    page.on("pageerror", e => errors.push(e.name))
+    await page.route("**/*", route => {
+      if (new URL(route.request().url()).origin === origin) return route.continue()
+      external.push(route.request().resourceType())
+      return route.abort()
+    })
+    await page.goto(url)
+    const center = page.getByRole("button", { name: /Этот компьютер/ })
+    await expect(center).toBeVisible()
+    assert.equal(page.url(), origin + "/setup/")
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await center.press("Enter")
+    const password = page.getByLabel("Пароль")
+    await expect(password).toBeVisible({ timeout: 90000 })
+    await page.reload()
+    await expect(password).toBeVisible()
+    await password.fill(randomBytes(24).toString("base64url"))
+    const session = page.waitForResponse(r => r.url() === origin + "/api/auth/me" && r.ok())
+    await page.getByRole("button", { name: /Создать и открыть/ }).click()
+    await session
+    await expect(page).toHaveURL(origin + "/")
+    await expect(page.locator("#root")).not.toBeEmpty()
+    await page.goto(url)
+    await expect(page.getByRole("link", { name: "Открыть панель" })).toBeVisible()
+    await expect(password).toBeHidden()
+    assert.deepEqual(errors, [])
+    assert.deepEqual(external, [])
+    console.log("Chromium: first run, refresh, automatic login and offline UI OK")
+  } finally {
+    await browser.close()
+  }
+}
+main().catch(error => {
+  // Avoid printing the session fragment or submitted data on a failed navigation.
+  console.error("Panel check failed", error.name, error.stack.split("\n").find(
+    line => line.includes("at main (") && line.includes("check_panel.cjs")
+  ))
+  process.exitCode = 1
+})
