@@ -141,8 +141,10 @@ def create_panel(state, stop):
             state.stage = "choose"
         elif action in ("device", "center") and state.stage == "choose":
             state.start(action)
-        elif action == "reconnect" and state.stage == "ready" and (
-            state.source.problem or state.source.can_connect()
+        elif (
+            action == "reconnect"
+            and state.stage == "ready"
+            and (state.source.problem or state.source.can_connect())
         ):
             state.start("center")
         elif action == "retry" and state.stage in {"invitation", "failed"}:
