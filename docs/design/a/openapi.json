@@ -7889,7 +7889,6 @@
               "$ref": "#/components/schemas/AgentFolderPolicy"
             },
             "maxItems": 100,
-            "minItems": 1,
             "title": "Folders",
             "type": "array"
           },
