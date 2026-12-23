@@ -22,6 +22,14 @@
       <button data-action="center"><b>Этот компьютер — центр</b><span>Создать панель управления устройствами, папками и расписаниями.</span></button>
       <button data-action="device"><b>Подключиться к центру</b><span>Запустить службу на компьютере с уже настроенным профилем SCC.</span></button>
     </div>
+    <div id="sources" hidden>
+      <button data-source="standard">Подключить Syncthing<span>Стандартный профиль этого пользователя</span></button>
+      <button data-source="legacy">Подключить прежний профиль<span>Профиль в .config/syncthing</span></button>
+      <button data-source="managed">Подготовить Syncthing<span>Отдельный профиль SCC. Запускается вместе с центром, без загрузки из интернета.</span></button>
+      <button data-source="resume">Повторить подключение</button>
+      <button data-source="skip" class="link">Продолжить без Syncthing</button>
+    </div>
+    <p id="sync-status" hidden></p>
     <form id="owner" hidden>
       <label>Имя для входа<input id="login" required pattern="[a-zA-Z0-9._\-]{1,64}" maxlength="64" value="admin" autocomplete="username"></label>
       <label>Пароль<input id="password" type="password" minlength="15" maxlength="1024" autocomplete="new-password" required aria-describedby="hint"></label>
@@ -30,6 +38,7 @@
     </form>
     <div id="actions">
       <a href="/" id="open" hidden>Открыть панель</a>
+      <button data-action="reconnect" class="link" hidden>Перезапустить центр для подключения</button>
       <button data-action="retry" hidden>Повторить</button>
       <button data-action="back" class="link" hidden>Выбрать другую роль</button>
     </div>

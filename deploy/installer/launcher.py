@@ -34,6 +34,7 @@ from local_stack import (  # noqa: E402
     private_home,
     write_private,
 )
+from local_syncthing import LocalSyncthing, SetupIssue  # noqa: E402
 from panel import serve  # noqa: E402
 
 
@@ -67,6 +68,7 @@ class Installation:
         self.origin = origin
         self.token = secrets.token_urlsafe(32)
         self.cluster = Cluster(home)
+        self.source = LocalSyncthing(home, isolated)
         self.worker = None
         self.db = None
         self.api = None
@@ -88,6 +90,7 @@ class Installation:
         if self.db:
             self.db.close()
         self.api = self.db = self.agent = self.worker = None
+        self.source.close()
         self.cluster.stop()
 
     def start_agent(self):
@@ -108,29 +111,51 @@ class Installation:
         )
         self.stage = "device"
 
-    def start_center(self):
+    def start_center(self, choice):
+        from app.contracts.interfaces import AdapterError
         from app.main import create_app
         from app.registry.admin import AdminStore
         from fastapi.staticfiles import StaticFiles
 
+        self.stage = "connecting"
+        try:
+            self.source.prepare(choice)
+        except SetupIssue as exc:
+            self.source.problem = None if str(exc) == "choose" else str(exc)
+            self.source.close()
+            self.stage = "source"
+            return
+        except Exception as exc:
+            self.source.problem = exc.code.value if isinstance(exc, AdapterError) else "profile"
+            self.source.close()
+            self.stage = "source"
+            return
         self.stage = "database"
         settings = self.cluster.start(self.origin)
         self.stage = "migrations"
         self.db = migrate(settings)
+        self.stage = "registering"
+        api = create_app(settings, self.db)
+        try:
+            self.source.register(api.state.registry)
+        except Exception as exc:
+            self.source.problem = str(exc) if isinstance(exc, SetupIssue) else "registration"
+            self.close()
+            self.stage = "source"
+            return
         self.stage = "worker"
         self.worker = LocalWorker()
         self.worker.start(settings)
         self.stage = "api"
-        api = create_app(settings, self.db)
         api.mount("/", StaticFiles(directory=ROOT / "ui", html=True))
         self.api = api
         self.stage = "owner" if AdminStore(self.db).administrator() is None else "ready"
 
-    def prepare(self):
+    def prepare(self, choice):
         try:
             self.close()
             if self.role == "center":
-                self.start_center()
+                self.start_center(choice)
             elif self.role == "device":
                 self.start_agent()
             else:
@@ -139,7 +164,7 @@ class Installation:
             self.failure = self.stage
             self.stage = "failed"
 
-    def start(self, role):
+    def start(self, role, choice=None):
         if self.task and not self.task.done():
             return
         if role not in ("center", "device") or (self.role and self.role != role):
@@ -149,7 +174,7 @@ class Installation:
             self.role = role
         self.stage = "starting"
         self.failure = None
-        self.task = asyncio.create_task(asyncio.to_thread(self.prepare))
+        self.task = asyncio.create_task(asyncio.to_thread(self.prepare, choice))
 
     def observe(self):
         if self.stage in {"owner", "ready"} and not self.worker.thread.is_alive():

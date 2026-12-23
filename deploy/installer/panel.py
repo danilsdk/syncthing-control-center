@@ -14,8 +14,11 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 PROGRESS = {
     "choose": 0,
     "starting": 5,
+    "source": 8,
+    "connecting": 10,
     "database": 15,
     "migrations": 45,
+    "registering": 60,
     "worker": 70,
     "api": 80,
     "owner": 90,
@@ -85,7 +88,13 @@ def create_panel(state, stop):
         if not state.isolated:
             file, payload = autostart()
             startup = file.is_file() and file.read_bytes() == payload
+        source = getattr(state, "source", None)
+        if source and stage in {"ready", "owner"}:
+            await asyncio.to_thread(source.observe)
+            if stage == "ready" and (source.problem or source.can_connect()):
+                actions.append("reconnect")
         return dict(
+            syncthing=source.status(stage) if source else None,
             role=state.role,
             stage=stage,
             progress=PROGRESS.get(stage, 0),
@@ -93,6 +102,13 @@ def create_panel(state, stop):
             actions=[*actions, "stop"],
             startup=startup,
         )
+
+    @panel.post("/setup/source/{choice}")
+    async def select_source(choice: str):
+        if state.stage != "source" or choice not in state.source.choices():
+            raise HTTPException(409)
+        state.start("center", choice)
+        return Response(status_code=204)
 
     @panel.post("/setup/owner")
     async def owner(request: Request):
@@ -125,6 +141,10 @@ def create_panel(state, stop):
             state.stage = "choose"
         elif action in ("device", "center") and state.stage == "choose":
             state.start(action)
+        elif action == "reconnect" and state.stage == "ready" and (
+            state.source.problem or state.source.can_connect()
+        ):
+            state.start("center")
         elif action == "retry" and state.stage in {"invitation", "failed"}:
             state.start(state.role)
         else:

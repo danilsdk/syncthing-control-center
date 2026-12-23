@@ -6,6 +6,9 @@ if (key) sessionStorage.setItem('scc-setup', key)
 const descriptions = {
   choose: ['Как использовать этот компьютер?', 'Выберите роль. Центр нужен только на одном компьютере.'],
   starting: ['Подготавливаем установку'],
+  source: ['Подключите Syncthing', 'Центр добавит этот компьютер и его папки для наблюдения. Доступ к файлам и настройкам останется без изменений.'],
+  connecting: ['Проверяем Syncthing'],
+  registering: ['Добавляем этот компьютер и его папки'],
   database: ['Запускаем локальную базу'],
   migrations: ['Подготавливаем хранилище настроек'],
   worker: ['Запускаем расписания'],
@@ -38,20 +41,45 @@ async function request(action, body) {
   }
   if (action === 'state') return response.json()
 }
-function render({stage, actions, failure, progress, startup}) {
+function renderSource(stage, sync) {
+  const advice = {
+    version: 'Для подключения нужен Syncthing 2.1.7. Можно продолжить без подключения.',
+    unsupported: 'Нужен локальный интерфейс HTTP на 127.0.0.1. SCC не меняет настройки существующей установки.',
+    identity_mismatch: 'Идентификатор устройства изменился. Восстановите исходный профиль и повторите подключение.',
+    profile: 'Не удалось прочитать профиль. Проверьте права доступа и целостность файлов.',
+    auth_error: 'Syncthing отклонил доступ. Проверьте, что запущен выбранный профиль.',
+    bundle: 'Проверка комплекта не прошла. Распакуйте полную сборку SCC в новую папку.',
+    startup: 'Не удалось запустить Syncthing. Проверьте, свободен ли порт и доступен ли профиль.',
+    registration: 'Не удалось добавить компьютер и его папки. Повторите подключение.',
+  }
+  const problem = sync?.problem
+  const reason = advice[problem] || 'Нет связи с Syncthing. Для существующего профиля запустите его службу и повторите подключение.'
+  const choices = sync?.choices || []
+  byId('sources').hidden = stage !== 'source'
+  document.querySelectorAll('[data-source]').forEach(button => {
+    button.hidden = !choices.includes(button.dataset.source)
+  })
+  if (stage === 'source' && problem) byId('detail').textContent = reason
+  const status = byId('sync-status')
+  status.hidden = !['ready', 'owner'].includes(stage) || !sync?.source
+  status.toggleAttribute('data-warn', Boolean(problem))
+  status.textContent = problem ? reason : 'Syncthing подключён · Только наблюдение'
+}
+function render({stage, actions, failure, progress, startup, syncthing}) {
   const [title, detail] = descriptions[stage]
   byId('title').textContent = title
   byId('detail').textContent = failure ? advice[failure] || 'Повторите запуск SCC.' : detail || 'Это может занять несколько минут.'
+  renderSource(stage, syncthing)
   byId('choices').hidden = stage !== 'choose'
   byId('owner').hidden = stage !== 'owner'
   byId('open').hidden = stage !== 'ready'
-  byId('startup').hidden = startup == null || !['ready', 'device'].includes(stage)
+  byId('startup').hidden = startup == null || !['source', 'owner', 'ready', 'device'].includes(stage)
   byId('auto').checked = Boolean(startup)
   document.querySelectorAll('[data-action]').forEach(button => {
     button.hidden = !actions.includes(button.dataset.action)
   })
   byId('progress').value = progress
-  const working = actions.length === 1 && actions[0] === 'stop'
+  const working = stage !== 'source' && actions.length === 1 && actions[0] === 'stop'
   byId('progress').hidden = !working
   clearTimeout(timer)
   if (working || stage === 'device' || stage === 'ready') {
@@ -96,6 +124,9 @@ async function act(action, data) {
 }
 document.querySelectorAll('[data-action]').forEach(button => {
   button.onclick = () => act(button.dataset.action)
+})
+document.querySelectorAll('[data-source]').forEach(button => {
+  button.onclick = () => act('source/' + button.dataset.source)
 })
 byId('auto').onchange = e => act(e.target.checked ? 'enable' : 'disable')
 byId('owner').onsubmit = e => {
