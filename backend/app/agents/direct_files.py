@@ -112,6 +112,7 @@ def change_storage(db, settings, folder_id, change, now):
                 agent is None
                 or agent.revoked_at is not None
                 or agent.confirmed_at is None
+                or agent.node_id is None
                 or agent.device_id in server_devices
                 or not any(
                     item["folder_id"] == row.syncthing_folder_id and item.get("allow_files")

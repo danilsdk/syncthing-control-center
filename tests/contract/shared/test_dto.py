@@ -32,6 +32,7 @@ from app.contracts import WIRE_TYPES
 from app.contracts.dto import (
     AccessAuditEntry,
     AccessAuditPage,
+    AgentAccess,
     Analytics,
     DeliveryContentCheck,
     DeliveryDevice,
@@ -72,6 +73,7 @@ TYPES = {
     item.__name__: item
     for item in (
         *WIRE_TYPES,
+        AgentAccess,
         AgentApproval,
         AgentCommandStatus,
         AgentFolderObservation,

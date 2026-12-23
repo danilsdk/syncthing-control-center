@@ -127,7 +127,7 @@ class ObservationCollector(EventStore):
     def _point(self, node_id: UUID) -> ProbePoint | None:
         with self._session() as session:
             node = session.get(ManagedNode, node_id)
-            if node is None or not node.enabled:
+            if node is None or not node.enabled or node.connection_ref is None:
                 return None
             if not node.syncthing_device_id:
                 raise AdapterError("identity_mismatch")

@@ -26,6 +26,7 @@ from app.contracts.interfaces import (
 from app.contracts.types import ApiStatus
 from app.db import Database, DatabaseNotReady
 from app.models import Folder, ManagedNode, SyncRule
+from app.registry import agents
 from app.registry.projections import DesiredState, folder_dto, node_dto
 from app.registry.resolver import configured_connection, resolve_record
 from app.syncthing_adapter import HttpSyncthingAdapter
@@ -116,7 +117,7 @@ class RegistryService:
         )
 
     def _configuration_issue(self, node: ManagedNode) -> ApiStatus | None:
-        if not node.enabled:
+        if not node.enabled or node.connection_ref is None:
             return None
         configured = self.settings.connections.get(node.connection_ref)
         if configured is None:
@@ -222,6 +223,17 @@ class RegistryService:
         if self.settings.connections.get(payload.connection_ref) != configured:
             raise AppError(503, "service_unavailable", "Connection changed during verification")
         with self._session() as session:
+            agents.lock_identity(session, observed.system.device_id)
+            if (
+                session.scalar(
+                    select(ManagedNode.id).where(
+                        ManagedNode.syncthing_device_id == observed.system.device_id,
+                        ManagedNode.connection_ref.is_(None),
+                    )
+                )
+                is not None
+            ):
+                raise self._duplicate()
             node = ManagedNode(
                 id=identifier,
                 display_name=payload.display_name,
@@ -276,7 +288,7 @@ class RegistryService:
         with self._session() as session:
             node = self._node(session, identifier)
             now = self.clock.now_utc()
-            if not node.enabled:
+            if not node.enabled or node.connection_ref is None:
                 return
             issue = self._configuration_issue(node)
             if (
@@ -403,6 +415,7 @@ class RegistryService:
             ).all()
             indexed = {rule.folder_id: rule for rule in rules}
             now = self.clock.now_utc()
+            access = agents.capabilities(session, node)
             items = [
                 folder_dto(
                     row,
@@ -411,6 +424,7 @@ class RegistryService:
                     self.desired_state,
                     now,
                     self.settings.stale_after_seconds,
+                    access.get(row.syncthing_folder_id),
                 )
                 for row in rows
             ]

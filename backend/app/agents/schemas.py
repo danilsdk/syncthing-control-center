@@ -32,10 +32,13 @@ class AgentInvitation(DTO):
 
 class AgentApproval(DTO):
     fingerprint: Fingerprint
+    node_id: UUID | None = None
 
 
 class AgentStatus(AgentPolicy):
     agent_id: UUID
+    node_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    requires_node_selection: bool = Field(default=False, exclude_if=lambda value: not value)
     display_name: DisplayName
     device_id: DeviceId
     status: Literal["invited", "pending", "expired", "offline", "online", "revoked"]
