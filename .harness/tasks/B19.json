@@ -1,0 +1,32 @@
+{
+  "id": "B19",
+  "role": "B",
+  "title": "Провести пользователя от запуска установщика до работающей панели",
+  "branch": "codex/b19-setup-wizard",
+  "depends_on": [
+    "A22",
+    "B17"
+  ],
+  "allow": [
+    "frontend/src/App.tsx",
+    "frontend/src/provider.ts",
+    "frontend/src/provider.test.ts",
+    "frontend/src/types.ts",
+    "frontend/src/mock.ts",
+    "frontend/src/setup/**",
+    "frontend/src/navigation.tsx",
+    "frontend/src/main.tsx",
+    "frontend/src/styles.css",
+    "frontend/e2e/setup.spec.ts",
+    "tests/e2e/ui/setup/**",
+    "docs/design/b/setup-wizard.md",
+    "docs/agent-log/b/B19.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b19",
+  "acceptance": [
+    "Показывать реальные этапы из A22, текущую операцию, причину остановки и кнопку повтора. Мастер работает с клавиатуры и без внешних ресурсов.",
+    "Владелец создаётся в панели. После обновления страницы и повторного запуска уже выполненные шаги пропускаются. Регистрация второго компьютера не запрашивает создание нового администратора.",
+    "Успешная установка открывает обзор и следующее доступное действие. Для пути без VPS нет полей сервера, портов, API-ключа, JSON и сертификатов. Если требуется запрос ОС, объяснить зачем."
+  ]
+}

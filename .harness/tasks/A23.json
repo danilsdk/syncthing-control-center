@@ -1,0 +1,45 @@
+{
+  "id": "A23",
+  "role": "A",
+  "title": "Создавать узел и его папки при подтверждении службы",
+  "branch": "codex/a23-agent-registry",
+  "depends_on": [
+    "A18",
+    "A19",
+    "A12",
+    "A28"
+  ],
+  "allow": [
+    "backend/app/api/agents.py",
+    "backend/app/agents/**",
+    "agent/**",
+    "tests/contract/agent/**",
+    "backend/app/models/entities.py",
+    "backend/app/models/__init__.py",
+    "docs/design/a/data-model.md",
+    "backend/app/contracts/dto.py",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "tests/contract/shared/test_dto.py",
+    "backend/app/registry/**",
+    "backend/app/topology/**",
+    "backend/app/api/nodes.py",
+    "backend/app/api/folders.py",
+    "backend/app/api/topology.py",
+    "backend/app/contracts/interfaces.py",
+    "backend/app/collection/observations.py",
+    "backend/migrations/versions/a230_agent_registry.py",
+    "tests/integration/registry/**",
+    "tests/integration/topology/**",
+    "docs/design/a/agent-registry.md",
+    "docs/agent-log/a/A23.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a23",
+  "acceptance": [
+    "На чистой базе с пустыми connections и file_targets две службы дают два устройства с копиями разрешённых папок. Управляющий API Syncthing остаётся локальным.",
+    "Существующий управляемый узел связывается по подтверждённой идентичности. Повторный опрос, отзыв и повторное подключение не дублируют историю. При неоднозначности связь требует подтверждения.",
+    "У каждой копии собственный UUID. Совпадения названия или Folder ID недостаточно для объединения разных групп. Полномочия службы и локальные разрешения пересекаются.",
+    "Панель и исполнитель получают актуальность, возможности и единственный путь выполнения команды. Подключение устройства не включает файловый доступ или право записи автоматически."
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "id": "A29",
+  "role": "A",
+  "title": "Настраивать общую папку на обеих сторонах из SCC",
+  "branch": "codex/a29-folder-provisioning",
+  "depends_on": [
+    "A23",
+    "A27",
+    "A28"
+  ],
+  "allow": [
+    "backend/app/api/agents.py",
+    "backend/app/agents/**",
+    "agent/**",
+    "tests/contract/agent/**",
+    "backend/app/models/entities.py",
+    "backend/app/models/__init__.py",
+    "docs/design/a/data-model.md",
+    "backend/app/contracts/dto.py",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "tests/contract/shared/test_dto.py",
+    "backend/app/main.py",
+    "backend/app/config.py",
+    "backend/app/syncthing_adapter/**",
+    "backend/app/contracts/interfaces.py",
+    "backend/app/provisioning/**",
+    "backend/app/api/provisioning.py",
+    "backend/app/topology/**",
+    "backend/migrations/versions/a290_provisioning.py",
+    "tests/integration/provisioning/**",
+    "tests/contract/syncthing_adapter/**",
+    "docs/design/a/folder-provisioning.md",
+    "docs/agent-log/a/A29.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a29",
+  "acceptance": [
+    "До применения вернуть план изменений, фактических участников, режимы, занятые пути и конфликты. Явное согласие владельца относится к конкретным папкам и устройствам. При изменении состава запросить новый просмотр.",
+    "На чистой паре после согласия SCC настраивает взаимную связь и общий Folder ID без ручного подтверждения в GUI Syncthing. Для существующей группы сохраняются чужие связи, исключения и версии.",
+    "Применение повторяемо. После частичного отказа видны завершённые шаги и безопасное продолжение. Проверять итоговую конфигурацию обоих узлов повторным чтением, не считать один HTTP-ответ успехом.",
+    "Отказ или исключение из управления SCC не удаляет файлы. Отключённый ранее настроенный VPS не считается подтверждённо отсоединённым. Отдельная локальная группа создаётся независимо."
+  ]
+}

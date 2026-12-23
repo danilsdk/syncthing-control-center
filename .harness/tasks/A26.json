@@ -1,0 +1,39 @@
+{
+  "id": "A26",
+  "role": "A",
+  "title": "Обновлять, восстанавливать и переносить центр из панели",
+  "branch": "codex/a26-local-maintenance",
+  "depends_on": [
+    "A22",
+    "A23",
+    "A25",
+    "A27"
+  ],
+  "allow": [
+    "deploy/installer/**",
+    "deploy/agent/**",
+    "backend/app/maintenance/**",
+    "backend/app/api/maintenance.py",
+    "backend/app/bootstrap/**",
+    "agent/maintenance/**",
+    "backend/app/main.py",
+    "backend/app/config.py",
+    "backend/app/contracts/dto.py",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "tests/contract/shared/test_dto.py",
+    "scripts/build_installer.py",
+    "tests/integration/maintenance/**",
+    "tests/unit/maintenance/**",
+    "docs/design/a/local-maintenance.md",
+    "docs/agent-log/a/A26.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a26",
+  "acceptance": [
+    "API сообщает состояние и версии центра, БД, служб и совместимость. Применяется только проверенный пакет. Для обнаруженного внешнего Syncthing сохраняется выбор владельца.",
+    "До миграции формируется контрольная копия. Сбой обновления не оставляет два исполнителя или наполовину обновлённую БД. Возврат к рабочей версии и проверка готовности доступны из локального мастера.",
+    "Перенос на чистый компьютер сохраняет историю, правила и UUID. Если доверие надо подтвердить повторно, мастер делает это явно. Отключённый прежний VPS не считается отсоединённым. При переносе запрещено параллельное исполнение правил на старом и новом центре.",
+    "Отличать резервную копию настроек и истории от пользовательских файлов. Удаление SCC сохраняет папки, сторонний Syncthing и его настройки. Реализовать явные пределы хранения служебных копий."
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "id": "A24",
+  "role": "A",
+  "title": "Находить новые версии из Проводника и Finder без серверной папки",
+  "branch": "codex/a24-local-inventory",
+  "depends_on": [
+    "A23",
+    "A19",
+    "A16"
+  ],
+  "allow": [
+    "backend/app/api/agents.py",
+    "backend/app/agents/**",
+    "agent/**",
+    "tests/contract/agent/**",
+    "backend/app/contracts/dto.py",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "tests/contract/shared/test_dto.py",
+    "backend/app/models/entities.py",
+    "backend/app/models/__init__.py",
+    "docs/design/a/data-model.md",
+    "backend/app/api/deliveries.py",
+    "backend/app/delivery/**",
+    "backend/app/main.py",
+    "backend/migrations/versions/a240_local_inventory.py",
+    "tests/integration/direct_files/**",
+    "tests/integration/delivery/**",
+    "tests/unit/direct_files/**",
+    "tests/unit/delivery/**",
+    "docs/design/a/local-inventory.md",
+    "docs/agent-log/a/A24.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a24",
+  "acceptance": [
+    "При пустом file_targets служба обнаруживает стабильный файл в разрешённой папке и передаёт метаданные версии. Входящий порт браузера нужен только для веб-операций. Содержимое не передаётся центру.",
+    "События дополняются периодическим обходом, ограниченной локальной очередью и сверкой при запуске. Пропущенные события, повтор и веб-загрузка той же публикации не создают ложных дублей.",
+    "Замена тем же размером закрывает прежнюю версию. Новые байты не наследуют её подтверждения. Частичная запись, неоднозначное переименование, удаление и конфликт состояния имеют явный результат.",
+    "После сна центра восстанавливается актуальная история с честным временем наблюдения. При отзыве прав обработка прекращается. Состояние неизвестно, если нужного доказательства нет."
+  ]
+}

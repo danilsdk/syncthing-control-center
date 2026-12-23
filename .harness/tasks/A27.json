@@ -1,0 +1,35 @@
+{
+  "id": "A27",
+  "role": "A",
+  "title": "Автоматически подготовить Syncthing или подключить существующий экземпляр",
+  "branch": "codex/a27-local-syncthing",
+  "depends_on": [
+    "A22",
+    "A18"
+  ],
+  "allow": [
+    "deploy/installer/**",
+    "deploy/agent/**",
+    "deploy/syncthing/release.json",
+    "agent/**",
+    "backend/app/syncthing_adapter/**",
+    "backend/app/bootstrap/**",
+    "backend/app/api/bootstrap.py",
+    "backend/app/contracts/dto.py",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "tests/contract/shared/test_dto.py",
+    "tests/integration/installer/**",
+    "tests/contract/syncthing_adapter/**",
+    "tests/unit/agent/**",
+    "docs/design/a/local-syncthing.md",
+    "docs/agent-log/a/A27.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a27",
+  "acceptance": [
+    "Поддерживаемый экземпляр текущего пользователя определяется локально, связывается через адаптер после согласия. Ключ остаётся на устройстве. Несколько экземпляров и недоступный профиль требуют осознанного выбора.",
+    "Если Syncthing отсутствует, установщик разворачивает проверенную комплектную версию. Повторный запуск сохраняет Device ID, папки, участников и настройки. Дубли процессов исключены.",
+    "Панель получает статус готовности, доступные возможности и действия для восстановления. Отказ доступа и несовместимая версия не приводят к перезаписи чужой конфигурации. Удаление SCC сохраняет существующую установку."
+  ]
+}
