@@ -100,10 +100,14 @@ def test_local_service_identity_before_version_and_no_credentials_on_health():
             assert not client.check_local_version("v2.1.8")
         finally:
             client.close()
-        assert calls[2:] == [
-            ("GET", "/rest/noauth/health", None, None),
-            ("GET", "/rest/system/version", KEY, None),
-        ] * 2
+        assert (
+            calls[2:]
+            == [
+                ("GET", "/rest/noauth/health", None, None),
+                ("GET", "/rest/system/version", KEY, None),
+            ]
+            * 2
+        )
 
 
 def connection(port):
