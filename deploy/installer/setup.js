@@ -1,0 +1,105 @@
+'use strict'
+const byId = id => document.getElementById(id)
+const key = location.hash.slice(1) || sessionStorage.getItem('scc-setup')
+history.replaceState(null, '', location.pathname)
+if (key) sessionStorage.setItem('scc-setup', key)
+const descriptions = {
+  choose: ['Как использовать этот компьютер?', 'Выберите роль. Центр нужен только на одном компьютере.'],
+  starting: ['Подготавливаем установку'],
+  database: ['Запускаем локальную базу'],
+  migrations: ['Подготавливаем хранилище настроек'],
+  worker: ['Запускаем расписания'],
+  api: ['Проверяем панель'],
+  owner: ['Создайте владельца', 'Эта учётная запись нужна для управления центром. Сохраните пароль в надёжном месте.'],
+  ready: ['Центр работает', 'Можно закрыть эту вкладку. Для управления запуском снова откройте SCC на компьютере.'],
+  agent: ['Проверяем локальную службу'],
+  invitation: ['Нужен профиль устройства', 'Профиль службы SCC не найден. В этой версии можно запустить ранее подключённую службу или выбрать роль центра.'],
+  device: ['Служба запущена', 'Связь с центром и время последнего обмена можно проверить на основном компьютере.'],
+  failed: ['Запуск приостановлен'],
+  stopped: ['SCC завершает работу', 'Закройте вкладку. При следующем запуске ваши настройки сохранятся.'],
+}
+const advice = {
+  database: 'Проверьте свободное место и права записи в профиль пользователя.',
+  migrations: 'Не удалось подготовить базу. Сохраните профиль и проверьте версию сборки.',
+  worker: 'Проверьте, что предыдущий запуск SCC завершён.',
+  agent: 'Проверьте доступность профиля локальной службы.',
+}
+let timer, busy = false
+async function request(action, body) {
+  const response = await fetch(action, {
+    method: action === 'state' ? 'GET' : 'POST',
+    headers: {'X-SCC-Setup': key || '', 'Content-Type': 'application/json'},
+    body: body && JSON.stringify(body),
+  })
+  if (!response.ok) {
+    if (response.status === 403) throw Error('Откройте SCC заново с этого компьютера.')
+    if (response.status === 422) throw Error('Проверьте имя и пароль. Используйте латинские буквы и цифры в имени.')
+    throw Error('Не удалось выполнить действие. Проверьте состояние установки.')
+  }
+  if (action === 'state') return response.json()
+}
+function render({stage, actions, failure, progress, startup}) {
+  const [title, detail] = descriptions[stage]
+  byId('title').textContent = title
+  byId('detail').textContent = failure ? advice[failure] || 'Повторите запуск SCC.' : detail || 'Это может занять несколько минут.'
+  byId('choices').hidden = stage !== 'choose'
+  byId('owner').hidden = stage !== 'owner'
+  byId('open').hidden = stage !== 'ready'
+  byId('startup').hidden = startup == null || !['ready', 'device'].includes(stage)
+  byId('auto').checked = Boolean(startup)
+  document.querySelectorAll('[data-action]').forEach(button => {
+    button.hidden = !actions.includes(button.dataset.action)
+  })
+  byId('progress').value = progress
+  const working = actions.length === 1 && actions[0] === 'stop'
+  byId('progress').hidden = !working
+  clearTimeout(timer)
+  if (working || stage === 'device' || stage === 'ready') {
+    timer = setTimeout(refresh, working ? 550 : 5000)
+  }
+}
+function warn(error) {
+  byId('notice').textContent = error instanceof TypeError ?
+    'Связь с SCC прервана. Откройте приложение заново.' : error.message
+}
+async function refresh() {
+  try { render(await request('state')) } catch (error) { warn(error) }
+}
+async function act(action, data) {
+  if (busy) return
+  busy = true
+  clearTimeout(timer)
+  document.querySelectorAll('button,input').forEach(el => { el.disabled = true })
+  byId('notice').textContent = ''
+  try {
+    await request(action, data)
+    if (action === 'stop') {
+      sessionStorage.removeItem('scc-setup')
+      render({stage: 'stopped', actions: [], progress: 0})
+      return
+    }
+    if (action === 'owner') {
+      byId('password').value = ''
+      const signIn = await fetch('/api/auth/login', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
+      })
+      if (signIn.ok) { location.replace('/'); return }
+    }
+    await refresh()
+  } catch (error) {
+    warn(error)
+    await refresh()
+  } finally {
+    busy = false
+    document.querySelectorAll('button,input').forEach(el => { el.disabled = false })
+  }
+}
+document.querySelectorAll('[data-action]').forEach(button => {
+  button.onclick = () => act(button.dataset.action)
+})
+byId('auto').onchange = e => act(e.target.checked ? 'enable' : 'disable')
+byId('owner').onsubmit = e => {
+  e.preventDefault()
+  act('owner', {login: byId('login').value.trim().toLowerCase(), password: byId('password').value})
+}
+refresh()

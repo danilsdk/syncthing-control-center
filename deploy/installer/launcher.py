@@ -1,0 +1,210 @@
+"""Entry point executed with the packaged interpreter and -I -B -S."""
+
+import argparse
+import asyncio
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import webbrowser
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path[:0] = [str(ROOT), str(ROOT / "library")]
+for name in list(os.environ):
+    if name.startswith(("SCC_", "PG", "PYTHON", "UVICORN_")):
+        del os.environ[name]
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w")
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w")
+
+from local_stack import (  # noqa: E402
+    HIDDEN,
+    LOOPBACK,
+    Cluster,
+    LocalWorker,
+    exclusive,
+    local_socket,
+    migrate,
+    pg,
+    private_home,
+    write_private,
+)
+from panel import serve  # noqa: E402
+
+
+def check():
+    from importlib.metadata import version
+
+    from app.main import create_app
+
+    from agent.__main__ import main as agent_main
+
+    if sys.version_info[:2] != (3, 12) or not (ROOT / "ui/index.html").is_file():
+        raise RuntimeError("Missing supported Python or UI")
+    if not callable(agent_main) or not create_app().routes:
+        raise RuntimeError("Incomplete application")
+    versions = {k: version(k) for k in ("syncthing-control-center", "psycopg", "uvicorn")}
+    versions["python"] = sys.version.split()[0]
+    for binary in ("postgres", "initdb", "pg_ctl"):
+        versions[binary] = subprocess.check_output(
+            [pg(binary), "--version"],
+            text=True,
+            timeout=10,
+            creationflags=HIDDEN,
+        ).strip()
+    print(json.dumps(versions))
+
+
+class Installation:
+    def __init__(self, home, origin, isolated):
+        self.home = home
+        self.isolated = isolated
+        self.origin = origin
+        self.token = secrets.token_urlsafe(32)
+        self.cluster = Cluster(home)
+        self.worker = None
+        self.db = None
+        self.api = None
+        self.agent = None
+        self.task = None
+        self.role_file = home / "role"
+        self.role = self.role_file.read_text("ascii") if self.role_file.exists() else None
+        if self.role not in (None, "center", "device"):
+            raise ValueError("Invalid SCC profile")
+        self.stage = "choose"
+        self.failure = None
+
+    def close(self):
+        if self.agent and self.agent.poll() is None:
+            self.agent.terminate()
+            self.agent.wait(timeout=15)
+        if self.worker:
+            self.worker.close()
+        if self.db:
+            self.db.close()
+        self.api = self.db = self.agent = self.worker = None
+        self.cluster.stop()
+
+    def start_agent(self):
+        from agent.profile import default_home, load_profile
+
+        self.stage = "agent"
+        home = self.home / "agent" if self.isolated else default_home()
+        if not (home / "profile.json").is_file():
+            self.stage = "invitation"
+            return
+        load_profile(home / "profile.json")
+        self.agent = subprocess.Popen(
+            [sys.executable, "-I", "-B", "-S", ROOT / "launcher.py", "--agent", home],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=HIDDEN,
+        )
+        self.stage = "device"
+
+    def start_center(self):
+        from app.main import create_app
+        from app.registry.admin import AdminStore
+        from fastapi.staticfiles import StaticFiles
+
+        self.stage = "database"
+        settings = self.cluster.start(self.origin)
+        self.stage = "migrations"
+        self.db = migrate(settings)
+        self.stage = "worker"
+        self.worker = LocalWorker()
+        self.worker.start(settings)
+        self.stage = "api"
+        api = create_app(settings, self.db)
+        api.mount("/", StaticFiles(directory=ROOT / "ui", html=True))
+        self.api = api
+        self.stage = "owner" if AdminStore(self.db).administrator() is None else "ready"
+
+    def prepare(self):
+        try:
+            self.close()
+            if self.role == "center":
+                self.start_center()
+            elif self.role == "device":
+                self.start_agent()
+            else:
+                raise ValueError("Invalid role")
+        except Exception:
+            self.failure = self.stage
+            self.stage = "failed"
+
+    def start(self, role):
+        if self.task and not self.task.done():
+            return
+        if role not in ("center", "device") or (self.role and self.role != role):
+            raise ValueError("Invalid role")
+        if not self.role:
+            write_private(self.role_file, role.encode("ascii"))
+            self.role = role
+        self.stage = "starting"
+        self.failure = None
+        self.task = asyncio.create_task(asyncio.to_thread(self.prepare))
+
+    def observe(self):
+        if self.stage in {"owner", "ready"} and not self.worker.thread.is_alive():
+            self.stage, self.failure = "failed", "worker"
+        if self.stage == "device" and self.agent.poll() is not None:
+            self.stage, self.failure = "failed", "agent"
+
+    @asynccontextmanager
+    async def lifespan(self, app):
+        if self.role:
+            self.start(self.role)
+        try:
+            yield
+        finally:
+            if self.task:
+                await self.task
+            self.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--background", action="store_true")
+    parser.add_argument("--isolated-profile", type=Path)
+    parser.add_argument("--agent", type=Path)
+    args = parser.parse_args()
+    if args.check:
+        check()
+        return
+    if args.agent:
+        from agent.__main__ import main as agent_main
+
+        sys.argv = ["agent", "--home", str(args.agent), "run"]
+        raise SystemExit(agent_main())
+
+    home = (args.isolated_profile or private_home()).resolve()
+    home.mkdir(mode=0o777 if os.name == "nt" else 0o700, parents=True, exist_ok=True)
+    session = home / "session"
+    with exclusive(home) as acquired:
+        if not acquired:
+            if session.is_file() and not args.background:
+                url = session.read_text("ascii")
+                if re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/setup/#[\w-]{43}", url):
+                    webbrowser.open(url)
+            return
+        with local_socket() as sock:
+            origin = f"http://{LOOPBACK}:{sock.getsockname()[1]}"
+            state = Installation(home, origin, args.isolated_profile is not None)
+            url = origin + "/setup/#" + state.token
+            write_private(session, url.encode("ascii"))
+            try:
+                serve(state, sock, None if args.background else url)
+            finally:
+                session.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()

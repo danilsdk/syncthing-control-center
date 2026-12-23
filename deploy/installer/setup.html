@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Настройка · Syncthing Control Center</title>
+  <link rel="stylesheet" href="setup.css">
+  <script defer src="setup.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <i aria-hidden="true" class="emblem"></i>
+    Syncthing Control Center
+  </header>
+  <section>
+    <span class="overline">Локальная установка</span>
+    <h1 id="title" aria-live="polite">Запускаем SCC</h1>
+    <p id="detail"></p>
+    <progress id="progress" max="100" aria-label="Подготовка компонентов"></progress>
+    <div id="choices" hidden>
+      <button data-action="center"><b>Этот компьютер — центр</b><span>Создать панель управления устройствами, папками и расписаниями.</span></button>
+      <button data-action="device"><b>Подключиться к центру</b><span>Запустить службу на компьютере с уже настроенным профилем SCC.</span></button>
+    </div>
+    <form id="owner" hidden>
+      <label>Имя для входа<input id="login" required pattern="[a-zA-Z0-9._\-]{1,64}" maxlength="64" value="admin" autocomplete="username"></label>
+      <label>Пароль<input id="password" type="password" minlength="15" maxlength="1024" autocomplete="new-password" required aria-describedby="hint"></label>
+      <small id="hint">Минимум 15 символов. Можно использовать фразу.</small>
+      <button type="submit">Создать и открыть панель</button>
+    </form>
+    <div id="actions">
+      <a href="/" id="open" hidden>Открыть панель</a>
+      <button data-action="retry" hidden>Повторить</button>
+      <button data-action="back" class="link" hidden>Выбрать другую роль</button>
+    </div>
+    <p role="alert" id="notice"></p>
+    <label id="startup" hidden><input type="checkbox" id="auto"> Запускать SCC при входе в систему</label>
+  </section>
+  <footer><span>Данные хранятся на этом компьютере</span><button data-action="stop" class="link" hidden>Остановить SCC</button></footer>
+</main>
+</body>
+</html>
