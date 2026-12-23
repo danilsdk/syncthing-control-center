@@ -1,0 +1,170 @@
+"""Exercise the unpacked distribution with disposable profiles and real PostgreSQL."""
+
+import argparse
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import ProxyHandler, Request, build_opener
+
+HOST = "127.0.0.1"
+HTTP = build_opener(ProxyHandler({}))
+
+
+def wait_for(probe, process):
+    deadline = time.monotonic() + 100
+    while time.monotonic() < deadline and process.poll() is None:
+        try:
+            if result := probe():
+                return result
+        except (URLError, ConnectionError, FileNotFoundError):
+            pass
+        time.sleep(0.1)
+    raise RuntimeError(f"SCC did not reach expected state, exit={process.poll()}")
+
+
+class Session:
+    def __init__(self, path):
+        self.origin, self.key = path.read_text("ascii").split("/setup/#")
+
+    def call(self, endpoint="state", *, body=None, key=None, origin=None, expected=200):
+        path = endpoint if endpoint.startswith("/") else "/setup/" + endpoint
+        headers = {
+            "X-SCC-Setup": self.key if key is None else key,
+            "Origin": origin or self.origin,
+            "Content-Type": "application/json",
+        }
+        data = json.dumps(body).encode() if body is not None else None
+        try:
+            response = HTTP.open(
+                Request(self.origin + path, data=data, headers=headers), timeout=12
+            )
+        except HTTPError as error:
+            response = error
+        with response:
+            assert response.code == expected, (endpoint, response.code)
+            return response.read()
+
+    def stage(self, wanted):
+        state = json.loads(self.call())
+        if state["stage"] == "failed":
+            raise RuntimeError(f"Failed at {state['failure']}")
+        return state["stage"] == wanted
+
+    def change(self, action):
+        self.call(action, body={}, expected=204)
+
+
+@contextmanager
+def run(package, profile):
+    python = package / ("python/pythonw.exe" if os.name == "nt" else "python/bin/python3.12")
+    command = [
+        python,
+        "-I",
+        "-B",
+        "-S",
+        package / "launcher.py",
+        "--isolated-profile",
+        profile,
+        "--background",
+    ]
+    env = dict(os.environ, SCC_DATABASE_URL="invalid", PYTHONPATH="", PATH=os.defpath)
+    session = profile / "session"
+    with subprocess.Popen(command, env=env, cwd=profile.parent) as process:
+        client = None
+        try:
+
+            def connect():
+                current = Session(session)
+                current.call()
+                return current
+
+            client = wait_for(connect, process)
+            subprocess.run(command, env=env, cwd=profile.parent, timeout=15, check=True)
+            assert Session(session).origin == client.origin
+            yield client, process
+        finally:
+            try:
+                if client:
+                    client.change("stop")
+                process.wait(timeout=45 if client else 2)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=10)
+        assert process.returncode == 0
+        assert not session.exists()
+        assert not (profile / "database/postmaster.pid").exists()
+
+
+def check(package, work, browser=False):
+    manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
+    for name, expected in manifest["files"].items():
+        with (package / name).open("rb") as file:
+            assert hashlib.file_digest(file, "sha256").hexdigest() == expected, name
+    print("Contents OK", manifest["versions"], flush=True)
+    profile = work / "центр 1"
+    with run(package, profile) as (client, proc):
+        assert client.stage("choose")
+        client.call(key="", expected=403)
+        client.call("center", body={}, origin="http://localhost.invalid", expected=403)
+        client.call("/api/auth/me", expected=503)
+        client.change("center")
+        wait_for(lambda: client.stage("owner"), proc)
+        client.call("owner", body={"login": "admin", "password": "short"}, expected=422)
+        assert client.stage("owner")
+        old_port = int(client.origin.rsplit(":", 1)[1])
+    print("Migration, protected setup and interruption before owner OK", flush=True)
+    credentials = {"login": "owner", "password": secrets.token_urlsafe(27)}
+    with socket.socket() as busy:
+        busy.bind((HOST, old_port))
+        busy.listen()
+        with run(package, profile) as (client, proc):
+            wait_for(lambda: client.stage("owner"), proc)
+            assert client.origin != f"http://{HOST}:{old_port}"
+            client.call("owner", body=credentials)
+            assert client.stage("ready")
+            client.call("owner", body=credentials, expected=409)
+            client.call("/health/ready")
+            assert b'id="root"' in client.call("/")
+            client.call("/api/auth/login", body=credentials)
+    with run(package, profile) as (client, proc):
+        wait_for(lambda: client.stage("ready"), proc)
+        client.call("/api/auth/login", body=credentials)
+        client.call("owner", body=credentials, expected=409)
+    print("Busy port, one owner, API login, profile reuse and shutdown OK", flush=True)
+    with run(package, work / "device") as (client, proc):
+        client.change("device")
+        wait_for(lambda: client.stage("invitation"), proc)
+        assert not (work / "device/database").exists()
+        client.change("back")
+        assert client.stage("choose")
+    print("Unpaired device did not create a second center", flush=True)
+    if browser:
+        with run(package, work / "panel"):
+            subprocess.run(
+                ["node", Path(__file__).with_name("check_panel.cjs"), work / "panel/session"],
+                check=True,
+                timeout=160,
+            )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--browser", action="store_true")
+    args = parser.parse_args()
+    work = Path(tempfile.gettempdir()) / ("scc-check-" + secrets.token_hex(8))
+    work.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+    try:
+        check(args.package.resolve(), work, args.browser)
+    finally:
+        shutil.rmtree(work)
