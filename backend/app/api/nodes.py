@@ -3,15 +3,14 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Request
 
 from app.api.auth import CSRF_PARAMETER, ORIGIN_PARAMETER
+from app.api.dependencies import Limit, Offset
 from app.contracts import dto
 from app.registry.service import RegistryService
 
 router = APIRouter()
-Limit = Annotated[int, Query(ge=1, le=100)]
-Offset = Annotated[int, Query(ge=0)]
 
 
 def get_registry(request: Request) -> RegistryService:

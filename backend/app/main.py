@@ -1,27 +1,44 @@
-"""Application factory and public health routes; no scheduler is started here."""
+"""Application composition, optional delivery polling and public health routes."""
 
 import argparse
+import asyncio
 import logging
 import sys
 from collections.abc import AsyncIterator, Sequence
 from contextlib import ExitStack, asynccontextmanager
+from threading import BoundedSemaphore, Event
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import __version__
+from app.api.access import management as access_management_router
+from app.api.access import router as access_router
+from app.api.agents import device as device_agent_router
+from app.api.agents import management as device_agent_management
 from app.api.analytics import router as analytics_router
-from app.api.auth import PrivateApiHeadersMiddleware, protected_router, public_router, require_admin
+from app.api.auth import (
+    PrivateApiHeadersMiddleware,
+    protected_router,
+    public_router,
+    require_admin,
+    require_user,
+)
+from app.api.deliveries import router as deliveries_router
 from app.api.events import router as events_router
 from app.api.executions import router as executions_router
+from app.api.files import router as files_router
 from app.api.folders import router as folders_router
 from app.api.nodes import router as nodes_router
+from app.api.notifications import router as notifications_router
 from app.api.rules import router as rules_router
+from app.api.topology import router as topology_router
 from app.config import Settings
 from app.contracts.dto import Error, RuleFields
 from app.contracts.errors import AppError
@@ -30,8 +47,11 @@ from app.contracts.locks import AdvisoryLocks, LockBusy, LockLost
 from app.contracts.types import mask_to_days, time_to_hhmm
 from app.contracts.worker import WorkerContext, WorkerRuntime
 from app.db import Database, DatabaseNotReady
+from app.delivery.tracker import DeliveryTracker
+from app.file_gateway.service import FileGateway
 from app.registry.admin import AdminStore
 from app.registry.authentication import AdministratorAuth
+from app.registry.permissions import folder_operators_enabled
 from app.registry.resolver import NodeResolver
 from app.registry.service import RegistryService
 from app.scheduling.engine import calculate_desired_paused
@@ -143,17 +163,34 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        stop = Event()
+        task = None
+        if configuration.file_targets and db.engine is not None and factory is not None:
+            tracker = DeliveryTracker(configuration, db, current_clock, factory)
+            task = asyncio.create_task(asyncio.to_thread(tracker.run, stop))
         try:
             yield
         finally:
-            if _close_resources(db, factory):
-                raise RuntimeError("Application resources could not be closed") from None
+            try:
+                if task is not None:
+                    stop.set()
+                    await task
+            finally:
+                if _close_resources(db, factory):
+                    raise RuntimeError("Application resources could not be closed") from None
 
     app = FastAPI(title="Syncthing Control Center", version=__version__, lifespan=lifespan)
     app.state.settings = configuration
     app.state.database = db
     app.state.clock = current_clock
     app.state.adapters = factory
+    app.state.demo_files_enabled = any(
+        isinstance(route, APIRoute)
+        and route.path == "/demo-files/target"
+        and "GET" in route.methods
+        for router in routers
+        for route in router.routes
+    )
     app.state.registry = (
         registry
         if registry is not None
@@ -168,7 +205,12 @@ def create_app(
     app.state.auth = (
         auth
         if auth is not None
-        else AdministratorAuth(configuration, AdminStore(db), app.state.clock)
+        else AdministratorAuth(
+            configuration,
+            AdminStore(db),
+            current_clock,
+            operators_enabled=folder_operators_enabled(),
+        )
     )
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(PrivateApiHeadersMiddleware)
@@ -250,9 +292,20 @@ def create_app(
         return {"status": "ok"}
 
     protected = APIRouter(prefix="/api", dependencies=[Depends(require_admin)])
-    protected.include_router(protected_router)
+    scoped = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
+    scoped.include_router(protected_router)
+    scoped.include_router(access_router)
+    scoped.include_router(notifications_router)
+    protected.include_router(access_management_router)
+    protected.include_router(device_agent_management)
     protected.include_router(nodes_router)
     protected.include_router(folders_router)
+    protected.include_router(topology_router)
+    if configuration.file_targets:
+        app.state.file_gateway = FileGateway(configuration, db, current_clock)
+        app.state.operator_file_slots = BoundedSemaphore(max(1, configuration.db_pool_size // 2))
+        scoped.include_router(files_router)
+        scoped.include_router(deliveries_router)
     # Explicit routers remain supported for existing module tests and consumers.
     defaults = (events_router, rules_router, executions_router, analytics_router)
     for router in defaults:
@@ -261,7 +314,9 @@ def create_app(
     for router in routers:
         protected.include_router(router)
     app.include_router(protected)
+    app.include_router(scoped)
     app.include_router(public_router)
+    app.include_router(device_agent_router)
     return app
 
 

@@ -7,6 +7,7 @@ const now = new Date().toISOString();
 const node = {
   id: nodeId,
   display_name: "Тестовый узел A",
+  allow_commands: true,
   enabled: true,
   api_status: "ok",
   is_stale: false,
@@ -139,6 +140,29 @@ async function backend(page: Page) {
           },
         ]),
       );
+    if (path === `/api/topology/nodes/${nodeId}/folders/${folderId}`)
+      return send({
+        node_id: nodeId,
+        folder_id: folderId,
+        syncthing_folder_id: folder.syncthing_folder_id,
+        label: folder.label,
+        participants: [{
+          ...folder,
+          relationship: "anchor",
+          folder_id: folderId,
+          display_name: node.display_name,
+          device_id: node.syncthing_device_id,
+          api_status: node.api_status,
+          is_stale: state.stale,
+          actual_paused: state.paused,
+          mode: "sendreceive",
+          topology_observed_at: now,
+          observation_age_seconds: 0,
+          runtime_error_code: null,
+          files_available: false,
+          allowed_actions: state.stale || state.rules.some((r) => r.enabled) ? [] : ["resume"],
+        }],
+      });
     if (path === "/api/rules" && method === "GET")
       return send(pageOf(state.rules));
     if (path.startsWith("/api/rules") && method !== "GET") {
@@ -368,6 +392,161 @@ test("resume remains pending until a separate GET confirms it", async ({
   ).toContainText("Подтверждено", {
     timeout: 8000,
   });
+});
+
+for (const navigateAway of [false, true]) {
+  const transition = navigateAway ? "navigation" : "refresh";
+  test(`manual override retries the same intent after ${transition}`, async ({ page }) => {
+    const state = await backend(page);
+    state.rules = [{ ...rule }];
+    const posted: Record<string, unknown>[] = [];
+    const confirmed = Promise.withResolvers<void>();
+    const current = "2026-10-29T10:00:00Z";
+    await page.clock.setFixedTime(new Date(current));
+    state.sessionNow = () => Date.parse(current);
+
+    await page.route("**/api/executions/manual", async (route) => {
+      const body = route.request().postDataJSON();
+      posted.push(body);
+      if (posted.length === 1) {
+        state.rules = [{ ...rule, version: 2 }];
+        return route.abort("connectionreset");
+      }
+      return route.fulfill({
+        status: 200,
+        json: {
+          ...execution, desired_paused: false, manual_mode: "override",
+          override_expires_at: body.expires_at,
+        },
+      });
+    });
+    await page.route("**/api/executions/" + execution.id, async (route) => {
+      await confirmed.promise;
+      await route.fulfill({
+        json: {
+          ...execution, desired_paused: false, status: "applied",
+          manual_mode: "override", override_expires_at: posted.at(-1)?.expires_at,
+          observed_paused: false, restart_required: false, verified_at: current,
+          completed_at: current,
+        },
+      });
+    });
+    await page.goto("/#/folders/" + folderId);
+    await page.getByText("Ручное управление этой копией").click();
+    await page.getByLabel("Цель для этой копии").selectOption("resume");
+    await page.getByLabel("Окончание исключения по местному времени").fill("2026-11-02T18:00");
+    const submit = page.getByRole("button", { name: "Отправить запрос", exact: true });
+    await submit.click();
+    await expect(page.getByRole("alert")).toContainText("Нет ответа сервера");
+    const updatedRules = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/api/rules",
+    );
+    await page.getByRole("button", { name: "Перечитать данные" }).click();
+    expect((await (await updatedRules).json()).items[0].version).toBe(2);
+    await expect(submit).toBeDisabled();
+    if (navigateAway) {
+      await page.getByRole("link", { name: "Правила", exact: true }).click();
+      await expect(page).toHaveURL(/#\/rules$/);
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp("/folders/" + folderId + "$"));
+    }
+    await page.getByRole("button", { name: "Повторить исходный запрос" }).click();
+    const result = page.getByRole("status", { name: "Результат команды" });
+    await expect(result).toContainText("Ожидает подтверждения");
+    expect(posted).toHaveLength(2);
+    expect(posted[0]).toEqual(posted[1]);
+    expect(posted[1]).toMatchObject({
+      folder_id: folderId, rule_id: ruleId, expected_version: 1,
+      desired_paused: false, mode: "override", expires_at: expect.stringMatching(/Z$/),
+    });
+    confirmed.resolve();
+    await expect(result).toContainText("Подтверждено");
+  });
+}
+
+test.describe("manual override during a local clock change", () => {
+  test.use({ timezoneId: "America/New_York" });
+
+  test("manual override rejects a skipped local minute", async ({ page }) => {
+    const state = await backend(page);
+    state.rules = [{ ...rule }];
+    const current = "2026-03-08T05:30:00Z";
+    await page.clock.setFixedTime(new Date(current));
+    state.sessionNow = () => Date.parse(current);
+    const posted: Record<string, unknown>[] = [];
+    await page.route("**/api/executions/manual", async (route) => {
+      const body = route.request().postDataJSON();
+      posted.push(body);
+      return route.fulfill({
+        status: 202,
+        json: {
+          ...execution,
+          desired_paused: body.desired_paused,
+          manual_mode: "override",
+          override_expires_at: body.expires_at,
+        },
+      });
+    });
+
+    await page.goto("/#/folders/" + folderId);
+    await page.getByText("Ручное управление этой копией").click();
+    const expiry = page.getByLabel("Окончание исключения по местному времени");
+    const submit = page.getByRole("button", { name: "Отправить запрос", exact: true });
+    await expiry.fill("2026-03-08T02:30");
+    await submit.click();
+    await expect(page.getByRole("alert")).toContainText("Этого местного времени нет");
+    expect(posted).toEqual([]);
+
+    await expiry.fill("2026-03-08T03:30");
+    await submit.click();
+    await expect.poll(() => posted.map((body) => body.expires_at)).toEqual([
+      "2026-03-08T07:30:00.000Z",
+    ]);
+  });
+
+  for (const [scenario, current, choice, expected] of [
+    ["the first occurrence", "2026-11-01T05:15:00Z", "Первое, до перевода часов", "2026-11-01T05:45:00.000Z"],
+    ["the second occurrence", "2026-11-01T05:15:00Z", "Второе, после перевода часов", "2026-11-01T06:45:00.000Z"],
+    ["the only future occurrence", "2026-11-01T06:15:00Z", null, "2026-11-01T06:45:00.000Z"],
+  ] as const) {
+    test(`manual override accepts ${scenario} of a repeated minute`, async ({ page }) => {
+      const state = await backend(page);
+      state.rules = [{ ...rule }];
+      await page.clock.setFixedTime(new Date(current));
+      state.sessionNow = () => Date.parse(current);
+      const posted: Record<string, unknown>[] = [];
+      await page.route("**/api/executions/manual", async (route) => {
+        const body = route.request().postDataJSON();
+        posted.push(body);
+        return route.fulfill({
+          status: 202,
+          json: {
+            ...execution,
+            desired_paused: body.desired_paused,
+            manual_mode: "override",
+            override_expires_at: body.expires_at,
+          },
+        });
+      });
+
+      await page.goto("/#/folders/" + folderId);
+      await page.getByText("Ручное управление этой копией").click();
+      await page.getByLabel("Окончание исключения по местному времени").fill("2026-11-01T01:45");
+      const occurrence = page.getByLabel("Время окончания в повторившийся час");
+      const submit = page.getByRole("button", { name: "Отправить запрос", exact: true });
+
+      if (choice) {
+        await submit.click();
+        expect(posted).toEqual([]);
+        await occurrence.selectOption({ label: choice });
+      } else {
+        await expect(occurrence).toHaveCount(0);
+      }
+
+      await submit.click();
+      await expect.poll(() => posted.map((body) => body.expires_at)).toEqual([expected]);
+    });
+  }
 });
 test("a new pause after navigation gets a new resume attempt", async ({
   page,

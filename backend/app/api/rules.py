@@ -8,8 +8,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import get_folder_locks, get_session
+from app.api.dependencies import get_clock, get_folder_locks, get_session
 from app.contracts.dto import Rule, RuleCreate, RulePage, RulePatch
+from app.contracts.interfaces import Clock
 from app.contracts.locks import AdvisoryLocks
 from app.scheduling.rules import (
     create_rule,
@@ -22,16 +23,20 @@ from app.scheduling.rules import (
 router = APIRouter(prefix="/rules", tags=["rules"])
 SessionDep = Annotated[Session, Depends(get_session)]
 LocksDep = Annotated[AdvisoryLocks, Depends(get_folder_locks)]
+ClockDep = Annotated[Clock, Depends(get_clock)]
 
 
 @router.get("", response_model=RulePage)
 def read_rules(
     session: SessionDep,
+    clock: ClockDep,
     folder_id: UUID | None = None,
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ) -> RulePage:
-    items, total = list_rules(session, folder_id=folder_id, limit=limit, offset=offset)
+    items, total = list_rules(
+        session, folder_id=folder_id, limit=limit, offset=offset, now=clock.now_utc()
+    )
     return RulePage(items=items, total=total, limit=limit, offset=offset)
 
 
@@ -41,8 +46,8 @@ def add_rule(data: RuleCreate, locks: LocksDep) -> Rule:
 
 
 @router.get("/{rule_id}", response_model=Rule)
-def read_rule(rule_id: UUID, session: SessionDep) -> Rule:
-    return get_rule(session, rule_id)
+def read_rule(rule_id: UUID, session: SessionDep, clock: ClockDep) -> Rule:
+    return get_rule(session, rule_id, clock.now_utc())
 
 
 @router.patch("/{rule_id}", response_model=Rule)

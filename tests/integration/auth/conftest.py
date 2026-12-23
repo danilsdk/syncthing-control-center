@@ -59,6 +59,14 @@ class MemoryStore:
             raise self.failure
         return self.current
 
+    def by_login(self, login):
+        account = self.administrator()
+        return account if account and account.login == login else None
+
+    def by_id(self, identifier):
+        account = self.administrator()
+        return account if account and account.id == identifier else None
+
     def mark_login(self, admin, now):
         if self.changed_during_login:
             self.current = replace(admin, is_active=False)

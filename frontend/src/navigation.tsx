@@ -14,6 +14,9 @@ export function useRoute() {
   const [, section, id, sub] = path.split("/");
   return { path, section, id, sub, search, query: new URLSearchParams(search) };
 }
+export function gatewayFilesPath(folderId: string) {
+  return "/files/" + encodeURIComponent(folderId);
+}
 export function navigate(
   path: string,
   options: { replace?: boolean; root?: boolean; focus?: string } = {},

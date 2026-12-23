@@ -1,0 +1,27 @@
+{
+  "id": "B18",
+  "role": "B",
+  "title": "Показать наблюдателю диагностику и журнал уведомлений его папок",
+  "branch": "codex/b18-delivery-alert-access",
+  "depends_on": ["B16", "A17"],
+  "allow": [
+    "backend/app/api/notifications.py",
+    "backend/app/analytics/alerts/service.py",
+    "frontend/src/access/OperatorWorkspace.tsx",
+    "frontend/src/alerts/DeliveryAlerts.tsx",
+    "frontend/src/provider.ts",
+    "frontend/e2e/access.spec.ts",
+    "tests/contract/shared/test_dto.py",
+    "tests/integration/analytics/test_alerts.py",
+    "docs/design/a/openapi.json",
+    "docs/design/b/delivery-alerts.md",
+    "docs/agent-log/b/B18.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b18",
+  "acceptance": [
+    "Наблюдатель с view_status видит причины задержек и собственный журнал для выданной копии на обзоре. Журнал доступен с выключенным webhook.",
+    "Проверка прав выполняется по UUID копии и текущему назначению. Чужая копия и запрос после отзыва права возвращают 404. Ответ не раскрывает чужой журнал, имена файлов и командные возможности.",
+    "На временном PostgreSQL и в Playwright проверяются две одноимённые копии, отключённый канал, отзыв доступа и сохранение административного ограничения правил и команд."
+  ]
+}

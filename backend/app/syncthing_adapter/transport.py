@@ -15,6 +15,10 @@ from app.contracts.interfaces import AdapterError, NodeConnection
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
+class WriteAborted(Exception):
+    """A caller's guard rejected the operation before any write was sent."""
+
+
 @dataclass(frozen=True)
 class Response:
     body: bytes = field(repr=False)
@@ -24,7 +28,13 @@ class Response:
 
 class Transport(Protocol):
     def request(
-        self, method: str, path: str, *, body: bytes | None = None, timeout: float = 5
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        timeout: float = 5,
+        can_write: Callable[[], bool] | None = None,
     ) -> Response: ...
     def close(self) -> None: ...
 
@@ -49,12 +59,20 @@ class HttpTransport:
                 abort()
 
     def request(
-        self, method: str, path: str, *, body: bytes | None = None, timeout: float = 5
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        timeout: float = 5,
+        can_write: Callable[[], bool] | None = None,
     ) -> Response:
         write = method == "PATCH"
         operation = "write" if write else "read"
         if method not in {"GET", "PATCH"} or not path.startswith("/rest/"):
             raise ValueError("Unsupported Syncthing transport operation")
+        if can_write is not None and not write:
+            raise ValueError("A write guard requires a PATCH")
         if not 0 < timeout <= 20:
             raise ValueError("Invalid Syncthing HTTP timeout")
         if self._origin.scheme == "https":
@@ -118,6 +136,8 @@ class HttpTransport:
                 if wire_socket is None:
                     raise OSError
                 wire_socket.settimeout(max(0.001, deadline - time.monotonic()))
+                if can_write is not None and not can_write():
+                    raise WriteAborted()
                 connection.request(
                     method,
                     path,

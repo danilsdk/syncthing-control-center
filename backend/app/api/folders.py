@@ -4,7 +4,8 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
-from app.api.nodes import Limit, Offset, Registry
+from app.api.dependencies import Limit, Offset
+from app.api.nodes import Registry
 from app.contracts import dto
 
 router = APIRouter()

@@ -1,4 +1,4 @@
-"""Run B2 recovery/API tests in a freshly owned, temporary PostgreSQL cluster."""
+"""Run execution tests in private PostgreSQL, optionally with two isolated Syncthing nodes."""
 
 import argparse
 import os
@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[3]
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", type=Path, required=True)
+    parser.add_argument("--live-manual", action="store_true")
     args = parser.parse_args()
     suffix = ".exe" if os.name == "nt" else ""
     initdb = args.bin_dir / f"initdb{suffix}"
@@ -92,21 +93,20 @@ def main() -> int:
             database="scc_a03_tests",
         ).render_as_string(hide_password=False)
         env["SCC_TEST_PRIVATE_CLUSTER"] = "a03-private-cluster"
-        run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-c",
-                "backend/pyproject.toml",
-                "tests/unit/reconciliation",
-                "tests/integration/executions",
-                "-q",
-                "-o",
-                f"cache_dir={directory / 'pytest-cache'}",
-            ],
-            timeout=180,
-        )
+        pytest = [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            "backend/pyproject.toml",
+            "-q",
+            "-o",
+            f"cache_dir={directory / 'pytest-cache'}",
+        ]
+        run(pytest + ["tests/unit/reconciliation", "tests/integration/executions"], timeout=180)
+        if args.live_manual:
+            env["SCC_TEST_LIVE_MANUAL"] = "1"
+            run(pytest + ["tests/integration/executions/live_manual.py"], timeout=180)
     finally:
         if (data / "postmaster.pid").exists():
             run([pg_ctl, "-D", data, "-w", "-t", "30", "-m", "fast", "stop"])

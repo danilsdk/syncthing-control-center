@@ -20,6 +20,8 @@ import {
   attemptPath,
 } from "./identity";
 import { Icon } from "./icons";
+import { ApiProvider } from "./provider";
+import { DeliveryAlerts } from "./alerts/DeliveryAlerts";
 import { eventName } from "./event-history";
 
 export function PaperFront() {
@@ -194,6 +196,11 @@ export function Overview({
               )}
             </div>
             <h2>{n?.display_name ?? "Нет подключённых узлов"}</h2>
+            {!n && ready && (
+              <PageLink to="/devices" className="text-link">
+                Подключить устройство <Icon name="arrow" />
+              </PageLink>
+            )}
             {n && (
               <div className="node-foot">
                 <span className="mono" title={n.syncthing_device_id ?? n.id}>
@@ -252,6 +259,15 @@ export function Overview({
           </section>
         </aside>
       </div>
+      {provider instanceof ApiProvider && folders.some((folder) => folder.present) && (
+        <section className="panel alert-panel">
+          <h2>Задержки доставки</h2>
+          {folders.filter((folder) => folder.present).map((folder) => (
+            <DeliveryAlerts key={folder.id} folder={folder} provider={provider}
+              revision={revision} onFailure={onFailure} onRefresh={onRefresh} />
+          ))}
+        </section>
+      )}
       <section className="log-a">
         <div className="log-head">
           <h2>

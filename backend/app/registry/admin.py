@@ -7,6 +7,7 @@ from uuid import UUID
 
 from sqlalchemy import select, text, update
 
+from app.contracts.dto import UserRole
 from app.db import Database
 from app.models import AppUser
 from app.registry.security import PasswordHasher
@@ -18,6 +19,7 @@ class AdminRecord:
     login: str
     password_hash: str = field(repr=False)
     is_active: bool = True
+    role: UserRole = "administrator"
 
 
 class BootstrapError(ValueError):
@@ -28,13 +30,21 @@ class AdminStore:
     def __init__(self, database: Database) -> None:
         self.database = database
 
-    def administrator(self) -> AdminRecord | None:
+    def _lookup(self, criterion) -> AdminRecord | None:
         with self.database.session() as session:
-            rows = session.scalars(select(AppUser).limit(2)).all()
-            if len(rows) != 1:
+            user = session.scalar(select(AppUser).where(criterion))
+            if user is None:
                 return None
-            user = rows[0]
-            return AdminRecord(user.id, user.login, user.password_hash, user.is_active)
+            return AdminRecord(user.id, user.login, user.password_hash, user.is_active, user.role)
+
+    def administrator(self) -> AdminRecord | None:
+        return self._lookup(AppUser.role == "administrator")
+
+    def by_login(self, login: str) -> AdminRecord | None:
+        return self._lookup(AppUser.login == login)
+
+    def by_id(self, identifier: UUID) -> AdminRecord | None:
+        return self._lookup(AppUser.id == identifier)
 
     def mark_login(self, admin: AdminRecord, now: datetime) -> bool:
         with self.database.session() as session:
@@ -44,6 +54,7 @@ class AdminStore:
                     AppUser.id == admin.id,
                     AppUser.is_active.is_(True),
                     AppUser.password_hash == admin.password_hash,
+                    AppUser.role == admin.role,
                 )
                 .values(last_login_at=now)
             )
@@ -63,9 +74,11 @@ def create_administrator(database: Database, login: str, password: str) -> UUID:
     with database.session() as session:
         # Serializes different logins too; login's unique index alone is insufficient.
         session.execute(text("LOCK TABLE app_users IN SHARE ROW EXCLUSIVE MODE"))
-        if session.scalar(select(AppUser.id).limit(1)) is not None:
+        if session.scalar(select(AppUser.id).where(AppUser.role == "administrator")) is not None:
             raise BootstrapError("An administrator already exists; no user was changed")
-        user = AppUser(login=normalized, password_hash=encoded, is_active=True)
+        user = AppUser(
+            login=normalized, password_hash=encoded, is_active=True, role="administrator"
+        )
         session.add(user)
         session.flush()
         identifier = user.id

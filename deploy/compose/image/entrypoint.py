@@ -78,6 +78,11 @@ def settings(root=SECRET_ROOT):
             if entry["base_url"] != f"http://syncthing-{letter}:8384":
                 raise ValueError("Invalid demo endpoint")
             entry["allow_commands"] = True
+    file_targets = {}
+    if os.environ.get("SCC_FILE_GATEWAY") == "1":
+        if not managed:
+            raise ValueError("The file gateway requires the managed profile")
+        file_targets = json.loads(secret("file_targets", root), object_pairs_hook=unique_properties)
     return Settings(
         database_url=URL.create(
             "postgresql+psycopg",
@@ -89,6 +94,8 @@ def settings(root=SECRET_ROOT):
         ).render_as_string(hide_password=False),
         session_secret=secret("session_secret", root),
         connections=connections,
+        file_targets=file_targets,
+        file_root="/srv/scc-files",
     )
 
 
@@ -225,8 +232,16 @@ def main():
         import uvicorn
         from app.main import create_app
 
+        routers = []
+        if (
+            os.environ.get("SCC_DEMO_FILES") == "1"
+            and os.environ.get("SCC_STACK_PROFILE", "demo") == "demo"
+        ):
+            from app.api.demo_files import demo_router
+
+            routers.append(demo_router(Path("/srv/uploads")))
         uvicorn.run(
-            create_app(configuration),
+            create_app(configuration, routers=routers),
             host="0.0.0.0",
             port=8000,
             workers=1,

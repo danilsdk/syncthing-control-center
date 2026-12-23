@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Literal, Protocol, Self, runtime_checkable
@@ -11,7 +12,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, Field, SecretStr, StrictBool, field_validator, model_validator
 
-from app.contracts.dto import EventPayload
+from app.contracts.dto import DeviceId, EventPayload, FolderMode
 from app.contracts.types import (
     DTO,
     DisplayName,
@@ -180,6 +181,8 @@ class FolderConfig(DTO):
     label: DisplayName
     paused: StrictBool
     observed_at: UtcDateTime
+    mode: FolderMode | None = None
+    device_ids: tuple[DeviceId, ...] | None = None
 
 
 class FolderRuntime(DTO):
@@ -255,6 +258,18 @@ class AdapterError(Exception):
         }
         self.write_outcome = (write_outcome or "unknown") if operation == "write" else None
         super().__init__(f"Syncthing operation failed: {self.code.value}")
+
+
+@dataclass(frozen=True)
+class DeliveryScope:
+    paused: bool
+    peers: tuple[tuple[str, Literal["waiting", "paused", "offline", "stale"]], ...]
+
+
+@dataclass(frozen=True)
+class DeliveryProof:
+    indexed: bool
+    available: frozenset[str]
 
 
 @runtime_checkable

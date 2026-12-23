@@ -395,7 +395,7 @@ def test_applied_requires_complete_ordered_evidence(pg, changes, constraint):
         ({"completed_at": NOW}, "completion"),
         ({"verified_at": NOW}, "completion"),
         ({"error_code": "unexpected"}, "completion"),
-        ({"source": "manual"}, "source_fields"),
+        ({"source": "manual", "desired_paused": False}, "source_fields"),
         ({"rule_snapshot": None}, "source_fields"),
         ({"rule_snapshot": []}, "source_fields"),
         ({"requested_by": "user"}, "source_fields"),
@@ -469,11 +469,16 @@ def test_manual_idempotency_and_pending_uniqueness(pg):
         pg,
         CommandExecution,
         values | {"idempotency_key": uuid4(), "desired_paused": True},
-        "ck_command_executions_source_fields",
+        "ck_command_executions_manual_details",
     )
     with pg.begin() as connection:
         connection.execute(
-            insert(CommandExecution).values(**(values | {"idempotency_key": uuid4()}))
+            insert(CommandExecution).values(
+                **(
+                    values
+                    | {"idempotency_key": uuid4(), "manual_mode": "set", "desired_paused": True}
+                )
+            )
         )
 
 
