@@ -1,0 +1,40 @@
+{
+  "id": "B22",
+  "role": "B",
+  "title": "Автоматически объяснять задержки и сообщать о восстановлении без VPS",
+  "branch": "codex/b22-device-alerts",
+  "depends_on": [
+    "A25",
+    "B18",
+    "B21",
+    "B16"
+  ],
+  "allow": [
+    "frontend/src/App.tsx",
+    "frontend/src/provider.ts",
+    "frontend/src/provider.test.ts",
+    "frontend/src/types.ts",
+    "frontend/src/mock.ts",
+    "backend/app/analytics/alerts/**",
+    "backend/app/api/analytics.py",
+    "frontend/src/alerts/**",
+    "frontend/src/overview.tsx",
+    "frontend/src/deliveries/**",
+    "frontend/src/access/**",
+    "frontend/e2e/alerts.spec.ts",
+    "frontend/e2e/access.spec.ts",
+    "tests/integration/analytics/**",
+    "tests/unit/analytics/alerts/**",
+    "tests/e2e/ui/alerts/**",
+    "docs/design/b/device-alerts.md",
+    "docs/agent-log/b/B22.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b22",
+  "acceptance": [
+    "При пустом file_targets проверяются актуальные версии и обязательные получатели в фоне. Предпочтения папки применяются к новым заданиям автоматически.",
+    "Показывать причину и действие для паузы, недоступного источника, отсутствия свежей связи, несовпадения байтов и пропущенного срока. Плановую паузу без риска не считать сбоем. При недостатке сведений прямо сказать об этом.",
+    "Один эпизод создаёт одно предупреждение и одно восстановление. Журнал доступен без webhook. При включённых локальных оповещениях уведомить пользователя и при закрытой вкладке. Повторный запуск и повторная сверка не создают дубликаты.",
+    "Выводить исходный результат и текущую готовность из A25. Пользователь видит только разрешённые сведения и действия."
+  ]
+}

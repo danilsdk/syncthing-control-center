@@ -1,0 +1,38 @@
+{
+  "id": "A22",
+  "role": "A",
+  "title": "Запускать центр или службу одним установщиком на Windows и macOS",
+  "branch": "codex/a22-local-installer",
+  "depends_on": [
+    "A11",
+    "A18",
+    "B17"
+  ],
+  "allow": [
+    "deploy/installer/**",
+    "deploy/agent/**",
+    "backend/pyproject.toml",
+    "backend/app/bootstrap/**",
+    "backend/app/api/bootstrap.py",
+    "backend/app/registry/admin.py",
+    "backend/app/main.py",
+    "backend/app/config.py",
+    "backend/app/contracts/dto.py",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "tests/contract/shared/test_dto.py",
+    "scripts/build_installer.py",
+    "tests/integration/installer/**",
+    "tests/unit/bootstrap/**",
+    "docs/design/a/local-installer.md",
+    "docs/agent-log/a/A22.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a22",
+  "acceptance": [
+    "Два режима установки используют готовую сборку без Git, Docker, Python, Node.js и ручной установки PostgreSQL. Установка с полным пакетом работает без интернета.",
+    "У центра автоматически поднимаются приватная БД, миграции, API, один исполнитель и интерфейс. Начальная настройка владельца доступна из панели только локально и однократно.",
+    "Мастер B19 получает этапы, прогресс, код причины сбоя и допустимые действия. При повторном запуске установка продолжается без дублирования служб и потери профиля.",
+    "Пакет содержит app.delivery, app.file_gateway и app.reconciliation. Автозапуск, остановка и удаление сохраняют пользовательские папки и существующий Syncthing."
+  ]
+}

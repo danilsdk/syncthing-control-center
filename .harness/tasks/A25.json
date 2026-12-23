@@ -1,0 +1,36 @@
+{
+  "id": "A25",
+  "role": "A",
+  "title": "Сохранять исходные условия проверки и результат на момент срока",
+  "branch": "codex/a25-delivery-goals",
+  "depends_on": [
+    "A24",
+    "A16",
+    "A19"
+  ],
+  "allow": [
+    "backend/app/models/entities.py",
+    "backend/app/models/__init__.py",
+    "docs/design/a/data-model.md",
+    "backend/app/contracts/dto.py",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "tests/contract/shared/test_dto.py",
+    "backend/app/delivery/**",
+    "backend/app/agents/direct_files.py",
+    "backend/app/api/deliveries.py",
+    "backend/migrations/versions/a250_delivery_goals.py",
+    "tests/integration/delivery/**",
+    "tests/unit/delivery/**",
+    "tests/integration/direct_files/**",
+    "docs/design/a/delivery-goals.md",
+    "docs/agent-log/a/A25.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a25",
+  "acceptance": [
+    "При создании задания фиксируются версия, обязательные устройства, вид подтверждения, срок и ревизия. Редактирование создаёт следующую ревизию. У каждой видны автор и время изменения.",
+    "Поздняя сверка не меняет исходный пропуск. При отсутствии сведений успех не засчитывается. Для старых записей без доказательств история обозначена как неполная.",
+    "API возвращает результат на исходный срок и текущее состояние отдельно. Сводка учитывает все наступившие задания с обязательными получателями, без дублей ревизий. При пустой выборке показывается отсутствие данных."
+  ]
+}

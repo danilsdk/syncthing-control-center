@@ -1,0 +1,40 @@
+{
+  "id": "B24",
+  "role": "B",
+  "title": "Исполнять расписания и временные исключения через локальные службы",
+  "branch": "codex/b24-agent-schedules",
+  "depends_on": [
+    "A23",
+    "B14",
+    "B20"
+  ],
+  "allow": [
+    "frontend/src/App.tsx",
+    "frontend/src/provider.ts",
+    "frontend/src/provider.test.ts",
+    "frontend/src/types.ts",
+    "frontend/src/mock.ts",
+    "backend/app/reconciliation/**",
+    "backend/app/scheduling/**",
+    "backend/app/api/rules.py",
+    "backend/app/api/executions.py",
+    "frontend/src/rules.tsx",
+    "frontend/src/folders.tsx",
+    "frontend/src/overview.tsx",
+    "frontend/e2e/agent-schedules.spec.ts",
+    "tests/unit/reconciliation/**",
+    "tests/integration/executions/**",
+    "tests/integration/rules/**",
+    "tests/e2e/ui/agent-schedules/**",
+    "docs/design/b/agent-schedules.md",
+    "docs/agent-log/b/B24.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b24",
+  "acceptance": [
+    "Один исполнитель выбирает только разрешённый путь команды. Параллельное наличие старого подключения и службы не приводит к двум записям. Право на наблюдение не даёт прав управления.",
+    "Показывать ближайшее окно, ожидаемую паузу и время возврата после временного исключения. Предупреждать, что пауза затрагивает всю папку устройства.",
+    "После сна, обрыва и перезапуска пересчитать состояние на текущий момент. Просроченные или заменённые команды не повторяются. Известный результат требует свежего подтверждения.",
+    "Остановленный центр явно обозначен как перерыв в управлении. При возврате связи панель обновляется автоматически."
+  ]
+}

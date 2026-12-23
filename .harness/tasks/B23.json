@@ -1,0 +1,33 @@
+{
+  "id": "B23",
+  "role": "B",
+  "title": "Создавать обмен через «Поделиться папкой» без перехода в Syncthing",
+  "branch": "codex/b23-share-folder",
+  "depends_on": [
+    "A29",
+    "B20"
+  ],
+  "allow": [
+    "frontend/src/App.tsx",
+    "frontend/src/provider.ts",
+    "frontend/src/provider.test.ts",
+    "frontend/src/types.ts",
+    "frontend/src/mock.ts",
+    "frontend/src/folders.tsx",
+    "frontend/src/storage/**",
+    "frontend/src/topology/**",
+    "frontend/src/sharing/**",
+    "frontend/src/navigation.tsx",
+    "frontend/e2e/sharing.spec.ts",
+    "tests/e2e/ui/sharing/**",
+    "docs/design/b/share-folder.md",
+    "docs/agent-log/b/B23.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b23",
+  "acceptance": [
+    "Есть выбор существующей папки или новой группы. Служба на устройстве даёт выбрать разрешённый каталог. Панель предлагает свободный путь и объясняет последствия для непустой папки.",
+    "До подтверждения показать состав обмена, направление, место хранения, изменения и ограничения. По умолчанию файлы остаются на устройствах. Обязательные получатели проверки отделены от фактических участников обмена.",
+    "Показывать состояние каждого шага на каждом ПК. При отключении второй стороны сохранять прогресс и предлагать продолжить. После успеха открывать карточку папки и запускать проверку связи без ручного обновления."
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "id": "B20",
+  "role": "B",
+  "title": "Добавлять компьютер из панели и видеть его папки без повторной регистрации",
+  "branch": "codex/b20-device-pairing",
+  "depends_on": [
+    "B19",
+    "A28",
+    "A23",
+    "B17"
+  ],
+  "allow": [
+    "frontend/src/App.tsx",
+    "frontend/src/provider.ts",
+    "frontend/src/provider.test.ts",
+    "frontend/src/types.ts",
+    "frontend/src/mock.ts",
+    "frontend/src/setup/**",
+    "frontend/src/devices.tsx",
+    "frontend/src/devices/**",
+    "frontend/src/agents/**",
+    "frontend/src/storage/**",
+    "frontend/src/topology/**",
+    "frontend/src/folders.tsx",
+    "frontend/e2e/agent.spec.ts",
+    "frontend/e2e/pairing.spec.ts",
+    "tests/e2e/ui/pairing/**",
+    "docs/design/b/device-pairing.md",
+    "docs/agent-log/b/B20.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b20",
+  "acceptance": [
+    "Первый ПК уже виден в обзоре. Второй получает ссылку или код приглашения. Ручное заполнение адресов, идентификаторов и технических параметров не требуется.",
+    "Панель показывает ожидание, подтверждение, истечение, отмену и повтор. После подтверждения карточка и папки появляются автоматически, включая случай уже известного узла.",
+    "Виден статус службы, самого Syncthing и доступность веб-передачи по отдельности. Отзыв SCC объясняет, что сохранится на диске и продолжит ли работать Syncthing."
+  ]
+}
