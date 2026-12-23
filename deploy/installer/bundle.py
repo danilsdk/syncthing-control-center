@@ -5,6 +5,10 @@ import hashlib
 import json
 import os
 import platform
+import shutil
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -56,6 +60,36 @@ def bundle(package, archive):
             prefix = Path(asset["name"]).stem + "/"
             names = (EXECUTABLE, "LICENSE.txt", "AUTHORS.txt", "README.txt")
             contents = {name: z.read(prefix + name) for name in names}
+    # Resolve at build time only. The portable app needs no package manager or internet.
+    with tempfile.TemporaryDirectory() as temp:
+        target = Path(temp) / "tls"
+        subprocess.run(
+            [
+                "uv",
+                "pip",
+                "install",
+                "--target",
+                target,
+                "--python",
+                sys.executable,
+                "--only-binary",
+                ":all:",
+                "--require-hashes",
+                "-r",
+                Path(__file__).with_name("pairing-requirements.txt"),
+            ],
+            check=True,
+        )
+        shutil.copytree(
+            target,
+            package / "tls",
+            ignore=shutil.ignore_patterns(
+                "bin", "__pycache__", "*.pyc", ".lock", ".gitignore", ".cache"
+            ),
+        )
+    for path in (package / "tls").rglob("*"):
+        if path.is_file():
+            manifest["files"][path.relative_to(package).as_posix()] = digest(path)
     out.mkdir()
     for name, data in contents.items():
         path = out / name

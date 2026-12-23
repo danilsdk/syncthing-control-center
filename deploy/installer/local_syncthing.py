@@ -254,6 +254,10 @@ class LocalSyncthing:
         registry.settings.connections[REF] = self.settings
         if current is None:
             registry.register(NodeCreate(connection_ref=REF, display_name=NAME))
+        self.remember()
+
+    def remember(self):
+        device = self.settings.expected_device_id
         if not exists(self.selection):
             write_private(
                 self.selection,

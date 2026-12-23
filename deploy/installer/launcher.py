@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-sys.path[:0] = [str(ROOT), str(ROOT / "library")]
+sys.path[:0] = [str(ROOT), str(ROOT / "library"), str(ROOT / "tls")]
 for name in list(os.environ):
     if name.startswith(("SCC_", "PG", "PYTHON", "UVICORN_")):
         del os.environ[name]
@@ -22,6 +22,8 @@ if sys.stderr is None:
 if sys.stdout is None:
     sys.stdout = open(os.devnull, "w")
 
+from lan_center import Hub  # noqa: E402
+from lan_device import Device  # noqa: E402
 from local_stack import (  # noqa: E402
     HIDDEN,
     LOOPBACK,
@@ -69,6 +71,8 @@ class Installation:
         self.token = secrets.token_urlsafe(32)
         self.cluster = Cluster(home)
         self.source = LocalSyncthing(home, isolated)
+        self.hub = self.device = self.target = self.link_error = None
+        self.lan = (ROOT / "tls").is_dir() and (ROOT / "syncthing").is_dir()
         self.worker = None
         self.db = None
         self.api = None
@@ -82,6 +86,12 @@ class Installation:
         self.failure = None
 
     def close(self):
+        if self.device:
+            self.device.close()
+            self.device = None
+        if self.hub:
+            self.hub.close()
+            self.hub = None
         if self.agent and self.agent.poll() is None:
             self.agent.terminate()
             self.agent.wait(timeout=15)
@@ -93,13 +103,31 @@ class Installation:
         self.source.close()
         self.cluster.stop()
 
-    def start_agent(self):
+    def start_agent(self, choice):
         from agent.profile import default_home, load_profile
 
         self.stage = "agent"
         home = self.home / "agent" if self.isolated else default_home()
         if not (home / "profile.json").is_file():
-            self.stage = "invitation"
+            device = Device(self)
+            if not self.lan or not (device.path.is_file() or self.target):
+                self.stage = "invitation"
+                return
+            if choice == "skip":
+                self.target = None
+                self.stage = "invitation"
+                return
+            if not self.prepare_source(choice):
+                return
+            self.device = device
+            try:
+                device.begin(self.target)
+            except Exception:
+                self.link_error = "unavailable"
+                self.close()
+                self.stage = "invitation"
+                return
+            self.stage = "paired" if device.thread else "verify"
             return
         load_profile(home / "profile.json")
         self.agent = subprocess.Popen(
@@ -111,11 +139,8 @@ class Installation:
         )
         self.stage = "device"
 
-    def start_center(self, choice):
+    def prepare_source(self, choice):
         from app.contracts.interfaces import AdapterError
-        from app.main import create_app
-        from app.registry.admin import AdminStore
-        from fastapi.staticfiles import StaticFiles
 
         self.stage = "connecting"
         try:
@@ -124,11 +149,20 @@ class Installation:
             self.source.problem = None if str(exc) == "choose" else str(exc)
             self.source.close()
             self.stage = "source"
-            return
+            return False
         except Exception as exc:
             self.source.problem = exc.code.value if isinstance(exc, AdapterError) else "profile"
             self.source.close()
             self.stage = "source"
+            return False
+        return True
+
+    def start_center(self, choice):
+        from app.main import create_app
+        from app.registry.admin import AdminStore
+        from fastapi.staticfiles import StaticFiles
+
+        if not self.prepare_source(choice):
             return
         self.stage = "database"
         settings = self.cluster.start(self.origin)
@@ -149,6 +183,8 @@ class Installation:
         self.stage = "api"
         api.mount("/", StaticFiles(directory=ROOT / "ui", html=True))
         self.api = api
+        if self.lan:
+            self.hub = Hub(self)
         self.stage = "owner" if AdminStore(self.db).administrator() is None else "ready"
 
     def prepare(self, choice):
@@ -157,7 +193,7 @@ class Installation:
             if self.role == "center":
                 self.start_center(choice)
             elif self.role == "device":
-                self.start_agent()
+                self.start_agent(choice)
             else:
                 raise ValueError("Invalid role")
         except Exception:
@@ -173,6 +209,7 @@ class Installation:
             write_private(self.role_file, role.encode("ascii"))
             self.role = role
         self.stage = "starting"
+        self.link_error = None
         self.failure = None
         self.task = asyncio.create_task(asyncio.to_thread(self.prepare, choice))
 
