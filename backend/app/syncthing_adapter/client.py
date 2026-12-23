@@ -228,6 +228,15 @@ class HttpSyncthingAdapter:
         except (KeyError, TypeError, ValueError, ValidationError):
             raise AdapterError("invalid_response") from None
 
+    def check_local_version(self, version: str) -> bool:
+        """Check the selected local service's public identity before authenticated reads."""
+        with self._operation():
+            health = self._transport.request("GET", "/rest/noauth/health", timeout=2)
+            if not self._expected_id or health.device_id != self._expected_id:
+                raise AdapterError("identity_mismatch")
+            info = self._json("/rest/system/version", timeout=3)
+            return isinstance(info, dict) and info.get("version") == version
+
     def read_system(self) -> SystemObservation:
         with self._operation():
             return self._system()

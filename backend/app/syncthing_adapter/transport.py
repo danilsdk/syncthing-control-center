@@ -143,7 +143,11 @@ class HttpTransport:
                     path,
                     body=body,
                     headers={
-                        "X-API-Key": self._key,
+                        **(
+                            {}
+                            if method == "GET" and path == "/rest/noauth/health"
+                            else {"X-API-Key": self._key}
+                        ),
                         "Accept": "application/json",
                         "Accept-Encoding": "identity",
                         "Connection": "close",
