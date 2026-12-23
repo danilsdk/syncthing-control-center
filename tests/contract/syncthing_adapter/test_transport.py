@@ -81,6 +81,31 @@ def respond(handler, status=200, body=None, content_type="application/json", **h
         pass
 
 
+def test_local_service_identity_before_version_and_no_credentials_on_health():
+    def version(handler):
+        respond(handler, body=b'{"version":"v2.1.7"}')
+
+    with server(version) as (port, calls):
+        for device in ("other", None):
+            client = HttpSyncthingAdapter(connection(port), expected_device_id=device)
+            try:
+                with pytest.raises(AdapterError, match="identity_mismatch"):
+                    client.check_local_version("v2.1.7")
+            finally:
+                client.close()
+        assert calls == [("GET", "/rest/noauth/health", None, None)] * 2
+        client = HttpSyncthingAdapter(connection(port), expected_device_id=DEVICE)
+        try:
+            assert client.check_local_version("v2.1.7")
+            assert not client.check_local_version("v2.1.8")
+        finally:
+            client.close()
+        assert calls[2:] == [
+            ("GET", "/rest/noauth/health", None, None),
+            ("GET", "/rest/system/version", KEY, None),
+        ] * 2
+
+
 def connection(port):
     return NodeConnection(node_id=UUID(int=1), base_url=f"http://127.0.0.1:{port}", api_key=KEY)
 
