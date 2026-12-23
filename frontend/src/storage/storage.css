@@ -1,0 +1,49 @@
+.storage-panel {
+  margin-block: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.storage-panel > :is(h2, h3, p, .device-row, .btn) {
+  margin-block: 8px;
+}
+
+.storage-fields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+}
+
+.storage-fields label,
+.storage-panel .file-scope > label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.storage-fields label.file-consent {
+  display: flex;
+  align-items: flex-start;
+}
+
+.storage-panel :is(input:not([type="checkbox"]), select, textarea) {
+  max-width: 100%;
+  min-width: 0;
+  font: inherit;
+}
+
+.storage-panel .file-scope input {
+  width: 100%;
+}
+
+.storage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.storage-panel .file-queue-actions {
+  flex-wrap: wrap;
+}

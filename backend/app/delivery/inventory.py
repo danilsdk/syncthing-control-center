@@ -45,7 +45,7 @@ def _readable(info):
     )
 
 
-def _snapshot(directory, name, before):
+def snapshot(directory, name, before):
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
         handle = os.open(name, flags, dir_fd=directory.fd)
@@ -102,5 +102,5 @@ def inventory(directory, previous=None):
         if cached is not None and cached.fingerprint == _version(info):
             found[name] = cached
         else:
-            found[name] = _snapshot(directory, name, info)
+            found[name] = snapshot(directory, name, info)
     return found

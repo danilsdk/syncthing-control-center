@@ -144,6 +144,78 @@ export interface FolderTopology {
   participants: FolderParticipant[];
 }
 
+export interface AgentFolderPolicy {
+  folder_id: string;
+  allow_pause: boolean;
+  allow_files: boolean;
+}
+
+export interface AgentInvitationRequest {
+  display_name: string;
+  device_id: string;
+  folders: AgentFolderPolicy[];
+}
+
+export interface AgentInvitation {
+  agent_id: string;
+  invitation: string;
+  expires_at: string;
+}
+
+export interface DeviceAgent extends AgentInvitationRequest {
+  agent_id: string;
+  status: "invited" | "pending" | "expired" | "offline" | "online" | "revoked";
+  fingerprint: string | null;
+  expires_at: string;
+  last_contact_at: string | null;
+  last_observed_at: string | null;
+  observation_fresh: boolean;
+  error: string | null;
+  observation: {
+    folders: { folder_id: string; can_verify_files: boolean; can_transfer_files: boolean }[];
+  } | null;
+}
+
+export type StorageMode = "server_copy" | "device_only";
+
+export interface StorageMember {
+  agent_id: string;
+  browser_origin: string | null;
+}
+
+export interface StorageSettings {
+  mode: StorageMode;
+  revision: number;
+  server_copy_configured: boolean;
+  must_detach_server_copy: boolean;
+  source_agent_id: string | null;
+  members: StorageMember[];
+}
+
+export interface StorageChange {
+  mode: StorageMode;
+  expected_revision: number;
+  confirm: true;
+  source_agent_id: string | null;
+  members: StorageMember[];
+}
+
+export interface TransferTicket {
+  version_id: string;
+  device_id: string;
+  browser_origin: string;
+  method: "PUT" | "GET";
+  ticket: string;
+  expires_at: string;
+}
+
+export interface ContentCheck {
+  checked_at: string;
+  verified_at: string | null;
+  result: "match" | "mismatch" | "unavailable";
+  current: boolean;
+}
+
 export type DeliveryEvidence = "syncthing" | "device_bytes";
 
 export interface DeliveryPolicy {
@@ -159,6 +231,7 @@ export interface DeliveryRecipient {
   observed_at: string;
   confirmed_at: string | null;
   evidence: "syncthing" | null;
+  content_check?: ContentCheck | null;
 }
 
 export interface DeliveryVersion {

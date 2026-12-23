@@ -101,6 +101,7 @@ class DeliveryVersion(IdentityMixin, Base):
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     required_evidence: Mapped[str] = mapped_column(Text, server_default=text("'syncthing'"))
+    device_only: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
 
 class DeliveryRecipient(Base):
@@ -121,6 +122,55 @@ class DeliveryRecipient(Base):
     required: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    bytes_agent_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("device_agents.id", ondelete="RESTRICT")
+    )
+    bytes_check_id: Mapped[UUID | None]
+    bytes_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    bytes_result: Mapped[str | None] = mapped_column(Text)
+    bytes_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    bytes_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    bytes_first_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DirectFolder(Base):
+    __tablename__ = "direct_folders"
+    __table_args__ = (
+        CheckConstraint("revision > 0", name="positive_revision"),
+        CheckConstraint("device_only = (source_agent_id IS NOT NULL)", name="mode_source"),
+    )
+
+    folder_id: Mapped[UUID] = mapped_column(
+        ForeignKey("folders.id", ondelete="CASCADE"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(Integer)
+    device_only: Mapped[bool] = mapped_column(Boolean)
+    source_agent_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("device_agents.id", ondelete="RESTRICT")
+    )
+    members: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+
+
+class DirectTransfer(Base):
+    __tablename__ = "direct_transfers"
+    __table_args__ = (
+        CheckConstraint("method IN ('GET', 'PUT')", name="method"),
+        Index("ix_direct_transfers_expiry", "expires_at"),
+    )
+
+    token_digest: Mapped[str] = mapped_column(CHAR(64), primary_key=True)
+    folder_id: Mapped[UUID] = mapped_column(ForeignKey("folders.id", ondelete="CASCADE"))
+    agent_id: Mapped[UUID] = mapped_column(ForeignKey("device_agents.id", ondelete="CASCADE"))
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("app_users.id", ondelete="CASCADE"))
+    version_id: Mapped[UUID]
+    revision: Mapped[int] = mapped_column(Integer)
+    origin: Mapped[str] = mapped_column(String(255))
+    method: Mapped[str] = mapped_column(String(3))
+    filename: Mapped[str] = mapped_column(String(255))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(CHAR(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class AppUser(IdentityMixin, TimestampsMixin, Base):
@@ -195,6 +245,72 @@ class ManagedNode(IdentityMixin, TimestampsMixin, Base):
     source_session_id: Mapped[str | None] = mapped_column(CHAR(64))
     source_stream_anchor: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     last_event_id: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+
+
+class DeviceAgent(IdentityMixin, Base):
+    __tablename__ = "device_agents"
+    __table_args__ = (
+        Index(
+            "uq_device_agents_live_device",
+            "device_id",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        CheckConstraint(
+            "confirmed_at IS NULL OR credential_digest IS NOT NULL", name="confirmed_claim"
+        ),
+    )
+
+    device_id: Mapped[str] = mapped_column(String(63))
+    display_name: Mapped[str] = mapped_column(String(80))
+    folders: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    invitation_digest: Mapped[str] = mapped_column(CHAR(64))
+    credential_digest: Mapped[str | None] = mapped_column(CHAR(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_contact_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    observation: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    error: Mapped[str | None] = mapped_column(Text)
+    version: Mapped[str | None] = mapped_column(String(14))
+
+
+class DeviceAgentCommand(Base):
+    __tablename__ = "device_agent_commands"
+    __table_args__ = (
+        Index(
+            "uq_device_agent_commands_active",
+            "agent_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'started')"),
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'started', 'applied', 'unchanged', 'rejected', "
+            "'unknown', 'expired', 'revoked')",
+            name="valid_status",
+        ),
+        CheckConstraint(
+            "(status IN ('applied', 'unchanged')) = (observed_paused IS NOT NULL) "
+            "AND (observed_paused IS NULL OR observed_paused = paused)",
+            name="verified_result",
+        ),
+    )
+
+    agent_id: Mapped[UUID] = mapped_column(
+        ForeignKey("device_agents.id", ondelete="RESTRICT"), primary_key=True
+    )
+    command_id: Mapped[UUID] = mapped_column(primary_key=True)
+    folder_id: Mapped[str] = mapped_column(String(255))
+    paused: Mapped[bool] = mapped_column(Boolean)
+    status: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    observed_paused: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class Folder(IdentityMixin, TimestampsMixin, Base):

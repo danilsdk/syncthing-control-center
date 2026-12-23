@@ -7,7 +7,7 @@ import { folderName, folderPath, useSettings } from "../identity";
 import { Icon } from "../icons";
 import { PageLink, useQueryUpdate, useRoute } from "../navigation";
 import type { ApiProvider } from "../provider";
-import type { DeliveryVersion } from "../types";
+import { useDeliveryHistory } from "../deliveries/history";
 import { ResourceNotice, useResource } from "../ui";
 import { recipients } from "./recipients";
 import { UploadQueue } from "./upload-queue";
@@ -15,17 +15,18 @@ import { date, sizeLabel } from "./transfer";
 
 export function GatewayFiles({
   folderId,
+  showDirectArchive = false,
   provider,
   folders,
   nodes,
   revision,
   onFailure,
-}: WorkspaceData & { folderId: string; provider: ApiProvider }) {
+}: WorkspaceData & { folderId: string; provider: ApiProvider; showDirectArchive?: boolean }) {
   const [reload, setReload] = useState(0);
-  const [deliveryRevision, setDeliveryRevision] = useState(0);
-  const [pages, setPages] = useState(1);
   const [approved, setApproved] = useState<string | null>(null);
-  const refreshHistory = useCallback(() => setDeliveryRevision((count) => count + 1), []);
+  const { history, refreshHistory, moreHistory } = useDeliveryHistory(
+    provider, folderId, revision, onFailure, showDirectArchive ? "server-with-archive" : "server",
+  );
   const refresh = useCallback(() => {
     setReload((count) => count + 1);
     refreshHistory();
@@ -40,25 +41,6 @@ export function GatewayFiles({
     [provider, folderId],
   );
   const catalog = useResource(load, revision + reload, onFailure, true);
-  const loadHistory = useCallback(async (signal: AbortSignal) => {
-    const items = new Map<string, DeliveryVersion>();
-    let total = 0;
-    let offset = 0;
-    for (let page = 0; page < pages; page++) {
-      const result = await provider.deliveryHistory(folderId, offset, signal);
-      if (!page) total = result.total;
-      for (const item of result.items) items.set(item.id, item);
-      offset += result.items.length;
-      if (!result.items.length || offset >= total || offset > 100_000) break;
-    }
-    return { items: [...items.values()], more: offset < total && offset <= 100_000 };
-  }, [folderId, pages, provider]);
-  const history = useResource(loadHistory, revision + deliveryRevision, onFailure, true);
-  useEffect(() => {
-    if (history.loading || (catalog.error && !history.data)) return;
-    const timer = setTimeout(refreshHistory, 12_000);
-    return () => clearTimeout(timer);
-  }, [catalog.error, history, refreshHistory]);
   const activeVersions = history.data?.items
     .filter((version) => !version.ended_at).map((version) => version.id).sort().join(",");
   const lastActive = useRef<string>(undefined);
@@ -217,11 +199,12 @@ export function GatewayFiles({
             {history.data?.more && (
               <div className="file-list-actions">
                 <button type="button" className="text-link" disabled={history.loading}
-                  onClick={() => setPages((count) => count + 1)}>
+                  onClick={moreHistory}>
                   Загрузить ещё версии
                 </button>
               </div>
             )}
+            {history.data?.warning && <p role="status">{history.data.warning}</p>}
             {history.error && <ResourceNotice resource={history} onRetry={refreshHistory} />}
           </section>
           {file ? (
