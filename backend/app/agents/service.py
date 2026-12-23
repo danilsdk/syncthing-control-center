@@ -77,6 +77,34 @@ class AgentService:
             agent_id=agent.id, invitation=invitation, expires_at=agent.expires_at
         )
 
+    def register_lan_observer(
+        self, session: wire.AgentSession, credential: str, display_name: str
+    ) -> None:
+        """Commit both local confirmations atomically. LAN enrollment never grants writes."""
+        if not wire.TOKEN_PATTERN.fullmatch(credential):
+            raise _unauthorized()
+        now = self.clock.now_utc()
+        agent = DeviceAgent(
+            id=session.agent_id,
+            device_id=session.device_id,
+            display_name=display_name,
+            folders=[
+                wire.AgentFolderPolicy(folder_id=f.folder_id).model_dump(mode="json")
+                for f in session.folders
+            ],
+            invitation_digest=wire.token_digest(token_urlsafe(32)),
+            credential_digest=wire.token_digest(credential),
+            created_at=now,
+            confirmed_at=now,
+            expires_at=now,
+        )
+        self.db.add(agent)
+        try:
+            self.db.commit()
+        except IntegrityError:
+            self.db.rollback()
+            raise _conflict("Device already registered") from None
+
     def claim(self, payload: wire.AgentClaim) -> None:
         agent = self.db.get(DeviceAgent, payload.invitation_id, with_for_update=True)
         if (
