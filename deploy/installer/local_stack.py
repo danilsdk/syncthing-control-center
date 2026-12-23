@@ -102,7 +102,19 @@ def set_autostart(enable):
 
 
 def pg(name):
-    return ROOT / "postgres/bin" / (name + (".exe" if WIN else ""))
+    path = ROOT / "postgres/bin" / (name + (".exe" if WIN else ""))
+    if WIN and not str(path).isascii():
+        # initdb inserts its executable path into UTF-8 bootstrap SQL using
+        # the Windows code page. Prefer the existing ASCII alias if available.
+        import ctypes
+
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, len(buffer))
+        if 0 < size < len(buffer) and buffer.value.isascii():
+            alias = Path(buffer.value)
+            if alias.samefile(path):
+                return alias
+    return path
 
 
 def local_socket():
