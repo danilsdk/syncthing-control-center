@@ -5,7 +5,10 @@ import hmac
 import webbrowser
 
 import uvicorn
+from app.api.auth import require_admin, require_user
+from app.contracts.errors import AppError
 from app.registry.admin import create_administrator
+from app.registry.security import COOKIE_NAME
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from local_stack import LOOPBACK, ROOT, autostart, set_autostart
@@ -45,6 +48,14 @@ class Owner(BaseModel):
 def create_panel(state, stop):
     panel = FastAPI(lifespan=state.lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     owner_lock = asyncio.Lock()
+    link_lock = asyncio.Lock()
+
+    def authorize(request):
+        local = Request(dict(request.scope, app=state.api))
+        try:
+            require_admin(local, require_user(local, local.cookies.get(COOKIE_NAME)))
+        except AppError as exc:
+            raise HTTPException(exc.status_code) from None
 
     @panel.middleware("http")
     async def guard(request: Request, call_next):
@@ -95,6 +106,10 @@ def create_panel(state, stop):
                 actions.append("reconnect")
         return dict(
             syncthing=source.status(stage) if source else None,
+            lan=getattr(state, "lan", False),
+            link=state.device.status if stage in ("paired", "verify") else None,
+            proof=state.device.proof if stage in ("verify", "paired") else None,
+            link_error=getattr(state, "link_error", None),
             role=state.role,
             stage=stage,
             progress=PROGRESS.get(stage, 0),
@@ -107,7 +122,63 @@ def create_panel(state, stop):
     async def select_source(choice: str):
         if state.stage != "source" or choice not in state.source.choices():
             raise HTTPException(409)
-        state.start("center", choice)
+        state.start(state.role, choice)
+        return Response(status_code=204)
+
+    @panel.get("/setup/lan/status")
+    async def invitation(request: Request):
+        if state.stage != "ready" or not state.hub:
+            raise HTTPException(409)
+        hub = state.hub
+        await asyncio.to_thread(authorize, request)
+        try:
+            return await asyncio.to_thread(hub.view)
+        except OSError:
+            raise HTTPException(503) from None
+
+    @panel.post("/setup/lan/{action}")
+    async def pairing(request: Request, action: str):
+        from lan_transport import decode, discover
+
+        if not state.lan:
+            raise HTTPException(409)
+        async with link_lock:
+            try:
+                fields = await request.json()
+                if not isinstance(fields, dict):
+                    raise ValueError
+                if state.stage == "ready" and state.hub:
+                    hub = state.hub
+                    await asyncio.to_thread(authorize, request)
+                    if state.hub is not hub or state.stage != "ready":
+                        raise HTTPException(409)
+                    await asyncio.to_thread(hub.action, action, fields)
+                elif state.stage == "invitation" and action == "find":
+                    return {"codes": await asyncio.to_thread(discover, state.isolated)}
+                elif state.stage == "invitation" and action == "join":
+                    decode(fields["code"], state.isolated)
+                    state.target = fields["code"]
+                    state.start("device")
+                elif state.stage == "verify" and action == "confirm":
+                    await asyncio.to_thread(state.device.confirm, fields["proof"])
+                    state.stage = "paired"
+                elif action == "decline" and state.stage == "verify":
+                    state.target = None
+                    state.start("device")
+                elif (
+                    action == "forget"
+                    and state.stage == "paired"
+                    and state.device.status in {"denied", "duplicate"}
+                ):
+                    state.device.path.unlink()
+                    state.target = None
+                    state.start("device")
+                else:
+                    raise HTTPException(409)
+            except HTTPException:
+                raise
+            except Exception:
+                raise HTTPException(409, "pairing_unavailable") from None
         return Response(status_code=204)
 
     @panel.post("/setup/owner")
@@ -128,6 +199,10 @@ def create_panel(state, stop):
 
     @panel.post("/setup/{action}")
     async def change(action: str):
+        async with link_lock:
+            return handle_change(action)
+
+    def handle_change(action):
         if action == "stop":
             stop()
         elif action in {"enable", "disable"} and not state.isolated:
@@ -136,6 +211,7 @@ def create_panel(state, stop):
             except OSError:
                 raise HTTPException(409, "startup_unavailable") from None
         elif action == "back" and state.stage == "invitation":
+            state.target = state.link_error = None
             state.role_file.unlink()
             state.role = None
             state.stage = "choose"

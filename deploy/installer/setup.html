@@ -20,7 +20,7 @@
     <progress id="progress" max="100" aria-label="Подготовка компонентов"></progress>
     <div id="choices" hidden>
       <button data-action="center"><b>Этот компьютер — центр</b><span>Создать панель управления устройствами, папками и расписаниями.</span></button>
-      <button data-action="device"><b>Подключиться к центру</b><span>Запустить службу на компьютере с уже настроенным профилем SCC.</span></button>
+      <button data-action="device"><b>Подключиться к центру</b><span>Добавить этот компьютер по приглашению или запустить настроенную службу.</span></button>
     </div>
     <div id="sources" hidden>
       <button data-source="standard">Подключить Syncthing<span>Стандартный профиль этого пользователя</span></button>
@@ -35,12 +35,40 @@
       <label>Пароль<input id="password" type="password" minlength="15" maxlength="1024" autocomplete="new-password" required aria-describedby="hint"></label>
       <small id="hint">Минимум 15 символов. Можно использовать фразу.</small>
       <button type="submit">Создать и открыть панель</button>
+      <button type="submit" class="link" id="invite-now" hidden>Создать и пригласить компьютер</button>
     </form>
     <div id="actions">
       <a href="/" id="open" hidden>Открыть панель</a>
       <button data-action="reconnect" class="link" hidden>Перезапустить центр для подключения</button>
       <button data-action="retry" hidden>Повторить</button>
       <button data-action="back" class="link" hidden>Выбрать другую роль</button>
+    </div>
+    <div id="pairing" hidden>
+      <h2 id="lan-heading">Другие компьютеры</h2>
+      <p id="lan-detail"></p>
+      <form id="auth" hidden>
+        <label>Имя владельца<input id="auth-login" required autocomplete="username" value="admin"></label>
+        <label>Подтвердите вход<input id="auth-password" placeholder="Пароль владельца" type="password" required autocomplete="current-password"></label>
+        <button>Войти и пригласить</button>
+      </form>
+      <output id="lan-code" hidden></output>
+      <div id="found" hidden></div>
+      <div id="observers" hidden></div>
+      <form id="join" hidden>
+        <label>Код с экрана центра<input id="locator" maxlength="24" autocomplete="off" placeholder="XXXX-XXXX-XXXX-XXXX" required></label>
+        <button>Использовать код</button>
+      </form>
+      <div id="lan-actions">
+        <button data-lan="invite" hidden>Пригласить компьютер</button>
+        <button data-lan="enable" class="link" hidden>Возобновить приём в сети</button>
+        <button data-lan="disable" class="link" hidden>Остановить приём в сети</button>
+        <button data-lan="approve" hidden>Код совпадает, разрешить</button>
+        <button data-lan="confirm" hidden>Код совпадает, подключить</button>
+        <button data-lan="find" class="link" hidden>Найти центр ещё раз</button>
+        <button data-lan="cancel" class="link" hidden>Отозвать приглашение</button>
+        <button data-lan="decline" class="link" hidden>Отказаться</button>
+        <button data-lan="forget" class="link" hidden>Ввести новое приглашение</button>
+      </div>
     </div>
     <p role="alert" id="notice"></p>
     <label id="startup" hidden><input type="checkbox" id="auto"> Запускать SCC при входе в систему</label>

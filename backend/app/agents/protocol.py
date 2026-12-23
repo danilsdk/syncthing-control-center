@@ -56,7 +56,7 @@ class AgentFolderPolicy(DTO):
 
 
 class AgentPolicy(DTO):
-    folders: Annotated[tuple[AgentFolderPolicy, ...], Field(min_length=1, max_length=100)]
+    folders: Annotated[tuple[AgentFolderPolicy, ...], Field(max_length=100)]
 
     @model_validator(mode="after")
     def unique_folders(self):

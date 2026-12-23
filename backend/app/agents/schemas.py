@@ -5,12 +5,20 @@ from uuid import UUID
 
 from pydantic import Field
 
-from app.agents.protocol import AgentCommand, AgentObservation, AgentPolicy, Failure, Fingerprint
+from app.agents.protocol import (
+    AgentCommand,
+    AgentFolderPolicy,
+    AgentObservation,
+    AgentPolicy,
+    Failure,
+    Fingerprint,
+)
 from app.contracts.dto import DeviceId, Page
 from app.contracts.types import DTO, DisplayName, UtcDateTime
 
 
 class AgentInvitationRequest(AgentPolicy):
+    folders: Annotated[tuple[AgentFolderPolicy, ...], Field(min_length=1, max_length=100)]
     display_name: DisplayName
     device_id: DeviceId
     ttl_seconds: Annotated[int, Field(strict=True, ge=60, le=3600)] = 600
