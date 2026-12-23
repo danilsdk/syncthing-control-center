@@ -27,10 +27,10 @@ button, a { display: inline-block; font: inherit; border: 0; color: #171717; tex
 button:hover, a:hover { background: #ff9373 }
 :focus-visible { outline: 3px solid #ffc59d; outline-offset: 3px }
 button:disabled { opacity: .6; cursor: wait }
-#choices { display: grid; gap: 12px }
-#choices button { position: relative; text-align: left; color: var(--ink); padding: 18px 42px 18px 20px; background: #242424; border: 1px solid #ffffff24; border-radius: 13px }
-#choices button:hover { border-color: var(--accent); background: #302825 }
-#choices button::after { content: "→"; position: absolute; right: 17px; top: 16px; font-size: 20px }
+:is(#choices, #sources) { display: grid; gap: 12px }
+:is(#choices, #sources) button:not(.link) { position: relative; text-align: left; color: var(--ink); padding: 18px 42px 18px 20px; background: #242424; border: 1px solid #ffffff24; border-radius: 13px }
+:is(#choices, #sources) button:not(.link):hover { border-color: var(--accent); background: #302825 }
+:is(#choices, #sources) button:not(.link)::after { content: "→"; position: absolute; right: 17px; top: 16px; font-size: 20px }
 button span { display: block; font-size: 14px; margin-top: 5px; font-weight: 400 }
 form label { display: block; font-weight: 600; font-size: 14px; margin: 14px 0 5px }
 form input { display: block; width: 100%; font: inherit; font-weight: 400; padding: 12px; border: 1px solid #ffffff3b; border-radius: 8px; margin-top: 6px }
@@ -42,3 +42,6 @@ input { accent-color: var(--accent) }
 footer { justify-content: space-between; font-size: 13px; margin: 16px 3px }
 #notice { margin: 16px 0 0; color: #ffab8d }
 #notice:empty { display: none }
+#sync-status { display: flex; align-items: baseline; gap: 9px; font-size: 14px; color: var(--ink) }
+#sync-status::before { content: ""; flex: none; width: 8px; height: 8px; background: #89d3a8; border-radius: 50% }
+#sync-status[data-warn]::before { background: var(--accent) }

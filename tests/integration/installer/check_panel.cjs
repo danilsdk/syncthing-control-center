@@ -27,6 +27,16 @@ async function main() {
     assert.equal(page.url(), origin + "/setup/")
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await center.press("Enter")
+    const bundled = process.argv[3] === "bundled"
+    if (bundled) {
+      const prepare = page.getByRole("button", {name: /Подготовить Syncthing/})
+      await expect(prepare).toBeVisible({timeout: 20000})
+      await page.reload()
+      await expect(prepare).toBeVisible()
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      await prepare.click()
+      await expect(page.getByText(/Syncthing подключён/)).toBeVisible({timeout: 90000})
+    }
     const password = page.getByLabel("Пароль")
     await expect(password).toBeVisible({ timeout: 90000 })
     await page.reload()
@@ -37,6 +47,13 @@ async function main() {
     await session
     await expect(page).toHaveURL(origin + "/")
     await expect(page.locator("#root")).not.toBeEmpty()
+    if (bundled) {
+      const nodes = await (await page.request.get(origin + "/api/nodes")).json()
+      assert.equal(nodes.total, 1)
+      assert.equal(nodes.items[0].display_name, "Этот компьютер")
+      assert.equal(nodes.items[0].allow_commands ?? false, false)
+      assert.equal(nodes.items[0].api_status, "ok")
+    }
     await page.goto(url)
     await expect(page.getByRole("link", { name: "Открыть панель" })).toBeVisible()
     await expect(password).toBeHidden()
