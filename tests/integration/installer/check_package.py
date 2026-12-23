@@ -10,13 +10,13 @@ import socket
 import subprocess
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 
 HOST = "127.0.0.1"
-HTTP = build_opener(ProxyHandler({}))
 
 
 def wait_for(probe, process):
@@ -33,6 +33,7 @@ def wait_for(probe, process):
 
 class Session:
     def __init__(self, path):
+        self.http = build_opener(ProxyHandler({}), HTTPCookieProcessor())
         self.origin, self.key = path.read_text("ascii").split("/setup/#")
 
     def call(self, endpoint="state", *, body=None, key=None, origin=None, expected=200):
@@ -44,7 +45,7 @@ class Session:
         }
         data = json.dumps(body).encode() if body is not None else None
         try:
-            response = HTTP.open(
+            response = self.http.open(
                 Request(self.origin + path, data=data, headers=headers), timeout=12
             )
         except HTTPError as error:
@@ -111,6 +112,7 @@ def check(package, work, browser=False):
         with (package / name).open("rb") as file:
             assert hashlib.file_digest(file, "sha256").hexdigest() == expected, name
     print("Contents OK", manifest["versions"], flush=True)
+    bundled = "syncthing" in manifest["versions"]
     profile = work / "центр 1"
     with run(package, profile) as (client, proc):
         assert client.stage("choose")
@@ -118,6 +120,28 @@ def check(package, work, browser=False):
         client.call("center", body={}, origin="http://localhost.invalid", expected=403)
         client.call("/api/auth/me", expected=503)
         client.change("center")
+        if bundled:
+            wait_for(lambda: client.stage("source"), proc)
+            assert not (profile / "local-sync").exists()
+            assert json.loads(client.call())["syncthing"]["choices"] == ["managed", "skip"]
+            client.call("source/managed", body={}, key="", expected=403)
+            client.call("source/unknown", body={}, expected=409)
+            client.change("source/managed")
+            client.call("source/managed", body={}, expected=409)
+            wait_for(lambda: json.loads(client.call())["stage"] != "connecting", proc)
+            wait_for(
+                lambda: json.loads(client.call())["stage"] in {"owner", "source", "failed"}, proc
+            )
+            state = json.loads(client.call())
+            assert state["stage"] == "owner", state["syncthing"]["problem"]
+            assert state["syncthing"]["capabilities"] == ["observe"]
+            config = profile / "local-sync/config.xml"
+            data = ET.parse(config)
+            api_key = data.findtext("gui/apikey").encode()
+            assert api_key and api_key not in client.call()
+            assert not data.findall("folder")
+            identity = (profile / "local-source.json").read_bytes()
+            assert api_key not in identity
         wait_for(lambda: client.stage("owner"), proc)
         client.call("owner", body={"login": "admin", "password": "short"}, expected=422)
         assert client.stage("owner")
@@ -140,6 +164,11 @@ def check(package, work, browser=False):
         wait_for(lambda: client.stage("ready"), proc)
         client.call("/api/auth/login", body=credentials)
         client.call("owner", body=credentials, expected=409)
+        if bundled:
+            assert (profile / "local-source.json").read_bytes() == identity
+            assert api_key == ET.parse(config).findtext("gui/apikey").encode()
+            assert api_key not in client.call()
+            assert api_key not in (profile / "postgres.log").read_bytes()
     print("Busy port, one owner, API login, profile reuse and shutdown OK", flush=True)
     with run(package, work / "device") as (client, proc):
         client.change("device")
@@ -148,10 +177,19 @@ def check(package, work, browser=False):
         client.change("back")
         assert client.stage("choose")
     print("Unpaired device did not create a second center", flush=True)
+    if bundled:
+        from check_existing import check_existing
+
+        check_existing(package, work, run, wait_for)
     if browser:
         with run(package, work / "panel"):
             subprocess.run(
-                ["node", Path(__file__).with_name("check_panel.cjs"), work / "panel/session"],
+                [
+                    "node",
+                    Path(__file__).with_name("check_panel.cjs"),
+                    work / "panel/session",
+                    "bundled" if bundled else "base",
+                ],
                 check=True,
                 timeout=160,
             )
