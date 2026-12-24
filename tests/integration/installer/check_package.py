@@ -60,6 +60,10 @@ class Session:
         state = json.loads(self.call())
         if state["stage"] == "failed":
             raise RuntimeError(f"Failed at {state['failure']}")
+        if state["stage"] == "source" and wanted in {"owner", "ready"}:
+            problem = state["syncthing"]["problem"]
+            if problem:
+                raise RuntimeError(f"Unexpected Syncthing selection during {wanted}: {problem}")
         return state["stage"] == wanted
 
     def change(self, action):

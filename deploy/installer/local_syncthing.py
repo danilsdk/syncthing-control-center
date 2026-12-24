@@ -5,6 +5,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
@@ -143,7 +144,14 @@ def port_available(settings):
         try:
             if os.name == "nt":
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            elif sys.platform == "darwin":
+                # Match the Syncthing listener on restart. A closed TCP session
+                # in TIME_WAIT alone does not mean a live service owns the port.
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("127.0.0.1", port))
+            if sys.platform == "darwin":
+                # Require exclusive listening, not just a successful bind.
+                sock.listen(1)
         except OSError:
             return False
     return True
