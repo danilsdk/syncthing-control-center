@@ -132,4 +132,8 @@ def check_existing(package, work, run, wait_for):
         wait_for(lambda: client.stage("ready"), proc)
         assert not json.loads(client.call())["syncthing"]["capabilities"]
         assert (standard / "config.xml").read_bytes() == other
+    with run(package, profile) as (client, proc):
+        wait_for(lambda: client.stage("source"), proc)
+        assert json.loads(client.call())["syncthing"]["problem"] == "identity_mismatch"
+        assert (standard / "config.xml").read_bytes() == other
     print("Existing and stopped profiles, identity, folder, permissions and isolation OK")

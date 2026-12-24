@@ -106,6 +106,34 @@ def run(package, profile):
         assert not (profile / "database/postmaster.pid").exists()
 
 
+def check_center_without_source(package, profile):
+    account = {"login": "owner", "password": secrets.token_urlsafe(27)}
+    with run(package, profile) as (client, proc):
+        client.change("center")
+        wait_for(lambda: client.stage("source"), proc)
+        client.change("source/skip")
+        wait_for(lambda: client.stage("owner"), proc)
+        client.call("owner", body=account)
+    with run(package, profile) as (client, proc):
+        wait_for(lambda: client.stage("ready"), proc)
+        client.call("/api/auth/login", body=account)
+        assert json.loads(client.call("/api/nodes"))["total"] == 0
+        assert not (profile / "local-sync").exists()
+        client.change("reconnect")
+        wait_for(lambda: client.stage("source"), proc)
+        client.change("source/managed")
+        wait_for(lambda: client.stage("ready"), proc)
+        client.call("/api/auth/login", body=account)
+        (node,) = json.loads(client.call("/api/nodes"))["items"]
+    with run(package, profile) as (client, proc):
+        wait_for(lambda: client.stage("ready"), proc)
+        client.call("/api/auth/login", body=account)
+        (current,) = json.loads(client.call("/api/nodes"))["items"]
+        assert node["id"] == current["id"]
+        assert node["syncthing_device_id"] == current["syncthing_device_id"]
+    print("Center without Syncthing resumed automatically, later connection persisted", flush=True)
+
+
 def check(package, work, browser=False):
     manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
     for name, expected in manifest["files"].items():
@@ -181,6 +209,7 @@ def check(package, work, browser=False):
         from check_existing import check_existing
 
         check_existing(package, work, run, wait_for)
+        check_center_without_source(package, work / "center-only")
     if browser:
         with run(package, work / "panel"):
             subprocess.run(

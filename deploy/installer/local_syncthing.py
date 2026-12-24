@@ -165,6 +165,7 @@ class LocalSyncthing:
     def __init__(self, home, isolated):
         self.isolated = isolated
         self.selection = home / "local-source.json"
+        self.skipped = home / "center-without-source"
         self.paths = {
             "standard": (home if isolated else private_home().parent) / "Syncthing",
             "legacy": (home if isolated else Path.home()) / ".config/syncthing",
@@ -175,6 +176,16 @@ class LocalSyncthing:
         self.active = None
         self.settings = None
         self.last_check = 0
+
+    def center_startup_choice(self):
+        # Never mask a previously pinned or inaccessible profile.
+        if self.skipped.is_file() and not exists(self.selection):
+            return "skip"
+        return None
+
+    def remember_skip(self):
+        if not exists(self.selection) and not exists(self.skipped):
+            write_private(self.skipped, b"1")
 
     def can_connect(self):
         return not self.active and (exists(self.selection) or exists(ROOT / "syncthing"))
@@ -255,6 +266,7 @@ class LocalSyncthing:
         if current is None:
             registry.register(NodeCreate(connection_ref=REF, display_name=NAME))
         self.remember()
+        self.skipped.unlink(missing_ok=True)
 
     def remember(self):
         device = self.settings.expected_device_id

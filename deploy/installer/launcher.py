@@ -172,6 +172,8 @@ class Installation:
         api = create_app(settings, self.db)
         try:
             self.source.register(api.state.registry)
+            if choice == "skip":
+                self.source.remember_skip()
         except Exception as exc:
             self.source.problem = str(exc) if isinstance(exc, SetupIssue) else "registration"
             self.close()
@@ -222,7 +224,8 @@ class Installation:
     @asynccontextmanager
     async def lifespan(self, app):
         if self.role:
-            self.start(self.role)
+            choice = self.source.center_startup_choice() if self.role == "center" else None
+            self.start(self.role, choice)
         try:
             yield
         finally:
