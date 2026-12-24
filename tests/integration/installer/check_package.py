@@ -1,6 +1,7 @@
 """Exercise the unpacked distribution with disposable profiles and real PostgreSQL."""
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -8,6 +9,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
@@ -134,6 +136,23 @@ def check_center_without_source(package, profile):
     print("Center without Syncthing resumed automatically, later connection persisted", flush=True)
 
 
+def occupy_previous_port(listener, port):
+    # On macOS, closed connections from the first launch can still hold this
+    # port in TIME_WAIT. Only the test listener may reuse a closed address.
+    if sys.platform == "darwin":
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    deadline = time.monotonic() + 90
+    while True:
+        try:
+            listener.bind((HOST, port))
+            break
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.25)
+    listener.listen()
+
+
 def check(package, work, browser=False):
     manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
     for name, expected in manifest["files"].items():
@@ -177,8 +196,7 @@ def check(package, work, browser=False):
     print("Migration, protected setup and interruption before owner OK", flush=True)
     credentials = {"login": "owner", "password": secrets.token_urlsafe(27)}
     with socket.socket() as busy:
-        busy.bind((HOST, old_port))
-        busy.listen()
+        occupy_previous_port(busy, old_port)
         with run(package, profile) as (client, proc):
             wait_for(lambda: client.stage("owner"), proc)
             assert client.origin != f"http://{HOST}:{old_port}"
