@@ -49,6 +49,10 @@
       "role": "B"
     },
     {
+      "path": "deploy/macos/**",
+      "role": "B"
+    },
+    {
       "path": "tests/unit/scheduling/**",
       "role": "B"
     },
