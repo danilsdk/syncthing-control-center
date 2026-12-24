@@ -21,12 +21,27 @@ async function main() {
       external.push(route.request().resourceType())
       return route.abort()
     })
+    let starts = 0, dropState = false
+    await page.route(origin + "/setup/center", route => {
+      starts++
+      dropState = true
+      return route.continue()
+    })
+    await page.route(origin + "/setup/state", route => {
+      if (!dropState) return route.continue()
+      dropState = false
+      return route.abort("connectionreset")
+    })
     await page.goto(url)
     const center = page.getByRole("button", { name: /Этот компьютер/ })
     await expect(center).toBeVisible()
     assert.equal(page.url(), origin + "/setup/")
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-    await center.press("Enter")
+    await page.keyboard.press("Tab")
+    await expect(center).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(page.getByText("Нет связи с SCC", {exact: true})).toBeVisible()
+    await expect(center).toBeHidden()
     const bundled = process.argv[3] === "bundled"
     if (bundled) {
       const prepare = page.getByRole("button", {name: /Подготовить Syncthing/})
@@ -39,6 +54,7 @@ async function main() {
     }
     const password = page.getByLabel("Пароль")
     await expect(password).toBeVisible({ timeout: 90000 })
+    assert.equal(starts, 1)
     await page.reload()
     await expect(password).toBeVisible()
     await password.fill(randomBytes(24).toString("base64url"))
@@ -57,9 +73,16 @@ async function main() {
     await page.goto(url)
     await expect(page.getByRole("link", { name: "Открыть панель" })).toBeVisible()
     await expect(password).toBeHidden()
+    // An expired local key must not lead to another automatic setup attempt.
+    await page.route(origin + "/setup/state", route => route.fulfill({ status: 403 }))
+    await page.reload()
+    await expect(page.getByText("Сеанс настройки завершён")).toBeVisible()
+    await expect(page.getByRole("button", { name: "Проверить сейчас" })).toBeHidden()
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("scc-setup")), null)
+    assert.equal(starts, 1)
     assert.deepEqual(errors, [])
     assert.deepEqual(external, [])
-    console.log("Chromium: first run, refresh, automatic login and offline UI OK")
+    console.log("Chromium: keyboard, interrupted read, one launch, automatic login and expired session OK")
   } finally {
     await browser.close()
   }
