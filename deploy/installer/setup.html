@@ -13,15 +13,22 @@
     <i aria-hidden="true" class="emblem"></i>
     Syncthing Control Center
   </header>
-  <section>
+  <section id="connection" hidden aria-labelledby="connection-title">
     <span class="overline">Локальная установка</span>
-    <h1 id="title" aria-live="polite">Запускаем SCC</h1>
+    <h1 id="connection-title" role="alert" tabindex="-1">Нет связи с SCC</h1>
+    <p id="connection-detail"></p>
+    <button id="check-now">Проверить сейчас</button>
+  </section>
+  <section id="wizard">
+    <span class="overline">Локальная установка</span>
+    <h1 id="title" tabindex="-1" aria-live="polite">Запускаем SCC</h1>
     <p id="detail"></p>
-    <progress id="progress" max="100" aria-label="Подготовка компонентов"></progress>
+    <progress hidden id="progress" max="100" aria-label="Подготовка компонентов"></progress>
     <div id="choices" hidden>
       <button data-action="center"><b>Этот компьютер — центр</b><span>Создать панель управления устройствами, папками и расписаниями.</span></button>
       <button data-action="device"><b>Подключиться к центру</b><span>Добавить этот компьютер по приглашению или запустить настроенную службу.</span></button>
     </div>
+    <p id="permissions" hidden>Если система запросит доступ к локальной сети, он нужен для поиска и связи между компьютерами. Разрешайте доступ только в доверенной сети.</p>
     <div id="sources" hidden>
       <button data-source="standard">Подключить Syncthing<span>Стандартный профиль этого пользователя</span></button>
       <button data-source="legacy">Подключить прежний профиль<span>Профиль в .config/syncthing</span></button>
@@ -71,9 +78,10 @@
       </div>
     </div>
     <p role="alert" id="notice"></p>
-    <label id="startup" hidden><input type="checkbox" id="auto"> Запускать SCC при входе в систему</label>
+    <label id="startup" hidden><input type="checkbox" id="auto" aria-describedby="startup-hint"> Запускать SCC при входе в систему</label>
+    <small id="startup-hint" hidden>Система может попросить разрешение на фоновый запуск. Без него SCC можно открывать вручную.</small>
   </section>
-  <footer><span>Данные хранятся на этом компьютере</span><button data-action="stop" class="link" hidden>Остановить SCC</button></footer>
+  <footer id="footer"><span>Данные хранятся на этом компьютере</span><button data-action="stop" class="link" hidden>Остановить SCC</button></footer>
 </main>
 </body>
 </html>

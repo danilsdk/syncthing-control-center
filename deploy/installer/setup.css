@@ -58,3 +58,8 @@ footer { justify-content: space-between; font-size: 13px; margin: 16px 3px }
 #sync-status { display: flex; align-items: baseline; gap: 9px; font-size: 14px; color: var(--ink) }
 #sync-status::before { content: ""; flex: none; width: 8px; height: 8px; background: #89d3a8; border-radius: 50% }
 #sync-status[data-warn]::before { background: var(--accent) }
+
+#permissions, #startup-hint { display: block; font-size: 13px; line-height: 1.5; color: var(--muted) }
+#permissions { margin: 18px 0 0; border-top: 1px solid #ffffff24; padding-top: 14px }
+#startup-hint { margin: 6px 0 0 24px }
+#connection .overline, #wizard[data-failed] .overline { color: #ffab8d }
