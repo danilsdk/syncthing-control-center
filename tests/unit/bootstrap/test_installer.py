@@ -1,5 +1,6 @@
 """Packaging contract and isolated setup. No developer profile or PostgreSQL required."""
 
+import errno
 import importlib.util
 import sys
 import tomllib
@@ -20,6 +21,34 @@ def load(name, file):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def test_previous_port_must_be_occupied_before_restart():
+    check = load("installer_check", ROOT / "tests/integration/installer/check_package.py")
+    check.time = SimpleNamespace(monotonic=Mock(return_value=10), sleep=Mock())
+    check.sys = SimpleNamespace(platform="darwin")
+    listener = Mock()
+    address = (check.HOST, 12345)
+    listener.bind.side_effect = [OSError(errno.EADDRINUSE, "busy"), None]
+    check.occupy_previous_port(listener, address[1])
+    assert [item.args for item in listener.bind.call_args_list] == [(address,), (address,)]
+    listener.listen.assert_called_once_with()
+    listener.setsockopt.assert_called_once_with(
+        check.socket.SOL_SOCKET, check.socket.SO_REUSEADDR, 1
+    )
+
+
+@pytest.mark.parametrize("reason", [errno.EACCES, errno.EADDRINUSE])
+def test_previous_port_does_not_hide_unavailable_listener(reason):
+    check = load("installer_check", ROOT / "tests/integration/installer/check_package.py")
+    check.time = SimpleNamespace(monotonic=Mock(side_effect=[0, 100]), sleep=Mock())
+    listener = Mock()
+    listener.bind.side_effect = OSError(reason, "unavailable")
+    with pytest.raises(OSError) as exc:
+        check.occupy_previous_port(listener, 12345)
+    assert exc.value.errno == reason
+    listener.listen.assert_not_called()
+    check.time.sleep.assert_not_called()
 
 
 def test_namespace_modules_required_in_every_wheel(tmp_path):
