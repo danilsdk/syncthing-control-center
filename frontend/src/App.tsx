@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { hasLocalSetup, SetupNextStep } from "./setup/SetupNextStep";
 import { OperatorWorkspace } from "./access/OperatorWorkspace";
 import { NotificationForm } from "./alerts/NotificationForm";
 import { Devices } from "./devices";
@@ -244,6 +245,11 @@ function Workspace({
   const view = route.section;
   const [revision, setRevision] = useState(0);
   const [logoutError, setLogoutError] = useState("");
+  // The API omits the default administrator role in session responses.
+  const localSetup =
+    provider instanceof ApiProvider &&
+    (session.user.role ?? "administrator") === "administrator" &&
+    hasLocalSetup();
   const [loggingOut, setLoggingOut] = useState(false);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
@@ -381,9 +387,13 @@ function Workspace({
         <header className="title-a">
           <h1>{heading}</h1>
           <div className="right-meta">
-            <span className="source-label">
-              {mode === "mock" ? "Демонстрационные данные" : "Backend API"}
-            </span>
+            {localSetup ? (
+              <a className="text-link" href="/setup/">Настройка центра</a>
+            ) : (
+              <span className="source-label">
+                {mode === "mock" ? "Демонстрационные данные" : "Backend API"}
+              </span>
+            )}
             <button
               className="iconbtn"
               data-tip="Перечитать данные"
@@ -407,6 +417,10 @@ function Workspace({
         {["overview", "folders", "rules"].includes(view) && (
           <ResourceNotice resource={rules} onRetry={reload} />
         )}
+        {localSetup && view === "overview" && !route.id &&
+          nodes.data && !nodes.error && nodes.data.length < 2 && (
+            <SetupNextStep />
+          )}
         <div className="route-enter" key={route.path}>
           {checkingTarget ? (
             <StateCard title="Проверяем папку…" loading />
