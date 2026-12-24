@@ -1,0 +1,8 @@
+{
+  "name": "SCC: macOS ARM64 portable package on GitHub Actions",
+  "when_exists": ["scripts/build_installer.py"],
+  "cwd": ".",
+  "commands": [
+    ["{python}", ".harness/check_macos_bundle.py", "--ci"]
+  ]
+}
