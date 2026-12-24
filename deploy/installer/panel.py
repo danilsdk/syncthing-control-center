@@ -224,7 +224,7 @@ def create_panel(state, stop):
         ):
             state.start("center")
         elif action == "retry" and state.stage in {"invitation", "failed"}:
-            state.start(state.role)
+            state.resume()
         else:
             raise HTTPException(409)
         return Response(status_code=204)

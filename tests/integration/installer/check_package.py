@@ -117,7 +117,15 @@ def check_center_without_source(package, profile):
     with run(package, profile) as (client, proc):
         client.change("center")
         wait_for(lambda: client.stage("source"), proc)
+        # A partial directory must stop setup without losing the source choice.
+        empty = profile / "database"
+        empty.mkdir()
         client.change("source/skip")
+        wait_for(lambda: json.loads(client.call())["stage"] == "failed", proc)
+        assert json.loads(client.call())["failure"] == "database"
+        assert (profile / "center-without-source").is_file()
+        empty.rmdir()
+        client.change("retry")
         wait_for(lambda: client.stage("owner"), proc)
         client.call("owner", body=account)
     with run(package, profile) as (client, proc):

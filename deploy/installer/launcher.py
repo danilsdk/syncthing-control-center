@@ -145,6 +145,10 @@ class Installation:
         self.stage = "connecting"
         try:
             self.source.prepare(choice)
+            # Save the choice before a fallible database start. A pinned
+            # identity still takes precedence on every restart or retry.
+            if self.role == "center" and choice == "skip":
+                self.source.remember_skip()
         except SetupIssue as exc:
             self.source.problem = None if str(exc) == "choose" else str(exc)
             self.source.close()
@@ -172,8 +176,6 @@ class Installation:
         api = create_app(settings, self.db)
         try:
             self.source.register(api.state.registry)
-            if choice == "skip":
-                self.source.remember_skip()
         except Exception as exc:
             self.source.problem = str(exc) if isinstance(exc, SetupIssue) else "registration"
             self.close()
@@ -221,11 +223,14 @@ class Installation:
         if self.stage == "device" and self.agent.poll() is not None:
             self.stage, self.failure = "failed", "agent"
 
+    def resume(self):
+        choice = self.source.center_startup_choice() if self.role == "center" else None
+        self.start(self.role, choice)
+
     @asynccontextmanager
     async def lifespan(self, app):
         if self.role:
-            choice = self.source.center_startup_choice() if self.role == "center" else None
-            self.start(self.role, choice)
+            self.resume()
         try:
             yield
         finally:
