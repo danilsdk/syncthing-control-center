@@ -14,6 +14,7 @@ from app.agents import schemas as admin
 from app.contracts.errors import AppError
 from app.contracts.interfaces import Clock
 from app.models import DeviceAgent, DeviceAgentCommand
+from app.registry import agents as registry
 
 
 def _unauthorized():
@@ -100,6 +101,7 @@ class AgentService:
         )
         self.db.add(agent)
         try:
+            registry.bind(self.db, agent)
             self.db.commit()
         except IntegrityError:
             self.db.rollback()
@@ -147,7 +149,8 @@ class AgentService:
             if now >= agent.expires_at:
                 raise AppError(410, "invitation_expired", "Invitation has expired")
             agent.confirmed_at = now
-            self.db.commit()
+        registry.bind(self.db, agent, payload.node_id)
+        self.db.commit()
         return self._status(agent, now)
 
     def revoke(self, agent_id: UUID) -> admin.AgentStatus:
@@ -155,6 +158,9 @@ class AgentService:
         now = self.clock.now_utc()
         if agent.revoked_at is None:
             agent.revoked_at = now
+            node = registry.managed_by_agent(self.db, agent)
+            if node is not None:
+                node.api_status = "unknown"
             command = self._active(agent_id, now)
             if command is not None:
                 command.status = "revoked" if command.started_at is None else "unknown"
@@ -194,12 +200,17 @@ class AgentService:
             status = "expired"
         else:
             status = "pending" if agent.credential_digest else "invited"
+        selection = (
+            agent.confirmed_at is not None and agent.revoked_at is None and agent.node_id is None
+        )
         return admin.AgentStatus(
             agent_id=agent.id,
+            node_id=agent.node_id,
+            requires_node_selection=selection,
             display_name=agent.display_name,
             device_id=agent.device_id,
             folders=agent.folders,
-            fingerprint=agent.credential_digest[:16] if status == "pending" else None,
+            fingerprint=agent.credential_digest[:16] if status == "pending" or selection else None,
             status=status,
             expires_at=agent.expires_at,
             last_contact_at=agent.last_contact_at,
@@ -218,6 +229,7 @@ class AgentService:
     def _fresh(agent, now):
         return (
             agent.revoked_at is None
+            and agent.node_id is not None
             and agent.error is None
             and AgentService._recent(agent.last_observed_at, now)
         )
@@ -254,11 +266,22 @@ class AgentService:
         self.db.flush()
         return None
 
-    @staticmethod
-    def _can_pause(agent, folder_id: str, now) -> bool:
-        return AgentService._fresh(agent, now) and any(
-            row["folder_id"] == folder_id and row["can_pause"]
-            for row in agent.observation["folders"]
+    def _agent_route(self, agent, *, current=False) -> bool:
+        node = registry.managed_by_agent(self.db, agent)
+        if node is None or not node.enabled:
+            return False
+        return not current or (
+            node.api_status == "ok" and node.last_seen_at == agent.last_observed_at
+        )
+
+    def _can_pause(self, agent, folder_id: str, now) -> bool:
+        return (
+            self._fresh(agent, now)
+            and self._agent_route(agent, current=True)
+            and any(
+                row["folder_id"] == folder_id and row["can_pause"]
+                for row in agent.observation["folders"]
+            )
         )
 
     def heartbeat(self, credential: str, payload: wire.AgentHeartbeat) -> wire.AgentOffer:
@@ -284,6 +307,7 @@ class AgentService:
                     raise _conflict("Observation exceeds registered folder permissions")
             agent.observation = observations
             agent.last_observed_at = now
+        registry.observe(self.db, agent, payload.observation, now)
         command = self._active(agent.id, now)
         offer = (
             wire.AgentCommand(
@@ -318,6 +342,7 @@ class AgentService:
         if (
             agent.confirmed_at is None
             or agent.revoked_at is not None
+            or not self._agent_route(agent)
             or not any(
                 entry["folder_id"] == payload.folder_id and entry["allow_pause"]
                 for entry in agent.folders

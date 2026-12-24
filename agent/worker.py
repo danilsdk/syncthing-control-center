@@ -47,6 +47,9 @@ class Worker:
             folder_id = folder.syncthing_folder_id
             return wire.AgentFolderObservation(
                 folder_id=folder_id,
+                label=folder.label,
+                mode=folder.mode,
+                device_ids=folder.device_ids,
                 paused=folder.paused,
                 can_pause=policy[folder_id],
                 can_verify_files=folder_id in file_permissions and not folder.paused,

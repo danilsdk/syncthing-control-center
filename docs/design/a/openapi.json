@@ -5161,6 +5161,11 @@
             "type": "string",
             "format": "date-time",
             "pattern": "Z$"
+          },
+          "via_agent": {
+            "type": "boolean",
+            "title": "Via Agent",
+            "default": false
           }
         },
         "required": [
@@ -5290,6 +5295,16 @@
           },
           "is_stale": {
             "type": "boolean"
+          },
+          "agent_access": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7791,6 +7806,18 @@
             "pattern": "^[0-9a-f]{16}$",
             "title": "Fingerprint",
             "type": "string"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
           }
         },
         "required": [
@@ -7851,6 +7878,51 @@
             "type": "boolean",
             "title": "Can Transfer Files",
             "default": false
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "sendreceive",
+                  "sendonly",
+                  "receiveonly",
+                  "receiveencrypted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "device_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}$"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Ids"
           }
         },
         "required": [
@@ -8009,6 +8081,23 @@
               }
             ],
             "title": "Version"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "requires_node_selection": {
+            "type": "boolean",
+            "title": "Requires Node Selection",
+            "default": false
           }
         },
         "required": [
@@ -8453,6 +8542,36 @@
           "sha256"
         ],
         "title": "UploadRequest"
+      },
+      "AgentAccess": {
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Agent Id"
+          },
+          "can_pause": {
+            "type": "boolean",
+            "title": "Can Pause"
+          },
+          "can_verify_files": {
+            "type": "boolean",
+            "title": "Can Verify Files"
+          },
+          "can_transfer_files": {
+            "type": "boolean",
+            "title": "Can Transfer Files"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "agent_id",
+          "can_pause",
+          "can_verify_files",
+          "can_transfer_files"
+        ],
+        "title": "AgentAccess"
       }
     },
     "responses": {

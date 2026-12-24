@@ -101,6 +101,7 @@ class NodePatch(PartialDTO):
 
 class Node(DTO):
     id: UUID
+    via_agent: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     display_name: DisplayName
     enabled: StrictBool
     syncthing_device_id: NonEmpty | None
@@ -157,8 +158,16 @@ class FolderTopology(DTO):
     participants: tuple[FolderParticipant, ...]
 
 
+class AgentAccess(DTO):
+    agent_id: UUID
+    can_pause: StrictBool
+    can_verify_files: StrictBool
+    can_transfer_files: StrictBool
+
+
 class Folder(DTO):
     id: UUID
+    agent_access: AgentAccess | None = Field(default=None, exclude_if=lambda value: value is None)
     node_id: UUID
     syncthing_folder_id: SyncthingFolderId
     label: DisplayName

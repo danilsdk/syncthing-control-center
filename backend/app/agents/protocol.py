@@ -7,8 +7,8 @@ from uuid import UUID
 
 from pydantic import AfterValidator, Field, SecretStr, StrictBool, model_validator
 
-from app.contracts.dto import DeviceId
-from app.contracts.types import DTO, NonNegative, SyncthingFolderId, UtcDateTime
+from app.contracts.dto import DeviceId, FolderMode
+from app.contracts.types import DTO, DisplayName, NonNegative, SyncthingFolderId, UtcDateTime
 
 PREFIX = "/api/agent/v1"
 POLL_SECONDS = 10
@@ -79,6 +79,9 @@ class AgentSession(AgentPolicy):
 
 class AgentFolderObservation(DTO):
     folder_id: FolderId
+    label: DisplayName | None = None
+    mode: FolderMode | None = None
+    device_ids: tuple[DeviceId, ...] | None = None
     paused: StrictBool
     can_pause: StrictBool
     can_verify_files: StrictBool = False

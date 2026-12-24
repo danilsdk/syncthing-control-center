@@ -235,7 +235,7 @@ class ManagedNode(IdentityMixin, TimestampsMixin, Base):
     )
 
     display_name: Mapped[str] = mapped_column(String(80))
-    connection_ref: Mapped[str] = mapped_column(String(64))
+    connection_ref: Mapped[str | None] = mapped_column(String(64))
     enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     syncthing_device_id: Mapped[str | None] = mapped_column(Text)
     api_status: Mapped[str] = mapped_column(Text, server_default=text("'unknown'"))
@@ -261,6 +261,9 @@ class DeviceAgent(IdentityMixin, Base):
         ),
     )
 
+    node_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("managed_nodes.id", ondelete="RESTRICT"), index=True
+    )
     device_id: Mapped[str] = mapped_column(String(63))
     display_name: Mapped[str] = mapped_column(String(80))
     folders: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)

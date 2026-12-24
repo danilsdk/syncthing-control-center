@@ -13,6 +13,7 @@ from app.contracts.errors import AppError
 from app.contracts.types import ApiStatus
 from app.db import Database, DatabaseNotReady
 from app.models import CommandExecution, Folder, ManagedNode, SyncRule
+from app.registry.agents import expired
 from app.registry.projections import stale
 
 
@@ -49,7 +50,8 @@ def _member(
     configured = settings.connections.get(node.connection_ref)
     status = ApiStatus(node.api_status)
     if configured is None:
-        status = ApiStatus.UNKNOWN
+        if node.connection_ref is not None:
+            status = ApiStatus.UNKNOWN
     elif configured.expected_device_id not in (None, node.syncthing_device_id):
         status = ApiStatus.IDENTITY_MISMATCH
     threshold = settings.stale_after_seconds
@@ -57,6 +59,7 @@ def _member(
         node.enabled
         and node.syncthing_device_id is not None
         and status == ApiStatus.OK
+        and not expired(node, now)
         and not stale(node.last_seen_at, now, threshold)
     )
     present = online and folder is not None and folder.present
