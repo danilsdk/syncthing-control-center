@@ -25,7 +25,7 @@
 | Windows x64 | `SCC.cmd` | [Сборка с Syncthing](docs/design/a/local-syncthing.md) |
 | macOS на Apple Silicon | `SCC.command` | [Сборка и проверка архива](docs/harness.md#проверка-комплекта-для-macos) |
 
-Это предварительные сборки. [Запуск на двух физических компьютерах без интернета](docs/templates/local-install-acceptance.md) ещё предстоит проверить. Поддержка Intel Mac не заявлена.
+Это предварительные сборки. [Запуск на двух физических компьютерах без интернета](docs/templates/local-install-acceptance.md) ещё предстоит проверить. Для Mac поддерживаем только Apple Silicon. [Установщик для Finder](https://github.com/danilsdk/syncthing-control-center/issues/105) в разработке.
 
 1. На основном компьютере распакуйте архив в постоянную папку, откройте файл запуска из таблицы и выберите **Этот компьютер — центр**.
 2. Если Syncthing уже работает, выберите **Подключить Syncthing**. Для нового профиля нажмите **Подготовить Syncthing**. Если на этом компьютере не нужна своя копия, выберите **Продолжить без Syncthing**.

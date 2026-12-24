@@ -8,6 +8,7 @@
 /backend/app/api/executions.py @danilsdk
 /backend/app/api/analytics.py @danilsdk
 /frontend/ @danilsdk
+/deploy/macos/ @danilsdk
 /tests/unit/scheduling/ @danilsdk
 /tests/unit/reconciliation/ @danilsdk
 /tests/unit/analytics/ @danilsdk
