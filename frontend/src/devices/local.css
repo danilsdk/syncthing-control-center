@@ -1,0 +1,39 @@
+.objects .local-invite,
+.objects .local-service {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.objects .local-code {
+  display: block;
+  padding: 14px;
+  max-width: 100%;
+  border-radius: 12px;
+  text-align: center;
+  font: 600 clamp(14px, 2.1cqw, 22px) monospace;
+  color: var(--ink);
+  background: var(--raised);
+  overflow-wrap: anywhere;
+}
+.objects .local-service {
+  border-block: 1px solid var(--hair);
+  padding-block: 12px;
+}
+.objects .local-service > button {
+  justify-self: start;
+}
+.objects .local-service select {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 10px;
+  background: var(--raised);
+  color: var(--ink);
+  border-radius: 8px;
+}
+.objects .local-service :is(label, dd, dt),
+.objects .local-invite h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

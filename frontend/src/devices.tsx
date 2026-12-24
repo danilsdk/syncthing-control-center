@@ -1,4 +1,6 @@
 import { useCallback, useRef, useState } from "react";
+import { hasLocalSetup } from "./setup/SetupNextStep";
+import { LocalDevices } from "./devices/LocalDevices";
 import { AgentSetup } from "./agents/AgentSetup";
 import { ApiProvider } from "./provider";
 import type { WorkspaceData } from "./folders";
@@ -230,12 +232,13 @@ function Wizard(props: Props & { onDone: () => void }) {
 
 function DeviceRow({
   node,
+  service,
   folders,
   foldersReady,
   onFailure,
   onRefresh,
   provider,
-}: Props & { node: Node }) {
+}: Props & { node: Node; service?: React.ReactNode }) {
   const [editing, setEditing] = useState<"name" | "disable" | null>(null);
   const [name, setName] = useState(node.display_name);
   const [busy, setBusy] = useState(false);
@@ -285,6 +288,7 @@ function DeviceRow({
         </div>
         <Badge value={status} />
       </div>
+      {service}
       {status === "identity_mismatch" && (
         <p className="device-error">
           Device ID изменился. Команды заблокированы. Проверьте устройство и
@@ -409,6 +413,21 @@ function DeviceRow({
 }
 
 export function Devices(props: Props) {
+  if (props.provider instanceof ApiProvider && hasLocalSetup()) {
+    return (
+      <LocalDevices
+        {...props}
+        provider={props.provider}
+        renderNode={(node, service) => (
+          <DeviceRow key={node.id} {...props} node={node} service={service} />
+        )}
+      />
+    );
+  }
+  return <DirectDevices {...props} />;
+}
+
+function DirectDevices(props: Props) {
   const { nodes, folders, foldersReady, provider, revision, onFailure } = props;
   const [adding, setAdding] = useState(!nodes.length);
   const [showAgents, setShowAgents] = useState(false);
