@@ -154,12 +154,14 @@ def verify(stage, output):
     run("/bin/sh", "-n", script, env=env)
     check_launch_agent(package, stage / "home", env)
     for check, options in [
-        ("installer/check_package.py", ["--browser"]),
-        ("pairing/check_pairing.py", ["--browser"]),
-        ("registry/check_agent_package.py", []),
+        ("integration/installer/check_package.py", ["--browser"]),
+        ("integration/pairing/check_pairing.py", ["--browser"]),
+        ("integration/registry/check_agent_package.py", []),
+        ("e2e/ui/setup/check_wizard.py", []),
+        ("e2e/ui/pairing/check_devices.py", []),
     ]:
         print(f"macOS bundle: {check}", flush=True)
-        run(sys.executable, f"tests/integration/{check}", package, *options, env=env)
+        run(sys.executable, f"tests/{check}", package, *options, env=env)
     if output:
         with output.open("xb") as dest, kit.open("rb") as src:
             shutil.copyfileobj(src, dest)
