@@ -32,6 +32,7 @@ from app.contracts.interfaces import (
     source_session_id,
 )
 from app.contracts.types import NonEmpty, SyncthingFolderId
+from app.syncthing_adapter.inventory import LocalFolder, LocalInventory, read_devices
 from app.syncthing_adapter.transport import HttpTransport, Transport
 
 FOLDER_ID = TypeAdapter(SyncthingFolderId)
@@ -251,6 +252,24 @@ class HttpSyncthingAdapter:
             if len({item.syncthing_folder_id for item in folders}) != len(folders):
                 raise AdapterError("invalid_response")
             return folders
+
+    def local_inventory(self) -> LocalInventory:
+        """Local planning only. Never include these paths in a heartbeat."""
+        with self._operation():
+            before = self._system()
+            values = self._json("/rest/config/folders")
+            if not isinstance(values, list):
+                raise AdapterError("invalid_response")
+            folders = tuple(LocalFolder.read(self._folder(value), value) for value in values)
+            if len({folder.folder_id for folder in folders}) != len(folders):
+                raise AdapterError("invalid_response")
+            devices = read_devices(self._json("/rest/config/devices"))
+            after = self._system()
+            if before.source_session_id != after.source_session_id:
+                raise AdapterError("session_changed")
+            if before.device_id not in devices:
+                raise AdapterError("invalid_response")
+            return LocalInventory(before.device_id, before.source_session_id, folders, devices)
 
     def read_folder(self, folder_id: str) -> FolderConfig:
         with self._operation():
