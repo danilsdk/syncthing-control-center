@@ -1,5 +1,6 @@
 """Read-only, two-sided folder planning. No consent or write authority is implied."""
 
+import hashlib
 import os
 import stat
 import unicodedata
@@ -13,7 +14,7 @@ from app.contracts.types import DTO
 from app.syncthing_adapter.inventory import LocalFolder, LocalInventory, Peer
 
 Action = Literal["add_device", "create_folder", "add_member"]
-Contents = Literal["missing", "empty", "nonempty", "unavailable"]
+Contents = Literal["missing", "empty", "nonempty", "configured", "unavailable"]
 
 
 class Selection(DTO):
@@ -27,8 +28,9 @@ class Selection(DTO):
 @dataclass(frozen=True)
 class Directory:
     contents: Contents
-    # Used only on this device to invalidate an old choice, never sent to the panel.
-    identity: tuple[int, int] | None = field(default=None, repr=False)
+    # The journal needs to detect replacement without storing paths or file IDs.
+    location: str = field(default="", repr=False)
+    identity: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -75,19 +77,30 @@ def _identify(path: Path) -> tuple[bool, tuple[int, int]] | None:
         return None
 
 
-def _directory(path: Path) -> Directory:
+def _stamp(selection: Selection, value: object) -> str:
+    return hashlib.sha256(selection.directory_id.bytes + repr(value).encode()).hexdigest()
+
+
+def _directory(path: Path, selection: Selection, configured: bool) -> Directory:
     """Inspect one approved local directory, without creating it or listing file names."""
     location = _identify(path)
     if location is None:
         return Directory("unavailable")
     exists, identity = location
+    parent = _identify(path.parent)
+    if parent is None and path.parent != path.parent.parent:
+        return Directory("unavailable")
+    name = _stamp(selection, (str(path), parent))
     if not exists:
-        return Directory("missing", identity)
+        return Directory("missing", name)
+    stamp = _stamp(selection, identity)
+    if configured:
+        return Directory("configured", name, stamp)
     try:
         with os.scandir(path) as entries:
             contents = "nonempty" if next(entries, None) is not None else "empty"
         if _identify(path) == location:
-            return Directory(contents, identity)
+            return Directory(contents, name, stamp)
     except (OSError, ValueError):
         pass
     return Directory("unavailable")
@@ -98,9 +111,7 @@ def _parts(path: Path) -> tuple[str, ...]:
     return tuple(unicodedata.normalize("NFC", part).casefold() for part in path.parts)
 
 
-def _paths(
-    folders: tuple[LocalFolder, ...], folder_id: str, selected: Path, location: Directory
-) -> set[str]:
+def _paths(folders: tuple[LocalFolder, ...], folder_id: str, selected: Path) -> set[str]:
     conflicts = set()
     for folder in folders:
         path = Path(folder.path)
@@ -120,11 +131,7 @@ def _paths(
             candidate = _identify(path)
             if candidate is None:
                 conflicts.add("unresolved_path")
-            elif (
-                candidate[0]
-                and location.contents != "missing"
-                and candidate[1] == location.identity
-            ):
+            elif candidate[0] and candidate == _identify(selected):
                 conflicts.add("path_in_use")
     return conflicts
 
@@ -151,8 +158,8 @@ def inspect_local(
 
     folder = next((f for f in inventory.folders if f.folder_id == folder_id), None)
     other = inventory.devices.get(peer.device_id)
-    location = _directory(directory)
-    conflicts = _paths(inventory.folders, folder_id, directory, location)
+    location = _directory(directory, selection, folder is not None)
+    conflicts = _paths(inventory.folders, folder_id, directory)
     warnings = []
     steps: list[Action] = []
     if location.contents == "unavailable" or (folder and location.contents == "missing"):
