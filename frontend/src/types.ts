@@ -78,6 +78,7 @@ export interface Connection {
 export type NodeChange = { display_name: string } | { enabled: boolean };
 
 export interface Node {
+  via_agent?: boolean;
   allow_commands?: boolean;
   id: string;
   display_name: string;
@@ -162,7 +163,17 @@ export interface AgentInvitation {
   expires_at: string;
 }
 
+export interface LocalInvitation {
+  codes: string[];
+  expires: number;
+  proof: string | null;
+  approved: boolean;
+  unavailable: boolean;
+}
+
 export interface DeviceAgent extends AgentInvitationRequest {
+  node_id?: string | null;
+  requires_node_selection?: boolean;
   agent_id: string;
   status: "invited" | "pending" | "expired" | "offline" | "online" | "revoked";
   fingerprint: string | null;

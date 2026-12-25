@@ -2,6 +2,7 @@ import type {
   AnalyticsSummary,
   AgentInvitation,
   AgentInvitationRequest,
+  LocalInvitation,
   DeviceAgent,
   StorageChange,
   StorageSettings,
@@ -361,6 +362,31 @@ export class ApiProvider implements Provider {
       { method: "DELETE", signal },
     );
   }
+  private localHeaders() {
+    // The setup key is scoped to the loopback wizard, never to the public API.
+    const key = location.protocol === "http:" && location.hostname === "127.0.0.1"
+      ? sessionStorage.getItem("scc-setup") : null;
+    if (!key) throw new ProviderError("Откройте SCC на компьютере с центром.", "setup_required");
+    return { "X-SCC-Setup": key };
+  }
+  async localInvitation(signal: AbortSignal) {
+    const data = await this.request<LocalInvitation>("/setup/lan/status", {
+      signal, headers: this.localHeaders(), redirect: "error", cache: "no-store",
+    });
+    if (!Number.isInteger(data.expires) || data.expires < 0 ||
+        !Array.isArray(data.codes) || data.codes.some(code => typeof code !== "string") ||
+        (data.proof !== null && !/^[0-9A-F]{4}( [0-9A-F]{4}){3}$/.test(data.proof)) ||
+        typeof data.approved !== "boolean" || typeof data.unavailable !== "boolean") {
+      throw new ProviderError("Не удалось проверить приглашение.", "invalid_response");
+    }
+    return data;
+  }
+  changeLocalInvitation(action: "invite" | "approve" | "cancel", proof?: string) {
+    return this.request<void>("/setup/lan/" + action, {
+      method: "POST", headers: this.localHeaders(), redirect: "error",
+      body: JSON.stringify(action === "approve" ? { proof } : {}),
+    });
+  }
   listAgents(signal?: AbortSignal) {
     return this.all<DeviceAgent>("/api/agents", signal);
   }
@@ -369,9 +395,9 @@ export class ApiProvider implements Provider {
       method: "POST", body: JSON.stringify(input),
     });
   }
-  confirmAgent(id: string, fingerprint: string) {
+  confirmAgent(id: string, fingerprint: string, nodeId?: string) {
     return this.request<DeviceAgent>(`/api/agents/${encodeURIComponent(id)}/confirm`, {
-      method: "POST", body: JSON.stringify({ fingerprint }),
+      method: "POST", body: JSON.stringify({ fingerprint, node_id: nodeId }),
     });
   }
   revokeAgent(id: string) {
