@@ -35,6 +35,36 @@ if TYPE_CHECKING:
     from app.contracts.dto import DisableRuleAndPause, ManualPauseRequest, TemporaryPause
 
 
+class ProvisioningAttempt(IdentityMixin, Base):
+    """Committed before a remote write. Immutable target and preview, separate result."""
+
+    __tablename__ = "provisioning_attempts"
+    __table_args__ = (
+        UniqueConstraint("operation_id", "sequence"),
+        CheckConstraint("sequence > 0 AND position BETWEEN 0 AND 3", name="step_range"),
+        CheckConstraint("action IN ('add_device', 'create_folder', 'add_member')", name="action"),
+        CheckConstraint(
+            "status IN ('started', 'verified', 'unknown', 'rejected', 'changed')", name="status"
+        ),
+        CheckConstraint("(status = 'verified') = (verified_digest IS NOT NULL)", name="evidence"),
+        CheckConstraint("(status = 'started') = (checked_at IS NULL)", name="checked"),
+    )
+
+    operation_id: Mapped[UUID] = mapped_column()
+    sequence: Mapped[int] = mapped_column()
+    owner_id: Mapped[UUID] = mapped_column()
+    node_id: Mapped[UUID] = mapped_column()
+    folder_id: Mapped[str] = mapped_column(String(255))
+    position: Mapped[int] = mapped_column()
+    action: Mapped[str] = mapped_column(String(16))
+    plan_digest: Mapped[str] = mapped_column(CHAR(64))
+    before_json: Mapped[str] = mapped_column(Text())
+    status: Mapped[str] = mapped_column(String(12))
+    verified_digest: Mapped[str | None] = mapped_column(CHAR(64))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class FileUpload(Base):
     __tablename__ = "file_uploads"
     __table_args__ = (
