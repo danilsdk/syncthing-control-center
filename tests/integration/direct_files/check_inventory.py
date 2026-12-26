@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 from contextlib import ExitStack
+from datetime import datetime, timedelta
 from pathlib import Path
 from secrets import token_urlsafe
 from unittest.mock import patch
@@ -42,6 +43,35 @@ def exercise(api, db, stack, nodes, roots, password, browser):
     }
     api.request("PUT", path + "/storage", change, headers=headers)
 
+    rule_path = path + "/control"
+    required_id = workers[1][0].profile.device_id
+    _, empty = api.request("GET", rule_path)
+    assert empty == {
+        "revision": 0,
+        "storage_revision": 1,
+        "required_device_ids": [],
+        "minutes": None,
+    }
+    rule = empty | {"required_device_ids": [required_id], "minutes": 45}
+    api.request("PUT", rule_path, rule | {"minutes": 0}, headers=headers, expected=422)
+    api.request(
+        "PUT",
+        rule_path,
+        rule | {"required_device_ids": ["-".join(["ABCDEFG"] * 8)]},
+        headers=headers,
+        expected=422,
+    )
+    _, saved = api.request("PUT", rule_path, rule, headers=headers)
+    assert saved == rule | {"revision": 1}
+    api.request("PUT", rule_path, rule, headers=headers, expected=409)
+
+    def verify_rule(version, minutes):
+        assert [d["device_id"] for d in version["recipients"] if d["required"]] == [required_id]
+        assert version["required_evidence"] == "device_bytes"
+        assert datetime.fromisoformat(version["deadline_at"]) - datetime.fromisoformat(
+            version["discovered_at"]
+        ) == timedelta(minutes=minutes)
+
     def poll():
         for worker, _ in workers:
             assert worker.poll() == "ok"
@@ -61,6 +91,7 @@ def exercise(api, db, stack, nodes, roots, password, browser):
     assert len(current()) == 1, api.request("GET", path + "/inventory")[1]
     original = current()[0]
     assert original["source"] == "local"
+    verify_rule(original, 45)
     assert not any(
         d["content_check"] and d["content_check"]["current"]
         for d in original["recipients"]
@@ -84,6 +115,10 @@ def exercise(api, db, stack, nodes, roots, password, browser):
         worker.profile = worker.profile.model_copy(update={"center": api.url})
         worker.files.profile = worker.profile
     headers = live.panel_session(api, api.url, password)
+    assert api.request("GET", rule_path)[1] == saved
+    _, updated = api.request("PUT", rule_path, saved | {"minutes": 60}, headers=headers)
+    assert updated["revision"] == 2
+    verify_rule(current()[0], 45)
     poll()
     poll()
     state = api.request("GET", path + "/inventory")[1]
@@ -96,6 +131,8 @@ def exercise(api, db, stack, nodes, roots, password, browser):
     (latest,) = current()
     assert len(history()) == 2 and latest["previous_id"] == original["id"]
     assert latest["id"] != original["id"]
+    verify_rule(latest, 60)
+    print("Automatic copy goals survive restart and preserve older deadlines OK", flush=True)
     assert all(
         not d["content_check"] or not d["content_check"]["current"]
         for v in history()
@@ -168,6 +205,10 @@ def exercise(api, db, stack, nodes, roots, password, browser):
         )
         stack.enter_context(live.listener(first.files))
         api.request("PUT", path + "/storage", change, headers=headers)
+        _, reset = api.request("GET", rule_path)
+        assert not reset["required_device_ids"] and reset["storage_revision"] == 2
+        api.request("PUT", rule_path, updated, headers=headers, expected=409)
+        api.request("PUT", rule_path, updated | {"storage_revision": 2}, headers=headers)
         try:
             center.report_inventory(report.model_copy(update={"request_id": stale.request_id}))
         except CenterError as exc:
@@ -204,6 +245,7 @@ def exercise(api, db, stack, nodes, roots, password, browser):
         (web,) = current()
         assert web["source"] == "web" and web["id"] == ticket["version_id"]
         assert len(history()) == 9
+        verify_rule(web, 60)
         print("Chromium PUT racing two scans, single web version and revision check OK", flush=True)
 
     (plan,) = center.inventory_plans(request)

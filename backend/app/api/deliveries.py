@@ -12,8 +12,14 @@ from app.agents.inventory_protocol import InventoryView
 from app.agents.protocol import STALE_SECONDS
 from app.api.auth import CSRF_PARAMETER, ORIGIN_PARAMETER, require_user
 from app.api.dependencies import scoped_folder
-from app.contracts.dto import DeliveryHistory, DeliveryPolicy, DeliveryVersionView, Error
-from app.delivery import store
+from app.contracts.dto import (
+    DeliveryHistory,
+    DeliveryPolicy,
+    DeliveryVersionView,
+    DirectControlRule,
+    Error,
+)
+from app.delivery import control, store
 from app.file_gateway.mode import lock_mode, require_server_copy
 from app.file_gateway.service import _binding
 from app.models import DeliveryVersion, DirectFolder
@@ -70,6 +76,36 @@ def update(request: Request, folder_id: UUID, version_id: UUID, policy: Delivery
 direct_history_router = APIRouter(
     prefix="/api/direct-files", tags=["Direct files"], dependencies=[Depends(require_user)]
 )
+
+
+@direct_history_router.get(
+    "/{folder_id}/control", operation_id="direct_control_rule", responses=READ_ERRORS
+)
+def get_control(request: Request, folder_id: UUID) -> DirectControlRule:
+    with scoped_folder(request, folder_id, "direct_delivery_history", "read_files") as db:
+        return control.current(db, direct_files.active_mode(db, folder_id))
+
+
+@direct_history_router.put(
+    "/{folder_id}/control",
+    operation_id="save_direct_control_rule",
+    responses=READ_ERRORS | {403: {"model": Error}, 409: {"model": Error}},
+    openapi_extra={"parameters": [ORIGIN_PARAMETER, CSRF_PARAMETER]},
+)
+def save_control(request: Request, folder_id: UUID, rule: DirectControlRule) -> DirectControlRule:
+    with scoped_folder(
+        request, folder_id, "direct_delivery_policy", "manage_folder", "read_files"
+    ) as db:
+        lock_mode(db, folder_id)
+        mode = direct_files.active_mode(db, folder_id)
+        return control.save(
+            db,
+            mode,
+            direct_files.selected_devices(db, mode),
+            rule,
+            request.state.user_session.user.id,
+            request.app.state.clock.now_utc(),
+        )
 
 
 @direct_history_router.get(

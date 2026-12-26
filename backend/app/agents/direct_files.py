@@ -12,6 +12,7 @@ from app.agents import files_protocol as wire
 from app.agents.protocol import token_digest
 from app.agents.service import AgentService
 from app.contracts.errors import AppError
+from app.delivery import control
 from app.demo_files import FORMATS, invalid
 from app.file_gateway.mode import lock_mode
 from app.file_gateway.source import require_detached
@@ -338,28 +339,17 @@ def finish(service, credential, use):
     if db.get(DeliveryVersion, plan.version_id) is not None:
         return
     now = service.clock.now_utc()
-    db.add(
-        DeliveryVersion(
-            id=plan.version_id,
-            folder_id=mode.folder_id,
-            binding=direct_binding(mode),
-            filename=plan.filename,
-            size=plan.size,
-            sha256=plan.sha256,
-            source="web",
-            upload_id=plan.version_id.hex[:16],
-            discovered_at=now,
-            device_only=True,
-            required_evidence="device_bytes",
-        )
+    version = DeliveryVersion(
+        id=plan.version_id,
+        folder_id=mode.folder_id,
+        binding=direct_binding(mode),
+        filename=plan.filename,
+        size=plan.size,
+        sha256=plan.sha256,
+        source="web",
+        upload_id=plan.version_id.hex[:16],
+        discovered_at=now,
+        device_only=True,
+        required_evidence="device_bytes",
     )
-    db.flush()
-    for device in selected_devices(db, mode):
-        db.add(
-            DeliveryRecipient(
-                version_id=plan.version_id,
-                device_id=device.device_id,
-                state="waiting",
-                observed_at=now,
-            )
-        )
+    control.publish(db, version, selected_devices(db, mode), control.current(db, mode))
