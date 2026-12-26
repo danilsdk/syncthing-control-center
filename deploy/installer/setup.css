@@ -63,3 +63,12 @@ footer { justify-content: space-between; font-size: 13px; margin: 16px 3px }
 #permissions { margin: 18px 0 0; border-top: 1px solid #ffffff24; padding-top: 14px }
 #startup-hint { margin: 6px 0 0 24px }
 #connection .overline, #wizard[data-failed] .overline { color: #ffab8d }
+
+#sharing { border-top: 1px solid #ffffff24; margin-top: 22px; padding-top: 20px; overflow-wrap: anywhere }
+#share-heading { margin: 0 0 6px; font-size: 19px }
+#sharing p, #share-select { font-size: 14px; margin: 0 0 12px }
+#share-notes { white-space: pre-line; background: #242424; padding: 12px; border-radius: 10px }
+#share-notes:empty { display: none }
+#share-buttons { padding: 0; border: 0; margin: 0; display: grid; gap: 8px; min-width: 0 }
+#share-select { min-width: 0; display: grid; gap: 6px }
+#share-agent { width: 100%; padding: 10px; font: inherit; border-radius: 8px }

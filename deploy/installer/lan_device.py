@@ -1,9 +1,10 @@
-"""Outbound, read-only A18 worker for an enrolled portable device."""
+"""Outbound observer and local consent handler for an enrolled portable device."""
 
 import json
 import secrets
 import socket
 import threading
+from time import monotonic
 from typing import Annotated
 from uuid import uuid4
 
@@ -11,6 +12,7 @@ from app.agents import protocol as wire
 from app.contracts.types import DisplayName
 from app.registry.resolver import configured_connection
 from app.syncthing_adapter import HttpSyncthingAdapter
+from folder_exchange import Receiver
 from invitation import comparison
 from lan_transport import code, decode, discover, exchange
 from local_stack import write_private
@@ -31,6 +33,8 @@ class Rejected(Exception):
 
 class Device:
     def __init__(self, state):
+        self.receiver = Receiver(state, self)
+        self.share_pending = False
         self.path = state.home / "lan-device.json"
         self.isolated = state.isolated
         self.source = state.source
@@ -121,6 +125,7 @@ class Device:
 
     def close(self):
         self.stop.set()
+        self.receiver.close()
         if self.adapter:
             self.adapter.close()
         if self.thread:
@@ -174,6 +179,7 @@ class Device:
         if self.record["pending"]:
             self.record["pending"] = False
             self.save()
+        self.share_pending = response.get("sharing") is True
         return session
 
     def heartbeat(self, heartbeat):
@@ -202,9 +208,21 @@ class Device:
             delay = 10
             try:
                 self.status = "online" if self.worker.poll() == "ok" else "source_error"
+                if self.status == "online" and (
+                    self.share_pending
+                    or self.receiver.phase in ("offered", "selected", "allowed")
+                    or self.receiver.decline_pending
+                ):
+                    until = monotonic() + delay
+                    while not self.stop.is_set() and monotonic() < until:
+                        if not self.receiver.tick():
+                            break
+                        self.stop.wait(0.2 if self.receiver.phase == "allowed" else 0.8)
+                    delay = 0
             except Rejected as exc:
                 self.status = str(exc)
                 if self.status != "waiting":
+                    self.receiver.close()
                     return
                 delay = 2
             except Exception:

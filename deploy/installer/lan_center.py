@@ -1,4 +1,4 @@
-"""The LAN listener offers enrollment and observation only. The admin API stays local."""
+"""The LAN listener handles enrollment, observation and consent. The admin API stays local."""
 
 import threading
 from contextlib import contextmanager
@@ -8,6 +8,7 @@ from app.agents.service import AgentService
 from app.contracts.errors import AppError
 from app.contracts.interfaces import SystemClock
 from app.contracts.types import DisplayName
+from folder_exchange import Sharing
 from invitation import Invitation
 from lan_transport import Listener, addresses, code
 from pydantic import TypeAdapter
@@ -19,6 +20,7 @@ class Hub:
         self.db = state.db
         self.isolated = state.isolated
         self.invite = Invitation()
+        self.sharing = Sharing(state)
         self.lock = threading.RLock()
         self.listener = None
         self.enabled = self.home / "lan-enabled"
@@ -45,6 +47,7 @@ class Hub:
             self.listener = listener
 
     def close(self):
+        self.sharing.close()
         if self.listener:
             self.listener.close()
             self.listener = None
@@ -117,6 +120,20 @@ class Hub:
             credential = message["credential"]
             if not isinstance(credential, str) or not wire.TOKEN_PATTERN.fullmatch(credential):
                 raise ValueError
+            if op in ("share", "session"):
+                with self.service() as service:
+                    session = service.session(credential)
+                # Release the session row lock before rechecking owner and registry.
+                if op == "session":
+                    return dict(
+                        status="ok",
+                        data=session.model_dump(mode="json"),
+                        sharing=self.sharing.available(session.agent_id),
+                    )
+                try:
+                    return self.sharing.poll(session, message)
+                except Exception:
+                    return {"status": "denied"}
             with self.service() as service:
                 if op == "register":
                     with self.lock:
@@ -127,9 +144,7 @@ class Hub:
                         service.register_lan_observer(session, credential, name)
                         self.invite.cancel()
                         return {"status": "ok"}
-                if op == "session":
-                    result = service.session(credential)
-                elif op == "heartbeat":
+                if op == "heartbeat":
                     heartbeat = wire.AgentHeartbeat.model_validate(message["heartbeat"])
                     result = service.heartbeat(credential, heartbeat)
                 else:
