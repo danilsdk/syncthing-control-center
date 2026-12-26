@@ -229,6 +229,23 @@ export interface ContentCheck {
 
 export type DeliveryEvidence = "syncthing" | "device_bytes";
 
+export interface DirectControlRule {
+  revision: number;
+  storage_revision: number;
+  required_device_ids: string[];
+  minutes: number | null;
+}
+
+export interface InventoryView {
+  devices: {
+    agent_id: string;
+    status: "initial" | "complete" | "settling" | "unavailable" | "limit" | "unknown";
+    observed_at: string | null;
+    pending: string[];
+  }[];
+  conflicts: string[];
+}
+
 export interface DeliveryPolicy {
   required_device_ids: string[];
   deadline_at: string | null;

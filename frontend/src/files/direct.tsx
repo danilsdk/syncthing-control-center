@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { DeliveryDetails, hasCurrentContentCheck } from "../deliveries/details";
+import { DeliveryDetails } from "../deliveries/details";
+import { ControlRule } from "../deliveries/ControlRule";
+import { localTime } from "../deliveries/localTime";
+import { readiness, Readiness, useInventory } from "../deliveries/readiness";
 import { useDeliveryHistory } from "../deliveries/history";
 import type { WorkspaceData } from "../folders";
 import { folderName, folderPath, useSettings } from "../identity";
@@ -7,7 +10,7 @@ import { PageLink, useQueryUpdate, useRoute } from "../navigation";
 import type { ApiProvider } from "../provider";
 import { agentCanTransfer, browserUnavailable, probeDevice, transfer } from "../storage/direct-connection";
 import type { DeliveryVersion, StorageSettings, TransferTicket } from "../types";
-import { formatTime, ResourceNotice, useResource } from "../ui";
+import { ResourceNotice, useResource } from "../ui";
 import { ACCEPT, digest, MAX_SIZE, sizeLabel } from "./transfer";
 import "../storage/storage.css";
 
@@ -37,6 +40,9 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
     return () => clearTimeout(timer);
   }, [agents.loading, refreshAgents]);
 
+  const { inventory, now } = useInventory(provider, folderId, revision + agentRefresh, onFailure);
+  const evidence = { folderId: folder?.syncthing_folder_id ?? "", storage, agents: agents.data, scans: inventory.data, now };
+  const uploadEnabled = storage.members.some((item) => item.agent_id === storage.source_agent_id && item.browser_origin);
   const deviceNames = new Map(agents.data?.map((agent) => [agent.device_id, agent.display_name]));
   const targets = new Map<string, Target>();
   const memberDevices: string[] = [];
@@ -52,10 +58,9 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
   const visible = history.data?.items.filter((item) =>
     (showArchive || !item.ended_at) && item.filename.toLocaleLowerCase("ru").includes(search.trim().toLocaleLowerCase("ru")),
   );
-  const downloadTargets = version?.ended_at === null ? [...targets.values()].filter((target) =>
-    version.recipients.some((recipient) => recipient.device_id === target.deviceId &&
-      hasCurrentContentCheck(version, recipient)),
-  ) : [];
+  const currentCopies = version && readiness(version, evidence).checked;
+  const downloadTargets = version?.source === "web" && version.ended_at === null ?
+    [...targets.values()].filter((target) => currentCopies?.has(target.deviceId)) : [];
   function openVersion(id: string) {
     setQuery({ version: id, file: undefined, sha256: undefined, filename: undefined });
   }
@@ -67,8 +72,9 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
       </div>
       <section className="file-scope storage-panel">
         <h2>Только на устройствах</h2>
-        <p>Новые файлы сохраняются на источнике, а центр хранит метаданные версии.</p>
-        <p>Источник загрузки · {agents.data?.find((row) => row.agent_id === storage.source_agent_id)?.display_name ?? "Нет данных о службе"}</p>
+        <p>Файлы остаются на компьютерах. Центр получает сведения о версиях и проверках.</p>
+        {uploadEnabled ? <p>Источник загрузки · {agents.data?.find((row) => row.agent_id === storage.source_agent_id)?.display_name ?? "Нет данных о службе"}</p> :
+          <p>Веб-загрузка отключена. Служба автоматически обнаружит файлы в корне папки, если на компьютере разрешён контроль.</p>}
         <h3>Участники обмена</h3>
         <ul>{storage.members.map((member) => {
           const agent = agents.data?.find((row) => row.agent_id === member.agent_id);
@@ -83,10 +89,20 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
         {source ? (
           <DirectUpload key={JSON.stringify(source)} target={source} provider={provider} folderId={folderId}
             onFailure={onFailure} onOpen={(id) => { openVersion(id); refreshHistory(); }} onRefresh={refreshHistory} />
-        ) : !agents.loading && (
+        ) : uploadEnabled && !agents.loading && (
           <p role="status">Источник загрузки недоступен. Проверьте подключение и файловый доступ локальной службы в настройках папки.</p>
         )}
       </section>
+      <ControlRule key={folderId + "/" + storage.revision} folderId={folderId} provider={provider} storage={storage}
+        agents={agents.data} revision={revision} onFailure={onFailure} />
+      {inventory.error && <p role="status">Нет свежих данных обхода. Службы проверятся повторно автоматически.</p>}
+      {inventory.data?.devices.some((scan) => ["unknown", "unavailable"].includes(scan.status)) &&
+        <p>Для части устройств нет данных обхода. Проверьте подключение и разрешение на контроль папки.</p>}
+      {inventory.data?.devices.some((scan) => scan.status === "initial" || scan.pending.length > 0) &&
+        <p>Служба ждёт завершения записи файлов. Проверка продолжится автоматически.</p>}
+      {inventory.data?.devices.some((scan) => scan.status === "limit") &&
+        <p>Превышен лимит обхода папки. Проверьте количество и объём файлов.</p>}
+      {inventory.data?.conflicts.map((name) => <p role="status" key={name}>Различаются копии · {name}</p>)}
       <ResourceNotice resource={history} onRetry={refreshHistory} />
       {history.data && (
         <div className="file-grid">
@@ -101,7 +117,8 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
             {visible?.map((item) => (
               <button type="button" className="file-row" key={item.id} aria-pressed={item.id === versionId}
                 onClick={() => openVersion(item.id)}>
-                <span>{item.filename}<small>{sizeLabel(item.size)} · {formatTime(item.discovered_at)}</small>
+                <span>{item.filename}<small>{sizeLabel(item.size)} · {localTime(item.discovered_at)}</small>
+                  {!item.ended_at && <small>{item.source === "local" ? "Из папки" : "Из панели"} · Сверено копий · {readiness(item, evidence).checked.size}</small>}
                   {item.ended_at && <small>Архивная версия</small>}
                 </span>
               </button>
@@ -111,11 +128,13 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
           {version ? (
             <section className="file-copy">
               <h2>{version.filename}</h2>
+              {!version.ended_at && <Readiness version={version} evidence={evidence} />}
               {version.ended_at ? <p>Содержимое архивной версии недоступно.</p> :
+                version.source === "local" ? <p>Эта версия обнаружена на диске. Откройте её в папке на устройстве.</p> :
                 <DirectDownload key={version.id} version={version} targets={downloadTargets} names={deviceNames}
                   provider={provider} folderId={folderId} onFailure={onFailure} />}
               <details><summary>SHA-256 версии</summary><code>{version.sha256}</code></details>
-              <DeliveryDetails key={version.id} version={version} direct deviceNames={deviceNames}
+              <DeliveryDetails key={version.id} version={version} direct currentCopies={currentCopies} deviceNames={deviceNames}
                 configuredPeers={agents.data ? memberDevices : undefined} folderId={folderId} provider={provider}
                 onFailure={onFailure} onRefresh={refreshHistory} onOpenVersion={openVersion} />
             </section>
