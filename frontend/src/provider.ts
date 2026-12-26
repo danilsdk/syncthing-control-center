@@ -4,6 +4,8 @@ import type {
   AgentInvitationRequest,
   LocalInvitation,
   DeviceAgent,
+  DirectControlRule,
+  InventoryView,
   StorageChange,
   StorageSettings,
   TransferTicket,
@@ -440,6 +442,30 @@ export class ApiProvider implements Provider {
       { method: "POST", signal },
     );
   }
+  async inventory(folderId: string, signal: AbortSignal) {
+    const data = await this.request<InventoryView>(directPath(folderId) + "/inventory", { signal });
+    const names = (values: unknown) => Array.isArray(values) && values.every((name) => typeof name === "string");
+    if (!Array.isArray(data?.devices) || !names(data.conflicts) ||
+        new Set(data.devices.map((item) => item?.agent_id)).size !== data.devices.length ||
+        !data.devices.every((item) => typeof item?.agent_id === "string" && names(item.pending) &&
+          ["initial", "complete", "settling", "unavailable", "limit", "unknown"].includes(item.status) &&
+          (item.observed_at === null || typeof item.observed_at === "string")))
+      throw new ProviderError("Нет свежих сведений о папке.", "invalid_response");
+    return data;
+  }
+
+  async controlRule(folderId: string, signal: AbortSignal, rule?: DirectControlRule) {
+    const data = await this.request<DirectControlRule>(directPath(folderId) + "/control", {
+      signal, ...(rule && { method: "PUT", body: JSON.stringify(rule) }),
+    });
+    if (!Number.isSafeInteger(data?.revision) || data.revision < 0 ||
+        !Number.isSafeInteger(data.storage_revision) || data.storage_revision < 1 ||
+        !Array.isArray(data.required_device_ids) || !data.required_device_ids.every((id) => typeof id === "string") ||
+        (data.minutes !== null && (!Number.isInteger(data.minutes) || data.minutes < 1 || data.minutes > 43200)))
+      throw new ProviderError("Не удалось прочитать правило папки.", "invalid_response");
+    return data;
+  }
+
   async deliveryHistory(folderId: string, offset: number, signal: AbortSignal, direct = false) {
     const path = direct ? `${directPath(folderId)}/history` : `/api/deliveries/${encodeURIComponent(folderId)}`;
     const page = await this.request<Page<DeliveryVersion>>(`${path}?limit=100&offset=${offset}`, { signal });

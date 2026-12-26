@@ -61,7 +61,7 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
   onRefresh: () => void;
   onClose: () => void;
 }) {
-  const [mode, setMode] = useState(current.mode);
+  const [mode, setMode] = useState<StorageMode>(current.server_copy_configured ? current.mode : "device_only");
   const [members, setMembers] = useState(() => new Map(current.members.map((member) => [member.agent_id, member.browser_origin ?? ""])));
   const [source, setSource] = useState(current.source_agent_id ?? "");
   const [reachable, setReachable] = useState(new Map<string, string>());
@@ -94,7 +94,12 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
     const address = members.get(item.agent_id);
     return address && reachable.get(item.agent_id) === address.trim();
   });
-  const selectedSource = sources.find((item) => item.agent_id === source);
+  const localOnly = [...members.values()].every((address) => !address.trim());
+  const local = eligible.filter((item) => members.has(item.agent_id) && item.status === "online" &&
+    item.observation_fresh && item.observation?.folders.some((row) =>
+      row.folder_id === folder.syncthing_folder_id && row.can_verify_files));
+  const selectedSource = localOnly ? local.find((item) => item.agent_id === source) ?? local[0]
+    : sources.find((item) => item.agent_id === source);
   const invalidMembers = [...members].some(([id, address]) =>
     !eligible.some((item) => item.agent_id === id) || (!!address.trim() && !endpoint(address.trim())));
   const origins = [...members.values()].map((address) => address.trim()).filter(Boolean);
@@ -137,7 +142,7 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
     setBusy(true);
     setError("");
     try {
-      if (mode === "device_only" && selectedSource &&
+      if (mode === "device_only" && selectedSource && !localOnly &&
           !await probeDevice(members.get(selectedSource.agent_id)!.trim(), selectedSource.device_id, signal)) {
         setReachable(new Map());
         setConfirmed(false);
@@ -147,7 +152,7 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
         mode,
         expected_revision: current.revision,
         confirm: true,
-        source_agent_id: mode === "device_only" ? source : null,
+        source_agent_id: mode === "device_only" ? selectedSource!.agent_id : null,
         members: mode === "device_only"
           ? [...members].map(([agent_id, address]) => ({ agent_id, browser_origin: address.trim() || null }))
           : [],
@@ -184,7 +189,7 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
         </label>
         {mode === "device_only" ? (
           <>
-            <p>Новые файлы сохраняются на выбранном источнике. Остальные перечисленные устройства получают их через Syncthing. Центр хранит метаданные.</p>
+            <p>Syncthing передаёт файлы между выбранными устройствами. Центр хранит метаданные. Для контроля обычных файлов оставьте адреса браузера пустыми.</p>
             {current.must_detach_server_copy && <p>Перед переключением удалите папку из конфигурации Syncthing на VPS и исключите VPS из группы обмена. При сохранении сервер проверит отсоединение.</p>}
             <ResourceNotice resource={agents} onRetry={refreshAgents} />
             <strong>Участники обмена</strong>
@@ -211,22 +216,27 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
                 Регистрация {id} больше недоступна для этой папки
               </label>
             ))}
-            <p>Участник без адреса браузера может получить файл через Syncthing и сверить его локальной службой.</p>
-            <button type="button" className="btn" disabled={!transferMembers.some((agent) => endpoint(members.get(agent.agent_id)?.trim() ?? ""))}
-              onClick={() => void checkSources()}>{probing ? "Проверяем связь…" : "Проверить доступ из браузера"}</button>
-            <label>Источник загрузки
-              <select value={selectedSource?.agent_id ?? ""} onChange={(event) => {
-                setSource(event.target.value);
-                setConfirmed(false);
-              }}>
-                <option value="">Выберите компьютер</option>
-                {sources.map((agent) => <option key={agent.agent_id} value={agent.agent_id}>{agent.display_name}</option>)}
-              </select>
-            </label>
-            {!sources.length && (
-              <p role="status">{tested ? browserUnavailable :
-                "Для выбора источника отметьте компьютер со свежим наблюдением и настроенной передачей, укажите HTTPS-адрес службы и проверьте доступ из браузера."}</p>
-            )}
+            {localOnly ? (
+              <p role="status">{selectedSource ?
+                "Контроль без веб-загрузки. Службы проверят разрешённые папки автоматически." :
+                "Выберите компьютер с активной службой и разрешением на сверку файлов."}</p>
+            ) : <>
+              <button type="button" className="btn" disabled={!transferMembers.some((agent) => endpoint(members.get(agent.agent_id)?.trim() ?? ""))}
+                onClick={() => void checkSources()}>{probing ? "Проверяем связь…" : "Проверить доступ из браузера"}</button>
+              <label>Источник загрузки
+                <select value={selectedSource?.agent_id ?? ""} onChange={(event) => {
+                  setSource(event.target.value);
+                  setConfirmed(false);
+                }}>
+                  <option value="">Выберите компьютер</option>
+                  {sources.map((agent) => <option key={agent.agent_id} value={agent.agent_id}>{agent.display_name}</option>)}
+                </select>
+              </label>
+              {!sources.length && (
+                <p role="status">{tested ? browserUnavailable :
+                  "Для выбора источника отметьте компьютер со свежим наблюдением и настроенной передачей, укажите HTTPS-адрес службы и проверьте доступ из браузера."}</p>
+              )}
+            </>}
             {invalidMembers && <p>Проверьте выбранные регистрации и HTTPS-адреса. Адрес указывают без пути и завершающего слеша.</p>}
             {duplicateOrigin && <p>Для каждого компьютера укажите отдельный адрес.</p>}
             {members.size > 20 && <p>Выберите не более 20 компьютеров.</p>}
@@ -245,7 +255,7 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
             ) : <p>Участники серверного обмена пока не подтверждены.</p>}
           </>
         )}
-        <p>Изменение настроек аннулирует старые разрешения. При смене режима текущие версии переходят в архив. Переход на устройства отменяет незавершённые серверные загрузки. Уже записанные файлы, включая прежнюю копию на VPS, останутся на дисках.</p>
+        <p>Изменение настроек аннулирует старые разрешения и отключает правило для новых файлов. При смене режима текущие версии переходят в архив. Переход на устройства отменяет незавершённые серверные загрузки. Уже записанные файлы, включая прежнюю копию на VPS, останутся на дисках.</p>
         <label className="file-consent">
           <input type="checkbox" checked={confirmed} disabled={!valid} onChange={(event) => setConfirmed(event.target.checked)} />
           Подтверждаю место хранения и показанный состав обмена

@@ -47,3 +47,67 @@
 .storage-panel .file-queue-actions {
   flex-wrap: wrap;
 }
+
+.copy-overview, .copy-overview label, .copy-readiness {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.copy-overview {
+  grid-column: 1 / -1;
+}
+
+.copy-overview label {
+  max-width: 32rem;
+}
+
+.recent-copies {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 16px;
+}
+
+.copy-overview article {
+  min-width: 0;
+  border-top: 1px solid var(--line-s);
+  padding-block: 12px;
+}
+
+.copy-overview a, .copy-rule summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.copy-overview select {
+  width: 100%;
+  padding: 8px;
+}
+
+.copy-readiness {
+  margin-block: 8px;
+  line-height: 1.45;
+}
+
+.copy-overview a {
+  color: var(--accent-s);
+}
+
+.copy-readiness small {
+  color: var(--muted-s);
+}
+
+.copy-readiness .delivery-warning {
+  margin: 0;
+}
+
+.copy-confirmed {
+  font-weight: 600;
+}
+
+.copy-rule .storage-fields {
+  margin: 12px 0;
+  border: 0;
+  padding: 0;
+}
