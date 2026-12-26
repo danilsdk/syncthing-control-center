@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from app.agents import files_protocol as files
+from app.agents import inventory_protocol as inventory
 from app.agents import protocol as wire
 from app.contracts.types import DTO
 from pydantic import TypeAdapter, ValidationError
@@ -110,6 +111,17 @@ class Center:
 
     def finish_transfer(self, use: files.TransferUse) -> None:
         self.request("POST", "/files/finish", None, use.model_dump_json().encode())
+
+    def inventory_plans(self, request: inventory.InventoryRequest):
+        return self.request(
+            "POST",
+            "/files/inventory",
+            TypeAdapter(tuple[inventory.InventoryPlan, ...]),
+            request.model_dump_json().encode(),
+        )
+
+    def report_inventory(self, report: inventory.InventoryReport):
+        self.request("POST", "/files/inventory/report", None, report.model_dump_json().encode())
 
     def file_checks(self) -> tuple[files.VerificationPlan, ...]:
         return self.request(

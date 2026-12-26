@@ -7,8 +7,9 @@ from fastapi import APIRouter, Depends, Request, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from app.agents import direct_files, file_checks
+from app.agents import direct_files, file_checks, local_inventory
 from app.agents import files_protocol as direct_wire
+from app.agents import inventory_protocol as inventory
 from app.agents import protocol as wire
 from app.agents import schemas as admin
 from app.agents.service import AgentService
@@ -168,6 +169,28 @@ def file_check_receipt(
     credentials: Credentials,
 ) -> None:
     file_checks.receipt(service, credential(credentials), request.app.state.settings, payload)
+    service.db.commit()
+
+
+@protocol.post("/files/inventory", operation_id="offer_directory_scans", responses=ERRORS)
+def inventory_plans(
+    request: inventory.InventoryRequest, service: Service, credentials: Credentials
+) -> tuple[inventory.InventoryPlan, ...]:
+    plans = local_inventory.offer(service, credential(credentials), request)
+    service.db.commit()
+    return plans
+
+
+@protocol.post(
+    "/files/inventory/report",
+    operation_id="report_directory_scan",
+    status_code=204,
+    responses=ERRORS,
+)
+def inventory_report(
+    report: inventory.InventoryReport, service: Service, credentials: Credentials
+) -> None:
+    local_inventory.report(service, credential(credentials), report)
     service.db.commit()
 
 

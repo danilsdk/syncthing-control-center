@@ -23,6 +23,7 @@ from app.file_gateway.storage import _readable, _version, changed, open_target
 from pydantic import Field, model_validator
 
 from agent.center import CenterError
+from agent.inventory import Scans
 
 
 class BrowserListener(DTO):
@@ -45,6 +46,14 @@ class BrowserListener(DTO):
 class LocalFiles(DTO):
     roots: Annotated[dict[FolderId, Path], Field(min_length=1, max_length=100)]
     browser: BrowserListener | None = None
+    # Reading an individually requested version does not authorize listing the folder.
+    track: Annotated[tuple[FolderId, ...], Field(max_length=100)] = ()
+
+    @model_validator(mode="after")
+    def approved_roots(self):
+        if not set(self.track) <= self.roots.keys() or len(set(self.track)) != len(self.track):
+            raise ValueError("Select distinct local roots for version tracking")
+        return self
 
 
 class Root:
@@ -199,6 +208,7 @@ class DeviceFiles:
         if not config.roots.keys() <= set(profile.watch):
             raise ValueError("Local file roots must be watched by this registration")
         self.roots = {folder_id: Root(path) for folder_id, path in config.roots.items()}
+        self.scans = Scans()
         self.listening = False
 
     @contextmanager

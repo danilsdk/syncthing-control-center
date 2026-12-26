@@ -182,6 +182,25 @@ class DirectFolder(Base):
     members: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
 
 
+class DeviceInventory(Base):
+    """Last bounded directory report and outstanding grant for one registration."""
+
+    __tablename__ = "device_inventories"
+
+    folder_id: Mapped[UUID] = mapped_column(
+        ForeignKey("direct_folders.folder_id", ondelete="CASCADE"), primary_key=True
+    )
+    agent_id: Mapped[UUID] = mapped_column(
+        ForeignKey("device_agents.id", ondelete="CASCADE"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(Integer)
+    request_id: Mapped[UUID | None]
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16))
+    files: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
 class DirectTransfer(Base):
     __tablename__ = "direct_transfers"
     __table_args__ = (
