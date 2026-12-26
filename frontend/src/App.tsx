@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { hasLocalSetup, SetupNextStep } from "./setup/SetupNextStep";
+import { ShareDialog } from "./sharing/ShareDialog";
+import { folderPath } from "./identity";
 import { OperatorWorkspace } from "./access/OperatorWorkspace";
 import { NotificationForm } from "./alerts/NotificationForm";
 import { Devices } from "./devices";
@@ -245,6 +247,12 @@ function Workspace({
   const view = route.section;
   const [revision, setRevision] = useState(0);
   const [logoutError, setLogoutError] = useState("");
+  const [sharing, setSharing] = useState(false);
+  const [linked, setLinked] = useState<{ id: string; peer: string }>();
+  useEffect(() => {
+    setSharing(false);
+    setLinked(old => old && route.path === "/folders/" + old.id ? old : undefined);
+  }, [route.path]);
   // The API omits the default administrator role in session responses.
   const localSetup =
     provider instanceof ApiProvider &&
@@ -387,6 +395,13 @@ function Workspace({
         <header className="title-a">
           <h1>{heading}</h1>
           <div className="right-meta">
+            {localSetup && ["folders", "overview", "devices"].includes(view) && !route.sub &&
+              (view === "folders" || (nodes.data?.length ?? 0) > 1) && (
+                <button className="btn primary share-trigger" aria-haspopup="dialog"
+                  onClick={() => { setLinked(undefined); setSharing(true); }}>
+                  <Icon name="move"/> Поделиться папкой
+                </button>
+              )}
             {localSetup ? (
               <a className="text-link" href="/setup/">Настройка центра</a>
             ) : (
@@ -404,6 +419,23 @@ function Workspace({
             </button>
           </div>
         </header>
+        {sharing && localSetup && provider instanceof ApiProvider &&
+          <ShareDialog provider={provider} folders={folderItems} nodes={nodes.data ?? []}
+            current={view === "folders" ? route.id : undefined} onFailure={onFailure} refresh={reload}
+            close={() => setSharing(false)}
+            completed={(copy, peer) => {
+              setSharing(false);
+              setLinked({ id: copy.id, peer });
+              navigate(folderPath(copy));
+            }} />}
+        {linked && view === "folders" && linked.id === route.id &&
+          <div className="share-result" role="status">
+            <Icon name="check" />
+            <span>При настройке связь с «{linked.peer}» подтверждена. Доставку файлов проверьте отдельно.</span>
+            <button className="iconbtn" aria-label="Скрыть результат проверки" onClick={() => setLinked(undefined)}>
+              <Icon name="close" />
+            </button>
+          </div>}
         {logoutError && <ErrorNotice message={logoutError} />}
         <ResourceNotice resource={nodes} onRetry={reload} />
         {view !== "analytics" && (
