@@ -130,6 +130,7 @@ class DeliveryVersion(IdentityMixin, Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    goal_revision: Mapped[int | None] = mapped_column(Integer)
     required_evidence: Mapped[str] = mapped_column(Text, server_default=text("'syncthing'"))
     device_only: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
@@ -180,6 +181,25 @@ class DirectFolder(Base):
         ForeignKey("device_agents.id", ondelete="RESTRICT")
     )
     members: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+
+
+class DirectGoalRule(Base):
+    """Immutable defaults for future versions of a specific direct storage group."""
+
+    __tablename__ = "direct_goal_rules"
+    __table_args__ = (
+        CheckConstraint("revision > 0 AND storage_revision > 0", name="revisions"),
+        CheckConstraint("minutes BETWEEN 1 AND 43200", name="minutes"),
+    )
+    folder_id: Mapped[UUID] = mapped_column(
+        ForeignKey("direct_folders.folder_id", ondelete="CASCADE"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    storage_revision: Mapped[int] = mapped_column(Integer)
+    required_device_ids: Mapped[list[str]] = mapped_column(ARRAY(String(63)))
+    minutes: Mapped[int | None] = mapped_column(Integer)
+    author_id: Mapped[UUID]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class DeviceInventory(Base):

@@ -3,6 +3,7 @@
 from collections import defaultdict
 
 from app.agents import direct_files as direct
+from app.delivery import control
 from app.models import DeliveryRecipient, DeliveryVersion, DirectTransfer
 from sqlalchemy import select
 
@@ -107,6 +108,9 @@ def reconcile(db, mode, devices, snapshots, agent, report, now):
         if name not in removed:
             new_names[version].append(name)
     db.flush()
+    if not added:
+        return
+    rule = control.current(db, mode)
     for name, version in sorted(added.items()):
         prior = removed.get(name)
         # A digest alone cannot distinguish multiple equal files.
@@ -125,11 +129,4 @@ def reconcile(db, mode, devices, snapshots, agent, report, now):
             device_only=True,
             required_evidence="device_bytes",
         )
-        db.add(row)
-        db.flush()
-        for device in devices:
-            db.add(
-                DeliveryRecipient(
-                    version_id=row.id, device_id=device.device_id, state="waiting", observed_at=now
-                )
-            )
+        control.publish(db, row, devices, rule)
