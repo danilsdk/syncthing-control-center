@@ -75,7 +75,7 @@ function renderSource(stage, sync) {
   const status = byId('sync-status')
   status.hidden = !['ready', 'owner'].includes(stage) || !sync?.source
   status.toggleAttribute('data-warn', Boolean(problem))
-  status.textContent = problem ? reason : 'Syncthing подключён · Только наблюдение'
+  status.textContent = problem ? reason : 'Syncthing подключён · Наблюдение'
 }
 function render({stage, actions, failure, progress, startup, syncthing, lan, link, proof, link_error, role}) {
   const [title, detail] = descriptions[stage]
@@ -95,6 +95,7 @@ function render({stage, actions, failure, progress, startup, syncthing, lan, lin
   if (stage === 'invitation' && !lan) byId('detail').textContent = 'Для подключения нужен готовый профиль службы или полная сборка SCC.'
   if (stage === 'source' && role === 'device' && !syncthing.problem) byId('detail').textContent = 'После подтверждения центр увидит имя компьютера и состояние текущих папок. Управление и доступ к файлам останутся выключены.'
   renderSource(stage, syncthing)
+  canShare = syncthing?.source && !syncthing.problem
   renderLan(stage, lan, link, proof, link_error)
   byId('choices').hidden = stage !== 'choose'
   byId('owner').hidden = stage !== 'owner'
@@ -207,6 +208,107 @@ let currentStage, currentProof, csrf
 const lanButtons = names => document.querySelectorAll('[data-lan]').forEach(button => {
   button.hidden = !names.includes(button.dataset.lan)
 })
+let shareVersion = 0, sharing = false, shareState, canShare
+const phaseText = {
+  idle: 'Выберите компьютер и папку на этом устройстве. Затем подтвердите запрос на втором компьютере.',
+  waiting: 'Откройте SCC на втором компьютере. Выберите там папку и разрешите обмен.',
+  offered: 'Центр предлагает обмен папкой. Выберите, где будут храниться файлы на этом компьютере.',
+  selected: 'Проверьте выбранную папку. После вашего разрешения владелец сможет запустить обмен.',
+  allowed: 'Разрешение получено. Завершите настройку в центре.',
+  review: 'Оба компьютера готовы. Проверьте изменения перед запуском.',
+  applying: 'Проверяем настройки на обоих компьютерах…',
+  pending: 'Нет подтверждения всех шагов. Восстановите связь. Перед продолжением SCC проверит, что уже выполнено.',
+  verified: 'Настройки подтверждены на обоих компьютерах. Ход синхронизации появится в панели после обновления данных.',
+  declined: 'Второй компьютер отклонил запрос.',
+  cancelled: 'Запрос остановлен.',
+  expired: 'Время подтверждения истекло.',
+  changed: 'Настройки или папка изменились. Проверьте их и создайте новый запрос.'
+}
+const actions = {add_device:'связать устройства', create_folder:'подключить папку', add_member:'добавить участника'}
+function peers(agents) {
+  const box = byId('share-agent')
+  const rows = agents.filter(a => a.node_id && a.status === 'online' && a.observation_fresh &&
+    !a.folders.some(f => f.allow_files || f.allow_pause))
+  const options = rows.map(a => new Option(a.display_name + ' · ' + a.device_id.slice(0,7), a.agent_id))
+  const selected = box.value
+  if (options.map(o => o.value + o.text).join() !== Array.from(box.options, o => o.value + o.text).join()) {
+    box.replaceChildren(...options)
+    if (selected) box.value = selected
+  }
+}
+function drawShare(data) {
+  const {phase, peer, path, mode, label, target, others = []} = data
+  const center = currentStage === 'ready'
+  const idle = phase === 'idle'
+  const available = canShare && byId('share-agent').options.length
+  document.querySelector('[data-share=start]').disabled = !byId('share-agent').value
+  const done = ['verified','declined','expired','cancelled','changed'].includes(phase)
+  shareState = data
+  byId('sharing').hidden = idle && (!center || !available)
+  byId('share-heading').textContent = idle ? 'Обмен папкой' : label + ' · ' + peer + ' · ' + data.peer_id
+  byId('share-select').hidden = !idle
+  byId('share-info').textContent = !center && phase === 'declined' ? 'Вы отклонили запрос.' : phaseText[phase]
+  const notes = []
+  if (path) notes.push('Здесь — ' + path)
+  if (!idle && !done) {
+    notes.push(mode === 'sendonly' ? 'Центр только отправляет файлы.' : 'Изменения и удаления передаются в обе стороны.')
+    if (target === 'nonempty') notes.push((center ? 'На втором компьютере' : 'Здесь') + ' уже есть файлы. Содержимое папок объединится. Возможны конфликты.')
+    if (others.length) notes.push('В обмене уже участвуют другие устройства. Им будут доступны файлы папки. ' + others.join(', '))
+    if (center && data.confirmation) {
+      notes.push('Здесь нужно ' + (data.steps.length ? data.steps.map(s => actions[s]).join(', ') : 'проверить настройки') + '.')
+      notes.push('На втором компьютере нужно ' + (data.peer_steps.length ? data.peer_steps.map(s => actions[s]).join(', ') : 'проверить настройки') + '.')
+    }
+    notes.push('До истечения запроса ' + data.expires + ' с.')
+  }
+  if (['cancelled','expired','declined','changed'].includes(phase)) notes.push('Уже применённые изменения сохраняются.')
+  byId('share-notes').textContent = notes.join('\n')
+  const buttons = center ? idle ? ['start'] : done ? ['cancel'] : data.confirmation ? ['apply','cancel'] : ['cancel']
+    : done || idle ? [] : ['offered','selected'].includes(phase) ? [phase === 'offered' ? 'choose' : 'allow','decline'] : ['decline']
+  byId('share-apply').textContent = phase === 'pending' ? 'Проверить и продолжить' : 'Подтвердить обмен'
+  byId('share-cancel').textContent = done ? 'Готово' : 'Отменить запрос'
+  document.querySelectorAll('[data-share]').forEach(button => { button.hidden = !buttons.includes(button.dataset.share) })
+}
+async function shareRequest(action, data) {
+  const version = ++shareVersion
+  const response = await fetch('share/' + action, {
+    method: data ? 'POST' : 'GET', redirect:'error',
+    headers:{'X-SCC-Setup': key || '', 'X-CSRF-Token': csrf || '', 'Content-Type':'application/json'},
+    body: data ? JSON.stringify(data) : undefined
+  })
+  if (!response.ok) throw Error('Запрос не выполнен. Проверьте связь и выберите доступную папку вне системных каталогов и других папок Syncthing.')
+  const result = await response.json()
+  if (version === shareVersion) drawShare(result)
+}
+async function loadShare() {
+  if (!sharing) await shareRequest('status')
+}
+async function shareAction(action) {
+  if (busy || !shareState || (sharing && action !== 'cancel')) return
+  const {operation, choice, confirmation} = shareState
+  const data = action === 'start' ? {agent:byId('share-agent').value} : {operation}
+  if (action === 'allow') data.choice = choice
+  if (action === 'apply') data.confirmation = confirmation
+  sharing = true
+  byId('notice').textContent = ''
+  if (action === 'apply') drawShare({...shareState, phase:'applying', confirmation:null})
+  byId('share-buttons').disabled = action !== 'apply'
+  byId('share-info').textContent = ['start','choose'].includes(action) ? 'Выберите папку в системном окне…' : 'Проверяем состояние…'
+  try {
+    await shareRequest(action, data)
+  } catch (error) {
+    warn(error)
+  } finally {
+    byId('share-buttons').disabled = sharing = false
+    await refresh()
+  }
+}
+byId('share-agent').onchange = () => {
+  document.querySelector('[data-share=start]').disabled = !byId('share-agent').value
+}
+document.querySelectorAll('[data-share]').forEach(button => {
+  button.onclick = () => shareAction(button.dataset.share)
+})
+
 function lanText(title, detail, code = '') {
   byId('lan-heading').textContent = title
   byId('lan-detail').textContent = detail
@@ -228,11 +330,13 @@ async function showObservers() {
   const response = await fetch('/api/agents')
   if (!response.ok || currentStage !== 'ready') { box.hidden = true; return }
   const agents = (await response.json()).items.filter(row => ['online','offline'].includes(row.status))
+  peers(agents)
+  await loadShare()
   const rows = agents.map(agent => {
     const row = document.createElement('div')
     const status = agent.status !== 'online' ? 'Нет связи' : agent.observation_fresh ? 'На связи' : 'Нет свежих данных'
     const source = agent.folders.some(folder => folder.allow_files)
-    const transfer = source ? 'Доступ к файлам проверяется в панели' : 'Передача файлов отключена'
+    const transfer = source ? 'Доступ к файлам проверяется в панели' : 'Веб-доступ к файлам отключён'
     row.textContent = agent.display_name + ' · ' + status + ' · ' + transfer
     return row
   })
@@ -243,10 +347,12 @@ async function ownerPanel() {
   const session = await fetch('/api/auth/me')
   if (currentStage !== 'ready') return
   if (!session.ok) {
+    shareVersion++
+    byId('sharing').hidden = true
     csrf = null
     currentProof = null
     byId('observers').hidden = true
-    lanButtons(['invite'])
+    lanButtons(['invite', 'login'])
     lanText('Другие компьютеры', 'Для приглашения потребуется войти в центр.')
     return
   }
@@ -256,6 +362,7 @@ async function ownerPanel() {
   byId('auth').hidden = true
   currentProof = info.proof
   byId('observers').hidden = true
+  if (info.expires) byId("sharing").hidden = true
   if (!info.expires) {
     showObservers().catch(warn)
     lanText('Другие компьютеры', info.unavailable ? 'Сетевой порт недоступен. Повторите запуск.' : 'Разрешите устройству в локальной сети передавать сведения о синхронизации.')
@@ -274,6 +381,10 @@ function renderLan(stage, enabled, link, proof, error) {
   const entering = stage !== currentStage
   currentStage = stage
   byId('pairing').hidden = !enabled || !['ready','invitation','verify','paired'].includes(stage)
+  if (entering || byId('pairing').hidden) {
+    shareVersion++
+    byId('sharing').hidden = true
+  }
   if (byId('pairing').hidden) return
   if (entering) {
     lanButtons([])
@@ -291,6 +402,8 @@ function renderLan(stage, enabled, link, proof, error) {
     lanText('Код проверки', 'После подтверждения центр увидит имя этого компьютера и состояние его папок.', proof)
     lanButtons(['confirm','decline'])
   } else if (stage === 'paired') {
+    if (link === 'online') loadShare().catch(warn)
+    else byId('sharing').hidden = true
     const statuses = {
       waiting: 'Ожидаем подтверждения владельца',
       connecting: 'Устанавливаем соединение',
@@ -319,7 +432,9 @@ async function findCenters() {
 }
 async function linkAction(action, data = {}) {
   if (busy) return
-  if (action === 'invite' && !csrf) {
+  if (action === 'login' || (action === 'invite' && !csrf)) {
+    byId('auth-submit').textContent = action === 'login' ? 'Войти' : 'Войти и пригласить'
+    byId('auth-submit').dataset.next = action
     byId('auth').hidden = false
     byId('auth-password').focus()
     return
@@ -356,7 +471,8 @@ byId('auth').onsubmit = async event => {
     if (!response.ok) throw Error('Не удалось войти. Проверьте имя и пароль владельца.')
     csrf = (await response.json()).csrf_token
     byId('auth').hidden = true
-    await linkAction('invite')
+    if (byId('auth-submit').dataset.next === 'login') await refresh()
+    else await linkAction('invite')
   } catch (error) { warn(error) }
 }
 refresh()

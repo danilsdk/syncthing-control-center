@@ -1,0 +1,123 @@
+"""Only the local, user-initiated picker can choose an SCC directory."""
+
+import os
+import subprocess
+import sys
+import unicodedata
+from pathlib import Path
+
+from app.registry.resolver import configured_connection
+from app.syncthing_adapter.provisioning import LocalEndpoint, ProvisioningAdapter
+from local_stack import ROOT
+
+
+def _windows():
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class BrowseInfo(c.Structure):
+        _fields_ = [
+            ("owner", w.HWND),
+            ("root", c.c_void_p),
+            ("display", w.LPWSTR),
+            ("title", w.LPCWSTR),
+            ("flags", w.UINT),
+            ("callback", c.c_void_p),
+            ("data", w.LPARAM),
+            ("image", c.c_int),
+        ]
+
+    ole = c.windll.ole32
+    shell = c.windll.shell32
+    if ole.CoInitializeEx(None, 2) not in (0, 1):
+        raise OSError("Folder picker unavailable")
+    try:
+        display = c.create_unicode_buffer(260)
+        info = BrowseInfo(
+            None, None, c.cast(display, w.LPWSTR), "Выберите папку для обмена через SCC", 0x41
+        )
+        browse = shell.SHBrowseForFolderW
+        browse.restype = c.c_void_p
+        item = browse(c.byref(info))
+        if not item:
+            return None
+        try:
+            path = c.create_unicode_buffer(32768)
+            if not shell.SHGetPathFromIDListEx(c.c_void_p(item), path, len(path), 0):
+                raise OSError("Folder picker failed")
+            return Path(path.value)
+        finally:
+            ole.CoTaskMemFree(c.c_void_p(item))
+    finally:
+        ole.CoUninitialize()
+
+
+def _overlap(first, second):
+    # APFS may be case insensitive even though PosixPath comparisons are not.
+    def parts(path):
+        return tuple(unicodedata.normalize("NFC", part).casefold() for part in path.parts)
+
+    left, right = parts(first), parts(second)
+    length = min(len(left), len(right))
+    return left[:length] == right[:length]
+
+
+def pick(state):
+    if state.isolated:
+        # A controlled test profile never opens UI or accepts a path from the browser.
+        path = state.home / "share-demo"
+        if path.is_symlink() or path.is_junction() or not path.is_dir():
+            raise ValueError
+        return path
+    if sys.platform == "win32":
+        path = _windows()
+    elif sys.platform == "darwin":
+        selection = subprocess.run(
+            [
+                "/usr/bin/osascript",
+                "-e",
+                'POSIX path of (choose folder with prompt "Выберите папку для обмена через SCC")',
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=180,
+            check=False,
+        )
+        if selection.returncode:
+            return None
+        path = Path(selection.stdout.decode("utf-8").removesuffix("\n"))
+    else:
+        raise OSError("Unsupported folder picker")
+    if path is None:
+        return None
+    if not path.is_absolute() or path.drive.startswith("\\\\") or not path.is_dir():
+        raise ValueError
+    # Keep keys, database files and the distribution out of both source and target.
+    home = Path.home().resolve()
+    selected = path.resolve(strict=True)
+    protected = [ROOT, state.home, *state.source.paths.values(), home / ".ssh", home / ".gnupg"]
+    protected.append(home / ("AppData" if os.name == "nt" else "Library"))
+    if home.is_relative_to(selected) or selected == Path(selected.anchor):
+        raise ValueError
+    for private in protected:
+        private = private.resolve()
+        if _overlap(selected, private):
+            raise ValueError
+    return path
+
+
+def adapter(state, node_id):
+    source = state.source
+    if not source.settings or source.problem:
+        raise ValueError
+    connection = configured_connection(source.settings, node_id)
+    # A private, short-lived adapter, never installed in the observer or registry.
+    return ProvisioningAdapter(
+        connection.model_copy(update={"allow_commands": True}),
+        expected_device_id=source.settings.expected_device_id,
+    )
+
+
+def endpoint(state, choice, path, permitted):
+    return LocalEndpoint(choice, path, adapter(state, choice.node_id), permitted)

@@ -53,7 +53,7 @@ def create_panel(state, stop):
     def authorize(request):
         local = Request(dict(request.scope, app=state.api))
         try:
-            require_admin(local, require_user(local, local.cookies.get(COOKIE_NAME)))
+            return require_admin(local, require_user(local, local.cookies.get(COOKIE_NAME)))
         except AppError as exc:
             raise HTTPException(exc.status_code) from None
 
@@ -180,6 +180,44 @@ def create_panel(state, stop):
             except Exception:
                 raise HTTPException(409, "pairing_unavailable") from None
         return Response(status_code=204)
+
+    def share(request, action, fields):
+        if not isinstance(fields, dict) or not state.lan:
+            raise ValueError
+        if state.stage == "paired" and state.device:
+            return state.device.receiver.action(action, fields)
+        if state.stage != "ready" or not state.hub:
+            raise ValueError
+        hub = state.hub
+        owner = authorize(request).id
+
+        def authorized():
+            return (
+                state.hub is hub
+                and state.stage == "ready"
+                and hub.listener is not None
+                and authorize(request).id == owner
+            )
+
+        return hub.sharing.action(action, fields, owner, authorized)
+
+    @panel.get("/setup/share/status")
+    @panel.post("/setup/share/{action}")
+    async def sharing(request: Request, action: str = "status"):
+        try:
+            if request.method == "GET":
+                if action != "status":
+                    raise ValueError
+                fields = {}
+            else:
+                if action == "status":
+                    raise ValueError
+                fields = await request.json()
+            return await asyncio.to_thread(share, request, action, fields)
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(409, "share_unavailable") from None
 
     @panel.post("/setup/owner")
     async def owner(request: Request):

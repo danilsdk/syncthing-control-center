@@ -56,7 +56,7 @@
       <form id="auth" hidden>
         <label>Имя владельца<input id="auth-login" required autocomplete="username" value="admin"></label>
         <label>Подтвердите вход<input id="auth-password" placeholder="Пароль владельца" type="password" required autocomplete="current-password"></label>
-        <button>Войти и пригласить</button>
+        <button id="auth-submit">Войти и пригласить</button>
       </form>
       <output id="lan-code" hidden></output>
       <div id="found" hidden></div>
@@ -66,6 +66,7 @@
         <button>Использовать код</button>
       </form>
       <div id="lan-actions">
+        <button data-lan="login" class="link" hidden>Войти для обмена папками</button>
         <button data-lan="invite" hidden>Пригласить компьютер</button>
         <button data-lan="enable" class="link" hidden>Возобновить приём в сети</button>
         <button data-lan="disable" class="link" hidden>Остановить приём в сети</button>
@@ -77,6 +78,20 @@
         <button data-lan="forget" class="link" hidden>Ввести новое приглашение</button>
       </div>
     </div>
+    <section id="sharing" hidden aria-labelledby="share-heading">
+      <h2 id="share-heading">Обмен папкой</h2>
+      <p id="share-info" role="status"></p>
+      <p id="share-notes"></p>
+      <fieldset id="share-buttons">
+        <label id="share-select">Второй компьютер<select id="share-agent"></select></label>
+        <button data-share="start" hidden>Поделиться папкой</button>
+        <button data-share="choose" hidden>Выбрать папку</button>
+        <button data-share="allow" hidden>Разрешить обмен</button>
+        <button data-share="apply" id="share-apply" hidden>Подтвердить обмен</button>
+        <button data-share="decline" class="link" hidden>Отклонить запрос</button>
+        <button data-share="cancel" class="link" id="share-cancel" hidden>Отменить запрос</button>
+      </fieldset>
+    </section>
     <p role="alert" id="notice"></p>
     <label id="startup" hidden><input type="checkbox" id="auto" aria-describedby="startup-hint"> Запускать SCC при входе в систему</label>
     <small id="startup-hint" hidden>Система может попросить разрешение на фоновый запуск. Без него SCC можно открывать вручную.</small>
