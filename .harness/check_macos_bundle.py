@@ -162,6 +162,7 @@ def verify(stage, output):
         ("integration/folder_consent/check_share.py", ["--browser"]),
         ("e2e/ui/setup/check_wizard.py", []),
         ("e2e/ui/pairing/check_devices.py", []),
+        ("e2e/ui/sharing/check_panel.py", []),
     ]:
         print(f"macOS bundle: {check}", flush=True)
         run(sys.executable, f"tests/{check}", package, *options, env=env)
