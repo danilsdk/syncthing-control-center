@@ -7,7 +7,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import and_, or_
 
-from app.agents import direct_files
+from app.agents import direct_files, local_inventory
+from app.agents.inventory_protocol import InventoryView
 from app.agents.protocol import STALE_SECONDS
 from app.api.auth import CSRF_PARAMETER, ORIGIN_PARAMETER, require_user
 from app.api.dependencies import scoped_folder
@@ -69,6 +70,14 @@ def update(request: Request, folder_id: UUID, version_id: UUID, policy: Delivery
 direct_history_router = APIRouter(
     prefix="/api/direct-files", tags=["Direct files"], dependencies=[Depends(require_user)]
 )
+
+
+@direct_history_router.get(
+    "/{folder_id}/inventory", operation_id="direct_inventory_status", responses=READ_ERRORS
+)
+def inventory_status(request: Request, folder_id: UUID) -> InventoryView:
+    with scoped_folder(request, folder_id, "direct_delivery_history", "read_files") as db:
+        return local_inventory.view(db, folder_id, request.app.state.clock.now_utc())
 
 
 @direct_history_router.get(

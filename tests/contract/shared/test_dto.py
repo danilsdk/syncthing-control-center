@@ -13,6 +13,7 @@ from app.agents.files_protocol import (
     TransferTicket,
     UploadRequest,
 )
+from app.agents.inventory_protocol import InventoryState, InventoryView
 from app.agents.protocol import (
     AgentFolderObservation,
     AgentFolderPolicy,
@@ -99,6 +100,8 @@ TYPES = {
         DeliveryContentCheck,
         DeliveryDevice,
         DirectMember,
+        InventoryState,
+        InventoryView,
         StorageChange,
         StorageView,
         TransferTicket,

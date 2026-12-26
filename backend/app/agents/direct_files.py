@@ -224,6 +224,9 @@ def issue(
         version = db.get(DeliveryVersion, version_id)
         if not exact_version(version, mode):
             raise missing()
+        # A local observation is not a grant to download an arbitrary user filename.
+        if version.source != "web":
+            raise unavailable()
         file = wire.FileVersion.model_validate(version, from_attributes=True)
         agent = db.scalar(
             select(DeviceAgent).where(

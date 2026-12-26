@@ -183,4 +183,11 @@ class Worker:
                 self._send_receipt()
         if file_permissions and heartbeat.observation is not None:
             self.files.poll()
+        if self.files and self.files.config.track:
+            allowed = (
+                {row.folder_id for row in heartbeat.observation.folders if row.can_verify_files}
+                if heartbeat.observation
+                else set()
+            )
+            self.files.scans.poll(self.files, allowed, self.adapter)
         return heartbeat.error or "ok"

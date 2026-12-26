@@ -120,11 +120,8 @@ class StorageChange(DTO):
         if self.mode == "server_copy":
             if members or self.source_agent_id is not None:
                 raise ValueError("Server-copy mode has no direct members")
-        elif (
-            self.source_agent_id not in members
-            or members[self.source_agent_id].browser_origin is None
-        ):
-            raise ValueError("Select an upload source with an approved browser origin")
+        elif self.source_agent_id not in members:
+            raise ValueError("Select a registered source device")
         origins = [member.browser_origin for member in self.members if member.browser_origin]
         if len(set(origins)) != len(origins):
             raise ValueError("Browser origins must identify individual devices")
