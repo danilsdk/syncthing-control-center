@@ -159,6 +159,7 @@ def verify(stage, output):
         ("integration/registry/check_agent_package.py", []),
         ("integration/provisioning/check_preview.py", []),
         ("integration/provisioning/check_apply.py", []),
+        ("integration/folder_consent/check_share.py", ["--browser"]),
         ("e2e/ui/setup/check_wizard.py", []),
         ("e2e/ui/pairing/check_devices.py", []),
     ]:
