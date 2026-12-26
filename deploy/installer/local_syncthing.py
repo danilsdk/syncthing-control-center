@@ -270,7 +270,6 @@ class LocalSyncthing:
             current = db.scalar(select(ManagedNode).where(ManagedNode.connection_ref == REF))
             if current is not None and current.syncthing_device_id != device:
                 raise SetupIssue("identity_mismatch")
-        registry.settings.connections[REF] = self.settings
         if current is None:
             registry.register(NodeCreate(connection_ref=REF, display_name=NAME))
         self.remember()

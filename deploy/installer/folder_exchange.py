@@ -9,14 +9,14 @@ from uuid import UUID, uuid4
 from app.agents import protocol as wire
 from app.agents.service import AgentService
 from app.contracts.interfaces import SystemClock
-from app.models import DeviceAgent, ManagedNode
+from app.models import DeviceAgent, Folder, ManagedNode, ProvisioningAttempt
 from app.provisioning.consent import LIFETIME, SIDE, LocalConsent, Offer, fingerprint
 from app.provisioning.execute import Journal, Plan, execute
 from app.provisioning.preview import Selection, preview
 from app.provisioning.remote import RemoteEndpoint
 from app.syncthing_adapter.provisioning import ConfigurationChanged
 from app.syncthing_adapter.transport import WriteAborted
-from folder_choice import endpoint, pick
+from folder_choice import endpoint, pick, registered_directory, suggested_directory
 from local_syncthing import REF
 from sqlalchemy import select
 
@@ -59,7 +59,7 @@ def summary(offer):
 
 
 class Exchange:
-    def __init__(self, state, owner, agent_id, path):
+    def __init__(self, state, owner, agent_id, path, selected=None):
         self.state = state
         self.owner = owner
         self.phase = "waiting"
@@ -87,11 +87,14 @@ class Exchange:
             folder_id = next(
                 (f.folder_id for f in folders if Path(f.path) == path), "scc-" + uuid4().hex[:16]
             )
+            if selected and selected != (source.node_id, folder_id):
+                raise ConfigurationChanged()
             if len(policy) >= 100 and not any(p.folder_id == folder_id for p in policy):
                 raise ValueError
             self.initial = self.local.observe(target, folder_id)
             if (
-                self.initial.conflicts
+                (selected is not None and not self.initial.existing)
+                or self.initial.conflicts
                 or self.initial.mode not in ("sendreceive", "sendonly")
                 or self.initial.directory.contents == "missing"
             ):
@@ -192,11 +195,35 @@ class Exchange:
             # Even a failed acknowledgement may follow a committed change.
             return "pending"
 
+    def outcomes(self):
+        # A retry may add another attempt for the same step. Show only its latest disposition.
+        if not self.plan or self.phase == "review":
+            return []
+        rows = {}
+        with self.state.db.session() as db:
+            query = (
+                select(
+                    ProvisioningAttempt.node_id,
+                    ProvisioningAttempt.action,
+                    ProvisioningAttempt.status,
+                )
+                .filter_by(operation_id=self.offer.operation, owner_id=self.owner)
+                .order_by(ProvisioningAttempt.sequence)
+            )
+            for node_id, action, status in db.execute(query):
+                rows[node_id, action] = dict(node_id=str(node_id), action=action, status=status)
+        return list(rows.values())
+
     def view(self):
         approved = self.remote.approved
         return dict(
             **summary(self.offer),
             phase=self.phase,
+            source_node_id=str(self.offer.source.node_id),
+            target_node_id=str(self.offer.target.node_id),
+            agent_id=str(self.offer.agent_id),
+            syncthing_folder_id=self.offer.folder_id,
+            outcomes=self.outcomes(),
             peer=self.name,
             peer_id=self.offer.target.device_id[:7],
             path=str(self.local.directory),
@@ -281,8 +308,22 @@ class Sharing:
             job.approve()
             return dict(status="active", operation=op, command=command)
 
+    def idle(self):
+        settings = self.state.source.settings
+        local_id = None
+        if settings and not self.state.source.problem:
+            with self.state.db.session() as db:
+                local_id = db.scalar(
+                    select(ManagedNode.id).filter_by(
+                        connection_ref=REF,
+                        enabled=True,
+                        syncthing_device_id=settings.expected_device_id,
+                    )
+                )
+        return dict(phase="idle", source_node_id=str(local_id) if local_id else None)
+
     def action(self, action, fields, owner, authorized):
-        if action == "start" and set(fields) == {"agent"}:
+        if action == "start" and set(fields) in ({"agent"}, {"agent", "folder"}):
             with self.lock:
                 if self.job or self.choosing:
                     raise ValueError
@@ -291,10 +332,16 @@ class Sharing:
             try:
                 agent_id = UUID(fields["agent"])
                 with self.state.db.session() as db:
-                    registration(db, self.state, agent_id)
-                path = pick(self.state)
+                    _, local_id, _ = registration(db, self.state, agent_id)
+                    selected = None
+                    if "folder" in fields:
+                        folder = db.get(Folder, UUID(fields["folder"]))
+                        if not folder or folder.node_id != local_id or not folder.present:
+                            raise ValueError
+                        selected = local_id, folder.syncthing_folder_id
+                path = registered_directory(self.state, *selected) if selected else pick(self.state)
                 if path is not None:
-                    job = Exchange(self.state, owner, agent_id, path)
+                    job = Exchange(self.state, owner, agent_id, path, selected)
                     with self.lock:
                         if generation != self.generation or not authorized():
                             job.stop("cancelled")
@@ -309,7 +356,7 @@ class Sharing:
             if job and job.owner != owner:
                 raise ValueError
             if action == "status":
-                return job.view() if job else {"phase": "idle"}
+                return job.view() if job else self.idle()
             if not job or fields.get("operation") != str(job.offer.operation):
                 raise ValueError
             if action == "cancel" and set(fields) == {"operation"}:
@@ -323,7 +370,7 @@ class Sharing:
                             str(job.offer.operation),
                         )
                     self.job = None
-                    return {"phase": "idle"}
+                    return self.idle()
                 return job.view()
             if (
                 action != "apply"
@@ -361,6 +408,7 @@ class Receiver:
         self.reply = None
         self.lock = threading.RLock()
         self.picking = False
+        self.suggestion = None
         self.answered = {}
         self.decline_pending = False
 
@@ -384,6 +432,9 @@ class Receiver:
         return dict(
             **summary(grant.offer),
             phase=self.phase,
+            suggestion=str(self.suggestion)
+            if self.suggestion and self.phase == "offered"
+            else None,
             peer=grant.offer.origin,
             peer_id=grant.offer.source.device_id[:7],
             expires=max(0, int(grant.deadline - monotonic())),
@@ -413,11 +464,18 @@ class Receiver:
                 grant.approve(UUID(fields["choice"]))
                 self.phase = "allowed"
                 return self.view()
-            if action != "choose" or set(fields) != {"operation"} or grant.chosen or self.picking:
+            if (
+                action not in ("choose", "create")
+                or set(fields) != {"operation"}
+                or grant.chosen
+                or self.picking
+                or (action == "create" and not self.suggestion)
+            ):
                 raise ValueError
             self.picking = True
+            suggestion = self.suggestion
         try:
-            path = pick(self.state)
+            path = suggestion if action == "create" else pick(self.state)
             with self.lock:
                 if self._active() is not grant or not grant.live():
                     raise ValueError
@@ -429,6 +487,16 @@ class Receiver:
                         lambda side: grant.live() and grant.approved and side == grant.chosen,
                     )
                     try:
+                        if action == "create":
+                            before = local.observe(grant.offer.source, grant.offer.folder_id)
+                            if (
+                                before.conflicts
+                                or before.directory.contents != "missing"
+                                or not grant.live()
+                            ):
+                                raise ValueError
+                            # Do not reuse a path occupied since it was suggested.
+                            path.mkdir(mode=0o700, exist_ok=False)
                         grant.choose(local)
                     except Exception:
                         local.adapter.close()
@@ -540,6 +608,11 @@ class Receiver:
                 ):
                     return False
                 self.consent = LocalConsent(offer, int(answer["expires"]))
+                self.suggestion = (
+                    None
+                    if offer.target.device_id in offer.members
+                    else suggested_directory(self.state)
+                )
                 self.answered.clear()
                 self.phase = "offered"
                 self.decline_pending = False

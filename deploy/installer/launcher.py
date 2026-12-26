@@ -36,7 +36,7 @@ from local_stack import (  # noqa: E402
     private_home,
     write_private,
 )
-from local_syncthing import LocalSyncthing, SetupIssue  # noqa: E402
+from local_syncthing import REF, LocalSyncthing, SetupIssue  # noqa: E402
 from panel import serve  # noqa: E402
 
 
@@ -97,6 +97,9 @@ class Installation:
             self.agent.wait(timeout=15)
         if self.worker:
             self.worker.close()
+        # The mounted API does not run its own FastAPI lifespan.
+        if self.api and self.api.state.adapters is not None:
+            self.api.state.adapters.close()
         if self.db:
             self.db.close()
         self.api = self.db = self.agent = self.worker = None
@@ -173,9 +176,13 @@ class Installation:
         self.stage = "migrations"
         self.db = migrate(settings)
         self.stage = "registering"
-        api = create_app(settings, self.db)
+        # create_app constructs the read adapter factory only for known connections.
+        # Registration alone would leave the registry unable to refresh expired data.
+        if self.source.settings is not None:
+            settings.connections[REF] = self.source.settings
+        self.api = create_app(settings, self.db)
         try:
-            self.source.register(api.state.registry)
+            self.source.register(self.api.state.registry)
         except Exception as exc:
             self.source.problem = str(exc) if isinstance(exc, SetupIssue) else "registration"
             self.close()
@@ -185,8 +192,7 @@ class Installation:
         self.worker = LocalWorker()
         self.worker.start(settings)
         self.stage = "api"
-        api.mount("/", StaticFiles(directory=ROOT / "ui", html=True))
-        self.api = api
+        self.api.mount("/", StaticFiles(directory=ROOT / "ui", html=True))
         if self.lan:
             self.hub = Hub(self)
         self.stage = "owner" if AdminStore(self.db).administrator() is None else "ready"

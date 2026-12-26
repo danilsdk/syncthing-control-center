@@ -89,8 +89,19 @@ def pick(state):
         path = Path(selection.stdout.decode("utf-8").removesuffix("\n"))
     else:
         raise OSError("Unsupported folder picker")
-    if path is None:
-        return None
+    return checked_directory(state, path) if path is not None else None
+
+
+def checked_directory(state, path):
+    if state.isolated:
+        if (
+            path.parent != state.home
+            or path.is_symlink()
+            or path.is_junction()
+            or not path.is_dir()
+        ):
+            raise ValueError
+        return path
     if not path.is_absolute() or path.drive.startswith("\\\\") or not path.is_dir():
         raise ValueError
     # Keep keys, database files and the distribution out of both source and target.
@@ -105,6 +116,29 @@ def pick(state):
         if _overlap(selected, private):
             raise ValueError
     return path
+
+
+def suggested_directory(state):
+    # Never derive a filesystem name from the remote label or a browser value.
+    parent = state.home if state.isolated else Path.home().resolve(strict=True)
+    for n in range(1, 101):
+        path = parent / ("SCC Sync" if n == 1 else f"SCC Sync ({n})")
+        if not os.path.lexists(path):
+            return path
+    return None
+
+
+def registered_directory(state, node_id, folder_id):
+    client = adapter(state, node_id)
+    try:
+        folder = next(
+            (f for f in client.local_inventory().folders if f.folder_id == folder_id), None
+        )
+        if not folder or not folder.basic:
+            raise ValueError
+        return checked_directory(state, Path(folder.path))
+    finally:
+        client.close()
 
 
 def adapter(state, node_id):
