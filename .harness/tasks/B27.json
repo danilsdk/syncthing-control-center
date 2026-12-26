@@ -1,0 +1,27 @@
+{
+  "id": "B27",
+  "role": "B",
+  "title": "Предлагать установщик второго компьютера в разделе «Устройства»",
+  "branch": "codex/b27-device-installer",
+  "depends_on": [
+    "B20",
+    "A22",
+    "B26"
+  ],
+  "allow": [
+    "frontend/src/devices/LocalInvitation.tsx",
+    "frontend/src/devices/InstallerChoice.tsx",
+    "frontend/src/devices/local.css",
+    "frontend/e2e/device-installer.spec.ts",
+    "tests/e2e/ui/pairing/installer.cjs",
+    "docs/design/b/device-installer.md",
+    "docs/agent-log/b/B27.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b27",
+  "acceptance": [
+    "Перед созданием приглашения владелец видит варианты для Windows x64 и macOS Apple Silicon и может пропустить шаг для уже установленного SCC. Intel Mac не предлагается.",
+    "Для доступного пакета показаны версия, платформа и проверенный источник. При отсутствии пакета нет ложного сообщения об успехе. Ссылка не содержит кода приглашения, ключей или адресов управления.",
+    "С заранее полученным пакетом без интернета можно продолжить к приглашению. Повторный выбор не создаёт лишний код или регистрацию. Проверено на узком и широком экране."
+  ]
+}

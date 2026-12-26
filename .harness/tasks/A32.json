@@ -1,0 +1,48 @@
+{
+  "id": "A32",
+  "role": "A",
+  "title": "Включать контроль файлов на обоих компьютерах при настройке обмена из панели",
+  "branch": "codex/a32-local-file-control",
+  "depends_on": [
+    "A24",
+    "A28",
+    "A31",
+    "B23"
+  ],
+  "allow": [
+    "deploy/installer/lan_center.py",
+    "deploy/installer/lan_device.py",
+    "deploy/installer/lan_transport.py",
+    "deploy/installer/local_stack.py",
+    "deploy/installer/launcher.py",
+    "deploy/installer/panel.py",
+    "deploy/installer/folder_exchange.py",
+    "deploy/installer/file_control.py",
+    "deploy/installer/setup.html",
+    "deploy/installer/setup.js",
+    "deploy/installer/setup.css",
+    "frontend/src/sharing/ShareDialog.tsx",
+    "frontend/src/sharing/contract.ts",
+    "frontend/src/sharing/contract.test.ts",
+    "frontend/src/sharing/share.css",
+    "frontend/e2e/sharing.spec.ts",
+    "agent/files.py",
+    "agent/inventory.py",
+    "backend/app/agents/local_inventory.py",
+    "backend/app/agents/local_control.py",
+    "backend/app/agents/file_checks.py",
+    "tests/contract/agent/local_control/**",
+    "tests/integration/direct_files/local_control/**",
+    "tests/e2e/ui/sharing/**",
+    "docs/design/a/local-file-control.md",
+    "docs/agent-log/a/A32.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a32",
+  "acceptance": [
+    "Встроить согласие на контроль имён и версий выбранной папки в уже существующий план и локальное подтверждение. Просмотр статуса и согласие на синхронизацию не предоставляют автоматического доступа к содержимому. Веб-передача требует отдельного разрешения.",
+    "На обоих компьютерах автоматически сохранить привязку локального каталога, устройств и UUID копии после проверки обмена. Ручная настройка профилей и открытие браузерного порта не требуются. Путь к файлам определяет только локальная служба.",
+    "После закрытия вкладок и перезапуска центра новая версия из Проводника или Finder обнаруживается в истории A24 с независимой проверкой содержимого. Потеря связи, замена пути или регистраций не дают ложного подтверждения. Отзыв прекращает наблюдение, файлы и связи Syncthing сохраняются.",
+    "В распакованном комплекте пройти подключение и обмен через два окна без VPS. Проверить разрешение, отказ, потерю связи, восстановление, замену того же размера, отзыв и отсутствие секретов. Отдельно записать в #87 результаты на физических Windows x64 и Mac с Apple Silicon."
+  ]
+}
