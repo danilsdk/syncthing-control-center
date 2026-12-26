@@ -166,6 +166,17 @@ def verify(stage, output):
     ]:
         print(f"macOS bundle: {check}", flush=True)
         run(sys.executable, f"tests/{check}", package, *options, env=env)
+    # A24 exercises the device API and database separately from the A31 wizard.
+    print("macOS bundle: direct_files/check_inventory.py", flush=True)
+    run(
+        sys.executable,
+        "tests/integration/direct_files/check_inventory.py",
+        "--pg-bin",
+        package / "postgres/bin",
+        "--syncthing",
+        package / "syncthing/syncthing",
+        env=env | {"PYTHONPATH": str(ROOT / "backend")},
+    )
     if output:
         with output.open("xb") as dest, kit.open("rb") as src:
             shutil.copyfileobj(src, dest)
