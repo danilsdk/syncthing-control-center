@@ -78,6 +78,13 @@ def disconnected_device(package, home):
 
 
 def check(package, work, browser):
+    python = package / ("python/python.exe" if os.name == "nt" else "python/bin/python3.12")
+    subprocess.run(
+        [python, "-I", "-B", "-S", HERE / "fresh_registry.py", package, work / "registry"],
+        check=True,
+        timeout=100,
+        cwd=work,
+    )
     if os.name == "nt":
         subprocess.run(
             [package / "python/python.exe", "-I", "-B", "-S", HERE / "windows_picker.py", package],
