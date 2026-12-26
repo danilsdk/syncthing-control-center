@@ -112,8 +112,13 @@ def check(package, work, browser):
         action(center, "start", csrf, agent=key, path="forbidden", expected=409)
         print("Paired, session and CSRF checks OK", flush=True)
 
-        def start():
-            data = action(center, "start", csrf, agent=key)
+        idle = state(center)
+        assert idle["phase"] == "idle" and idle["source_node_id"] != row["node_id"]
+
+        def start(**fields):
+            data = action(center, "start", csrf, agent=key, **fields)
+            assert data["source_node_id"] == idle["source_node_id"]
+            assert data["target_node_id"] == row["node_id"] and data["agent_id"] == key
             assert data["phase"] == "waiting"
             wait_for(lambda: state(device)["phase"] == "offered", proc)
             assert state(device)["operation"] == data["operation"]
@@ -128,7 +133,17 @@ def check(package, work, browser):
             wait_for(lambda: state(center)["phase"] == "review", main)
             return state(center)["confirmation"]
 
+        occupied = remote / "SCC Sync"
+        occupied.mkdir()
         op = start()
+        suggestion = Path(state(device)["suggestion"])
+        assert suggestion == remote / "SCC Sync (2)" and not suggestion.exists()
+        assert "suggestion" not in state(center)
+        action(device, "create", operation=op, path="forbidden", expected=409)
+        assert not suggestion.exists()
+        fresh = action(device, "create", operation=op)
+        assert Path(fresh["path"]) == suggestion and fresh["target"] == "empty"
+        assert suggestion.is_dir() and occupied.is_dir()
         action(device, "decline", operation=op)
         wait_for(lambda: state(center)["phase"] == "declined", main)
         action(center, "cancel", csrf, operation=op)
@@ -136,6 +151,7 @@ def check(package, work, browser):
         print("Local decline, no access OK", flush=True)
         op = start()
         token = approve(op)
+        assert state(center)["outcomes"] == []
         right.rename(remote / "previous")
         right.mkdir()
         (right / "second.txt").write_bytes(b"replacement")
@@ -149,6 +165,10 @@ def check(package, work, browser):
         token = approve(op)
         result = action(center, "apply", csrf, operation=op, confirmation=token)
         assert result["phase"] == "pending", result["phase"]
+        assert [(a["node_id"], a["action"], a["status"]) for a in result["outcomes"]] == [
+            (idle["source_node_id"], "add_device", "verified"),
+            (row["node_id"], "add_device", "unknown"),
+        ]
         assert (remote / "disconnected").is_file()
         assert json.loads(device.call())["link"] == "offline"
         assert not agent(center)["folders"]
@@ -169,6 +189,10 @@ def check(package, work, browser):
         (folder,) = agent(center)["folders"]
         assert not folder["allow_files"] and not folder["allow_pause"]
         fid = folder["folder_id"]
+        assert result["syncthing_folder_id"] == fid
+        assert len(result["outcomes"]) == 4 and all(
+            s["status"] == "verified" for s in result["outcomes"]
+        )
 
         def observed():
             path = f"/api/nodes/{row['node_id']}/folders"
@@ -219,7 +243,16 @@ def check(package, work, browser):
                 check=True,
             )
             csrf = json.loads(center.call("/api/auth/login", body=user))["csrf_token"]
-        op = start()
+
+        def copy(node_id):
+            items = json.loads(center.call(f"/api/nodes/{node_id}/folders"))["items"]
+            return next((f["id"] for f in items if f["syncthing_folder_id"] == fid), None)
+
+        local_copy = wait_for(lambda: copy(source["id"]), main)
+        peer_copy = wait_for(lambda: copy(row["node_id"]), main)
+        action(center, "start", csrf, agent=key, folder=peer_copy, expected=409)
+        op = start(folder=local_copy)
+        assert state(center)["syncthing_folder_id"] == fid
         token = approve(op)
         post(center, f"/api/agents/{key}/revoke", csrf)
         result = action(center, "apply", csrf, operation=op, confirmation=token)
