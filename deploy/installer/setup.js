@@ -250,6 +250,7 @@ function drawShare(data) {
   byId('share-info').textContent = !center && phase === 'declined' ? 'Вы отклонили запрос.' : phaseText[phase]
   const notes = []
   if (path) notes.push('Здесь — ' + path)
+  if (data.suggestion) notes.push('Свободное место для новой папки — ' + data.suggestion + '. Можно выбрать другой каталог.')
   if (!idle && !done) {
     notes.push(mode === 'sendonly' ? 'Центр только отправляет файлы.' : 'Изменения и удаления передаются в обе стороны.')
     if (target === 'nonempty') notes.push((center ? 'На втором компьютере' : 'Здесь') + ' уже есть файлы. Содержимое папок объединится. Возможны конфликты.')
@@ -264,6 +265,7 @@ function drawShare(data) {
   byId('share-notes').textContent = notes.join('\n')
   const buttons = center ? idle ? ['start'] : done ? ['cancel'] : data.confirmation ? ['apply','cancel'] : ['cancel']
     : done || idle ? [] : ['offered','selected'].includes(phase) ? [phase === 'offered' ? 'choose' : 'allow','decline'] : ['decline']
+  if (!center && phase === 'offered' && data.suggestion) buttons.unshift('create')
   byId('share-apply').textContent = phase === 'pending' ? 'Проверить и продолжить' : 'Подтвердить обмен'
   byId('share-cancel').textContent = done ? 'Готово' : 'Отменить запрос'
   document.querySelectorAll('[data-share]').forEach(button => { button.hidden = !buttons.includes(button.dataset.share) })
