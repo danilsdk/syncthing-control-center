@@ -33,6 +33,7 @@ import type {
   SyncEvent,
 } from "./types";
 import { ProviderError } from "./types";
+import { shareResponse, type ShareAction } from "./sharing/contract";
 
 export type StoredFile = {
   id: string;
@@ -177,6 +178,7 @@ export class ApiProvider implements Provider {
   private async request<T>(
     path: string,
     options: RequestInit = {},
+    timeoutMs = 20_000,
   ): Promise<T> {
     const headers = new Headers(options.headers);
     if (options.body) headers.set("Content-Type", "application/json");
@@ -186,7 +188,7 @@ export class ApiProvider implements Provider {
     const abort = () => controller.abort();
     if (options.signal?.aborted) abort();
     else options.signal?.addEventListener("abort", abort, { once: true });
-    const timeout = setTimeout(() => controller.abort(), 20_000);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(path, {
         ...options,
@@ -369,6 +371,18 @@ export class ApiProvider implements Provider {
     if (!key) throw new ProviderError("Откройте SCC на компьютере с центром.", "setup_required");
     return { "X-SCC-Setup": key };
   }
+  async shareStatus(signal: AbortSignal) {
+    return shareResponse(await this.request<unknown>("/setup/share/status", {
+      signal, headers: this.localHeaders(), redirect: "error", cache: "no-store",
+    }));
+  }
+  async changeShare(change: ShareAction) {
+    const { action, ...fields } = change;
+    return shareResponse(await this.request<unknown>("/setup/share/" + action, {
+      method: "POST", headers: this.localHeaders(), redirect: "error", cache: "no-store",
+      body: JSON.stringify(fields),
+    }, action === "start" ? 210_000 : 60_000));
+  }
   async localInvitation(signal: AbortSignal) {
     const data = await this.request<LocalInvitation>("/setup/lan/status", {
       signal, headers: this.localHeaders(), redirect: "error", cache: "no-store",
@@ -442,8 +456,8 @@ export class ApiProvider implements Provider {
   listNodes() {
     return this.all<Node>("/api/nodes");
   }
-  listFolders(nodeId: string) {
-    return this.all<Folder>(`/api/nodes/${encodeURIComponent(nodeId)}/folders`);
+  listFolders(nodeId: string, signal?: AbortSignal) {
+    return this.all<Folder>(`/api/nodes/${encodeURIComponent(nodeId)}/folders`, signal);
   }
   listConnections() {
     return this.all<Connection>("/api/connections");
