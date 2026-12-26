@@ -8,7 +8,14 @@ from uuid import UUID
 from pydantic import AfterValidator, Field, SecretStr, StrictBool, model_validator
 
 from app.contracts.dto import DeviceId, FolderMode
-from app.contracts.types import DTO, DisplayName, NonNegative, SyncthingFolderId, UtcDateTime
+from app.contracts.types import (
+    DTO,
+    DisplayName,
+    NonNegative,
+    SessionId,
+    SyncthingFolderId,
+    UtcDateTime,
+)
 
 PREFIX = "/api/agent/v1"
 POLL_SECONDS = 10
@@ -91,6 +98,7 @@ class AgentFolderObservation(DTO):
 
 
 class AgentObservation(DTO):
+    source_session_id: SessionId | None = None
     folders: Annotated[tuple[AgentFolderObservation, ...], Field(max_length=100)]
 
     @model_validator(mode="after")
@@ -140,6 +148,7 @@ class AgentLease(DTO):
 
 
 class AgentReceipt(AgentIdentity):
+    source_session_id: SessionId | None = None
     status: Literal["applied", "unchanged", "rejected", "unknown"]
     observed_paused: StrictBool | None
 

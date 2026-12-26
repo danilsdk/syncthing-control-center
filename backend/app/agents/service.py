@@ -11,10 +11,12 @@ from sqlalchemy.orm import Session
 
 from app.agents import protocol as wire
 from app.agents import schemas as admin
+from app.contracts.dto import RuleSnapshot
 from app.contracts.errors import AppError
 from app.contracts.interfaces import Clock
-from app.models import DeviceAgent, DeviceAgentCommand
+from app.models import AppUser, CommandExecution, DeviceAgent, DeviceAgentCommand, Folder, SyncRule
 from app.registry import agents as registry
+from app.scheduling.engine import calculate_desired_paused
 
 
 def _unauthorized():
@@ -373,6 +375,51 @@ class AgentService:
         self.db.commit()
         return admin.AgentCommandStatus.model_validate(command)
 
+    def _valid_execution(self, agent, command, now, receipt=None):
+        """One-off A18 commands have no execution. A scheduled attempt must match exactly."""
+        row = self.db.get(CommandExecution, command.command_id)
+        if row is None:
+            return True
+        folder = self.db.get(Folder, row.folder_id)
+        if not (
+            row.status == "pending"
+            and row.sent_at == command.created_at
+            and row.sent_at <= now < command.expires_at
+            and row.node_id == agent.node_id
+            and folder is not None
+            and folder.present
+            and folder.syncthing_folder_id == command.folder_id
+            and row.desired_paused == command.paused
+            and row.source_session_id
+            and agent.observation
+            and row.source_session_id == agent.observation.get("source_session_id")
+            and (receipt is None or receipt.source_session_id == row.source_session_id)
+        ):
+            return False
+        if row.source == "rule":
+            rule = self.db.get(SyncRule, row.rule_id) if row.rule_id else None
+            if not rule or not rule.enabled or rule.version != row.rule_version:
+                return False
+            override = self.db.scalar(CommandExecution.active_override(folder.id, now))
+            if override is not None and self._active_author(override):
+                return override.desired_paused == command.paused
+            try:
+                snapshot = RuleSnapshot.model_validate(row.rule_snapshot)
+                return calculate_desired_paused(snapshot, now) == command.paused
+            except ValueError:
+                return False
+        if not self._active_author(row):
+            return False
+        if row.manual_rule_id:
+            rule = self.db.get(SyncRule, row.manual_rule_id)
+            if not rule or rule.version != row.manual_rule_version + 1:
+                return False
+        return row.override_expires_at is None or now < row.override_expires_at
+
+    def _active_author(self, execution):
+        account = self.db.get(AppUser, execution.requested_by)
+        return bool(account and account.is_active)
+
     def start(self, credential: str, command_id: UUID, device_id: str) -> wire.AgentLease:
         agent = self._authenticated(credential)
         self._check_identity(agent, device_id)
@@ -383,6 +430,7 @@ class AgentService:
             or command.command_id != command_id
             or command.status != "pending"
             or not self._can_pause(agent, command.folder_id, now)
+            or not self._valid_execution(agent, command, now)
         ):
             self.db.commit()
             raise _conflict("Command is no longer available for execution")
@@ -413,7 +461,13 @@ class AgentService:
             raise _conflict("Command no longer accepts a receipt")
         if payload.observed_paused is not None and payload.observed_paused != command.paused:
             raise _conflict("Observed pause does not match the command")
-        command.status = payload.status
-        command.observed_paused = payload.observed_paused
+        if payload.observed_paused is not None and not self._valid_execution(
+            agent, command, now, payload
+        ):
+            # A verified local write may still refer to a superseded intent or another epoch.
+            command.status = "unknown"
+        else:
+            command.status = payload.status
+            command.observed_paused = payload.observed_paused
         command.finished_at = now
         self.db.commit()
