@@ -44,6 +44,13 @@
 .alert-fields dd {
   margin: 0.25rem 0 0;
 }
+.alert-items .alert-action {
+  margin-block: 0.5rem;
+  line-height: 1.45;
+}
+.alert-items .alert-fields {
+  margin-block: 0.65rem;
+}
 .alert-journal {
   margin-top: 0.75rem;
 }

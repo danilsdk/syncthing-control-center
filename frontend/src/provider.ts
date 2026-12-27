@@ -90,6 +90,8 @@ export type SyncStatus = {
 };
 
 const messages: Record<string, string> = {
+  desktop_unavailable: "Не удалось включить системные оповещения. Проверьте разрешение на этом компьютере.",
+  notification_disabled: "Сначала включите подписку на уведомления для этой папки.",
   agent_conflict: "Проверьте отпечаток и состояние регистрации. Для нового приглашения отзовите прежнюю заявку.",
   invitation_expired: "Срок приглашения истёк. Отзовите его и создайте новое.",
   storage_confirmation_required: "Настройки хранения изменились. Проверьте текущий режим и состав обмена.",
@@ -309,6 +311,18 @@ export class ApiProvider implements Provider {
   notificationSettings(folderId: string, signal?: AbortSignal) {
     return this.request<NotificationSettings>(
       `/api/notifications/${encodeURIComponent(folderId)}/settings`, { signal },
+    );
+  }
+  desktopAlerts(folderId: string, signal?: AbortSignal) {
+    return this.request<{ available: boolean; enabled: boolean }>(
+      `/api/delivery-alerts/${encodeURIComponent(folderId)}/desktop`,
+      { signal },
+    );
+  }
+  saveDesktopAlerts(folderId: string, enabled: boolean) {
+    return this.request<{ available: boolean; enabled: boolean }>(
+      `/api/delivery-alerts/${encodeURIComponent(folderId)}/desktop`,
+      { method: "PUT", body: JSON.stringify({ enabled }) },
     );
   }
   saveNotificationSettings(folderId: string, settings: NotificationSettings) {

@@ -20,11 +20,43 @@ const states: Record<DeliveryAlert["state"], string> = {
   planned: "Плановая пауза",
   unknown: "Неопределённое состояние",
 };
+const actions: Record<DeliveryAlert["reason"], string> = {
+  offline: "Включите устройство получателя и проверьте сеть.",
+  source_offline: "Включите компьютер с исходной версией файла.",
+  paused: "Проверьте паузу в карточке папки.",
+  scheduled_pause: "Дождитесь следующего окна обмена по расписанию.",
+  waiting: "Оставьте оба компьютера включёнными до завершения сверки.",
+  unknown: "Проверьте связь со службой и дождитесь свежих данных.",
+  evidence_unavailable:
+    "Проверьте разрешение на контроль версий на устройстве.",
+};
+const details: Record<
+  NonNullable<DeliveryAlert["detail"]>,
+  [string, string]
+> = {
+  mismatch: [
+    "Байты копий не совпали",
+    "Сравните версии на устройствах. Сохраните обе до выяснения причины.",
+  ],
+  changing: [
+    "Файл ещё меняется",
+    "Завершите запись и дождитесь повторного обхода папки.",
+  ],
+  access: [
+    "Нет доступа к проверке версии",
+    "Проверьте разрешение на устройстве.",
+  ],
+  scan: ["Нет свежего обхода папки", "Проверьте доступ службы к папке."],
+  source_stale: [
+    "Нет свежих данных источника",
+    "Проверьте службу на исходном компьютере.",
+  ],
+};
 export const receiptStates: Record<NotificationReceipt["state"], string> = {
   pending: "В очереди",
   sent: "Принято каналом",
   cancelled: "Отменено",
-  failed: "Сбой доставки",
+  failed: "Отправка не подтверждена",
 };
 
 function duration(seconds: number | null) {
@@ -78,8 +110,25 @@ export function DeliveryAlerts({
         <ul className="alert-items">
           {items.map((item) => (
             <li key={item.id}>
-              <strong>{states[item.state]}</strong>
-              <p>{reasons[item.reason]}</p>
+              <strong>
+                {item.overdue ? "Срок пропущен" : states[item.state]}
+              </strong>
+              <p>
+                {(item.detail && details[item.detail]?.[0]) ||
+                  reasons[item.reason]}
+              </p>
+              {!scoped && (
+                <p className="alert-action">
+                  {(item.detail && details[item.detail]?.[1]) ||
+                    actions[item.reason]}
+                </p>
+              )}
+              {item.original_result?.status === "missed" && (
+                <p>
+                  Первоначальный срок пропущен ·{" "}
+                  {formatTime(item.original_result.deadline_at)} UTC
+                </p>
+              )}
               <dl className="alert-fields">
                 {!scoped && (
                   <div>
@@ -102,6 +151,14 @@ export function DeliveryAlerts({
                   </dd>
                 </div>
               </dl>
+              {!scoped && item.version_id && (
+                <PageLink
+                  className="text-link"
+                  to={`/files/${encodeURIComponent(folder.id)}?version=${encodeURIComponent(item.version_id)}`}
+                >
+                  Проверить копии этой версии →
+                </PageLink>
+              )}
             </li>
           ))}
         </ul>
@@ -128,7 +185,9 @@ export function DeliveryAlerts({
                   : "Обнаружена задержка"}
                 <p>
                   {formatTime(entry.created_at)} UTC ·{" "}
-                  {receiptStates[entry.state]}
+                  {entry.state === "pending" && resource.data?.desktop_enabled === false
+                    ? "Только в журнале"
+                    : receiptStates[entry.state]}
                 </p>
               </li>
             ))}
