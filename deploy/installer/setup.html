@@ -84,6 +84,9 @@
       <p id="share-notes"></p>
       <fieldset id="share-buttons">
         <label id="share-select">Второй компьютер<select id="share-agent"></select></label>
+        <label id="control-option" hidden><input type="checkbox" id="control-files"> Проверять версии файлов на обоих компьютерах
+          <small>SCC будет читать поддерживаемые файлы в корне этой папки и отправлять в центр имена и контрольные суммы. Веб-передача останется выключенной. Для обычного обмена оставьте флажок снятым.</small>
+        </label>
         <button data-share="start" hidden>Поделиться папкой</button>
         <button data-share="create" hidden>Создать пустую папку</button>
         <button data-share="choose" hidden>Выбрать папку</button>
@@ -92,6 +95,11 @@
         <button data-share="decline" class="link" hidden>Отклонить запрос</button>
         <button data-share="cancel" class="link" id="share-cancel" hidden>Отменить запрос</button>
       </fieldset>
+    </section>
+    <section id="file-controls" hidden aria-label="Контроль версий файлов">
+      <h2>Контроль версий файлов</h2>
+      <p>Отключение контроля сохранит файлы и синхронизацию.</p>
+      <div id="controlled-folders"></div>
     </section>
     <p role="alert" id="notice"></p>
     <label id="startup" hidden><input type="checkbox" id="auto" aria-describedby="startup-hint"> Запускать SCC при входе в систему</label>

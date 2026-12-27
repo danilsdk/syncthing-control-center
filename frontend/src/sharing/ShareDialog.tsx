@@ -19,6 +19,8 @@ type Props = {
 
 function Start({
   source,
+  controlled,
+  tracked,
   current,
   nodes,
   folders,
@@ -29,6 +31,8 @@ function Start({
   close,
 }: Props & {
   source: string | null;
+  controlled?: string[];
+  tracked?: string[];
   busy: boolean;
   choose: (change: ShareAction) => void;
 }) {
@@ -36,6 +40,7 @@ function Start({
   const [error, setError] = useState(false);
   const [revision, retry] = useState(0);
   const [selected, select] = useState("");
+  const [control, setControl] = useState(false);
   const autoChoice = useRef(true);
   const local = folders.filter((f) => f.node_id === source && f.present);
   const [folder, setFolder] = useState(
@@ -49,7 +54,7 @@ function Start({
         const list = await provider.listAgents(controller.signal);
         if (!controller.signal.aborted) {
           if (autoChoice.current) {
-            const ready = list.filter(eligible);
+            const ready = list.filter((a) => eligible(a, controlled));
             if (ready.length === 1) select(ready[0].agent_id);
             autoChoice.current = false;
           }
@@ -68,7 +73,7 @@ function Start({
       controller.abort();
       clearInterval(timer);
     };
-  }, [source, revision, onFailure, provider]);
+  }, [source, revision, onFailure, provider, controlled]);
 
   if (!source)
     return (
@@ -91,7 +96,7 @@ function Start({
   if (!agents) return <p role="status">Ищем подключённые компьютеры…</p>;
   const connected = agents.filter(
     (a) =>
-      eligible(a) &&
+      eligible(a, controlled) &&
       nodes.some(
         (n) =>
           n.id === a.node_id &&
@@ -113,6 +118,7 @@ function Start({
       </>
     );
   const peer = connected.find((a) => a.agent_id === selected);
+  const configured = tracked?.includes(folder);
   const existing = local.find((f) => f.id === folder);
   const unavailable =
     !!folder &&
@@ -130,7 +136,7 @@ function Start({
         <select
           value={folder}
           disabled={busy}
-          onChange={(event) => setFolder(event.target.value)}
+          onChange={(event) => { setFolder(event.target.value); setControl(false); }}
         >
           <option value="">Выбрать новую папку на компьютере…</option>
           {local.map((f) => (
@@ -166,6 +172,17 @@ function Start({
         </select>
         <Icon name="down" />
       </label>
+      {configured && <p className="share-help">Контроль версий этой папки уже настроен. Управлять разрешением можно в настройках центра.</p>}
+      {controlled && !configured && (
+        <label className="share-control">
+          <input type="checkbox" checked={control} disabled={busy}
+            onChange={(event) => setControl(event.target.checked)} />
+          <span>
+            <strong>Проверять версии файлов на обоих компьютерах</strong>
+            <span className="share-help">С согласия второго участника SCC будет читать поддерживаемые файлы в корне папки и сохранять имена и контрольные суммы в центре. Загрузка через браузер останется выключенной.</span>
+          </span>
+        </label>
+      )}
       <p className="share-help">
         Обмен начнётся только после разрешения на втором компьютере и вашего
         подтверждения плана.
@@ -180,6 +197,7 @@ function Start({
               action: "start",
               agent: peer.agent_id,
               ...(folder ? { folder } : {}),
+              ...(controlled && !configured && control ? { control: true as const } : {}),
             })
           }
         >
@@ -267,6 +285,13 @@ function Review({ plan, nodes }: { plan: Plan; nodes: Node[] }) {
                 .join(", ")}
             </p>
           )}
+          {plan.control_requested && <p className="share-help">
+            {plan.control_agreed
+              ? "Обе стороны разрешили контроль. После подтверждения SCC начнёт сверять версии файлов в этой папке."
+              : plan.phase === "waiting"
+                ? "Ожидаем согласие на проверку версий файлов."
+                : "Второй компьютер разрешил только обмен. Новая проверка версий не включится."}
+          </p>}
           <p className="share-help">
             Файлы хранятся на устройствах. Участники обмена не становятся
             обязательными получателями для проверки доставки. Веб-доступ не
@@ -370,7 +395,9 @@ function Verify({
           : "Настройки подтверждены. Проверяем связь двух копий в реестре…"}
       </p>
       <p className="share-help">
-        Доставку конкретных файлов нужно проверить отдельно.
+        {plan.control_agreed
+          ? "Сверка начнётся после обновления обеих копий. Результаты появятся в разделе «Копии файлов»."
+          : "Доставку конкретных файлов нужно проверить отдельно."}
       </p>
       <div className="share-footer">
         {slow ? (
@@ -539,6 +566,8 @@ export function ShareDialog(props: Props) {
         <Start
           {...props}
           source={data.source_node_id}
+          controlled={data.control_agents}
+          tracked={data.control_folders}
           busy={!!sending}
           choose={send}
         />

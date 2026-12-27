@@ -227,8 +227,9 @@ const phaseText = {
 const actions = {add_device:'связать устройства', create_folder:'подключить папку', add_member:'добавить участника'}
 function peers(agents) {
   const box = byId('share-agent')
-  const rows = agents.filter(a => a.node_id && a.status === 'online' && a.observation_fresh &&
-    !a.folders.some(f => f.allow_files || f.allow_pause))
+  const rows = agents.filter(a => a.node_id && a.agent_id !== shareState?.self_agent && a.status === 'online' && a.observation_fresh &&
+    !a.folders.some(f => f.allow_pause) &&
+    (!a.folders.some(f => f.allow_files) || shareState?.control_agents?.includes(a.agent_id)))
   const options = rows.map(a => new Option(a.display_name + ' · ' + a.device_id.slice(0,7), a.agent_id))
   const selected = box.value
   if (options.map(o => o.value + o.text).join() !== Array.from(box.options, o => o.value + o.text).join()) {
@@ -243,6 +244,26 @@ function drawShare(data) {
   const available = canShare && byId('share-agent').options.length
   document.querySelector('[data-share=start]').disabled = !byId('share-agent').value
   const done = ['verified','declined','expired','cancelled','changed'].includes(phase)
+  if (data.operation !== shareState?.operation || phase !== shareState?.phase)
+    byId('control-files').checked = false
+  byId('control-option').hidden = !(center ? idle : phase === 'selected' && data.control_requested)
+  const controls = data.controls || []
+  byId('file-controls').hidden = !controls.length
+  const rows = byId('controlled-folders')
+  const signature = JSON.stringify(controls)
+  if (rows.dataset.controls !== signature) {
+    rows.dataset.controls = signature
+    rows.replaceChildren(...controls.map(item => {
+      const row = document.createElement('div')
+      const stop = document.createElement('button')
+      stop.className = 'link'
+      stop.textContent = 'Отключить контроль · ' + item.label
+      stop.onclick = () => shareRequest('stop-control', {operation:item.operation}).catch(warn)
+      row.append(stop)
+      if (!item.active) row.append(' Ожидаем привязку копии')
+      return row
+    }))
+  }
   shareState = data
   byId('sharing').hidden = idle && (!center || !available)
   byId('share-heading').textContent = idle ? 'Обмен папкой' : label + ' · ' + peer + ' · ' + data.peer_id
@@ -250,6 +271,9 @@ function drawShare(data) {
   byId('share-info').textContent = !center && phase === 'declined' ? 'Вы отклонили запрос.' : phaseText[phase]
   const notes = []
   if (path) notes.push('Здесь — ' + path)
+  if (center && data.control_requested && (data.confirmation || phase === 'verified')) {
+    notes.push(data.control_agreed ? 'Согласована проверка версий файлов на обоих компьютерах.' : 'Разрешён только обмен. Новая проверка версий не включится.')
+  }
   if (data.suggestion) notes.push('Свободное место для новой папки — ' + data.suggestion + '. Можно выбрать другой каталог.')
   if (!idle && !done) {
     notes.push(mode === 'sendonly' ? 'Центр только отправляет файлы.' : 'Изменения и удаления передаются в обе стороны.')
@@ -289,6 +313,7 @@ async function shareAction(action) {
   const {operation, choice, confirmation} = shareState
   const data = action === 'start' ? {agent:byId('share-agent').value} : {operation}
   if (action === 'allow') data.choice = choice
+  if (['start','allow'].includes(action) && !byId('control-option').hidden && byId('control-files').checked) data.control = true
   if (action === 'apply') data.confirmation = confirmation
   sharing = true
   byId('notice').textContent = ''
@@ -305,6 +330,7 @@ async function shareAction(action) {
   }
 }
 byId('share-agent').onchange = () => {
+  byId('control-files').checked = false
   document.querySelector('[data-share=start]').disabled = !byId('share-agent').value
 }
 document.querySelectorAll('[data-share]').forEach(button => {
@@ -332,8 +358,9 @@ async function showObservers() {
   const response = await fetch('/api/agents')
   if (!response.ok || currentStage !== 'ready') { box.hidden = true; return }
   const agents = (await response.json()).items.filter(row => ['online','offline'].includes(row.status))
-  peers(agents)
   await loadShare()
+  peers(agents)
+  if (shareState) drawShare(shareState)
   const rows = agents.map(agent => {
     const row = document.createElement('div')
     const status = agent.status !== 'online' ? 'Нет связи' : agent.observation_fresh ? 'На связи' : 'Нет свежих данных'
@@ -351,6 +378,7 @@ async function ownerPanel() {
   if (!session.ok) {
     shareVersion++
     byId('sharing').hidden = true
+    byId('file-controls').hidden = true
     csrf = null
     currentProof = null
     byId('observers').hidden = true
@@ -404,8 +432,9 @@ function renderLan(stage, enabled, link, proof, error) {
     lanText('Код проверки', 'После подтверждения центр увидит имя этого компьютера и состояние его папок.', proof)
     lanButtons(['confirm','decline'])
   } else if (stage === 'paired') {
-    if (link === 'online') loadShare().catch(warn)
-    else byId('sharing').hidden = true
+    loadShare().then(() => {
+      if (link !== 'online') byId('sharing').hidden = true
+    }).catch(warn)
     const statuses = {
       waiting: 'Ожидаем подтверждения владельца',
       connecting: 'Устанавливаем соединение',

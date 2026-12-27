@@ -7,6 +7,7 @@ from time import monotonic
 from uuid import UUID, uuid4
 
 from app.agents import protocol as wire
+from app.agents.local_control import enrolled
 from app.agents.service import AgentService
 from app.contracts.interfaces import SystemClock
 from app.models import DeviceAgent, Folder, ManagedNode, ProvisioningAttempt
@@ -16,6 +17,7 @@ from app.provisioning.preview import Selection, preview
 from app.provisioning.remote import RemoteEndpoint
 from app.syncthing_adapter.provisioning import ConfigurationChanged
 from app.syncthing_adapter.transport import WriteAborted
+from file_control import choice
 from folder_choice import endpoint, pick, registered_directory, suggested_directory
 from local_syncthing import REF
 from sqlalchemy import select
@@ -41,7 +43,8 @@ def registration(db, state, agent_id, *, lock=False):
         or not peer.enabled
         or peer.connection_ref is not None
         or peer.syncthing_device_id != agent.device_id
-        or any(p.allow_pause or p.allow_files for p in policy.folders)
+        or any(p.allow_pause for p in policy.folders)
+        or (any(p.allow_files for p in policy.folders) and not enrolled(agent))
     ):
         raise WriteAborted()
     return agent, local.id, policy.folders
@@ -59,7 +62,10 @@ def summary(offer):
 
 
 class Exchange:
-    def __init__(self, state, owner, agent_id, path, selected=None):
+    def __init__(self, state, owner, agent_id, path, selected=None, control=False):
+        self.requested = control
+        self.control = None
+        self.local_choice = None
         self.state = state
         self.owner = owner
         self.phase = "waiting"
@@ -110,6 +116,12 @@ class Exchange:
                 mode=self.initial.mode,
                 members=self.initial.members,
             )
+            if control:
+                if state.hub.control.configured(folder_id):
+                    raise ValueError
+                if set(self.initial.members) - {source.device_id, target.device_id}:
+                    raise ValueError
+                self.local_choice = choice(self.offer, path)
             self.remote = RemoteEndpoint(self.offer, self.permitted)
         except Exception:
             self.local.adapter.close()
@@ -186,6 +198,10 @@ class Exchange:
                     extra = wire.AgentFolderPolicy(folder_id=self.offer.folder_id)
                     agent.folders = [*agent.folders, extra.model_dump(mode="json")]
                     db.commit()
+            if self.control:
+                if choice(self.offer, self.local.directory) != self.local_choice:
+                    return "changed"
+                self.state.hub.control.accept(self.local_choice.copy())
             return "verified"
         except WriteAborted:
             return "cancelled"
@@ -219,6 +235,8 @@ class Exchange:
         return dict(
             **summary(self.offer),
             phase=self.phase,
+            control_requested=self.requested,
+            control_agreed=bool(self.control),
             source_node_id=str(self.offer.source.node_id),
             target_node_id=str(self.offer.target.node_id),
             agent_id=str(self.offer.agent_id),
@@ -289,6 +307,7 @@ class Sharing:
                     return dict(
                         status="offer",
                         offer=job.offer.model_dump(mode="json"),
+                        control=job.requested,
                         expires=int(job.deadline - monotonic()),
                     )
                 return {"status": "idle"}
@@ -305,6 +324,8 @@ class Sharing:
                 )
                 return dict(status="ok" if valid else "denied", operation=op)
             command = job.remote.poll(message.get("approval"), message.get("reply"))
+            if job.remote.approved and job.control is None:
+                job.control = job.requested and message.get("control") is True
             job.approve()
             return dict(status="active", operation=op, command=command)
 
@@ -320,10 +341,16 @@ class Sharing:
                         syncthing_device_id=settings.expected_device_id,
                     )
                 )
-        return dict(phase="idle", source_node_id=str(local_id) if local_id else None)
+        return dict(
+            phase="idle",
+            source_node_id=str(local_id) if local_id else None,
+        )
 
     def action(self, action, fields, owner, authorized):
-        if action == "start" and set(fields) in ({"agent"}, {"agent", "folder"}):
+        control = fields.get("control", False)
+        if not isinstance(control, bool):
+            raise ValueError
+        if action == "start" and set(fields) - {"control"} in ({"agent"}, {"agent", "folder"}):
             with self.lock:
                 if self.job or self.choosing:
                     raise ValueError
@@ -341,7 +368,7 @@ class Sharing:
                         selected = local_id, folder.syncthing_folder_id
                 path = registered_directory(self.state, *selected) if selected else pick(self.state)
                 if path is not None:
-                    job = Exchange(self.state, owner, agent_id, path, selected)
+                    job = Exchange(self.state, owner, agent_id, path, selected, control)
                     with self.lock:
                         if generation != self.generation or not authorized():
                             job.stop("cancelled")
@@ -410,6 +437,8 @@ class Receiver:
         self.picking = False
         self.suggestion = None
         self.answered = {}
+        self.requested = False
+        self.file_choice = None
         self.decline_pending = False
 
     def close(self, phase="cancelled"):
@@ -431,6 +460,8 @@ class Receiver:
             return dict(phase="idle")
         return dict(
             **summary(grant.offer),
+            control_requested=self.requested,
+            control_agreed=bool(self.file_choice),
             phase=self.phase,
             suggestion=str(self.suggestion)
             if self.suggestion and self.phase == "offered"
@@ -460,8 +491,15 @@ class Receiver:
                 return self.view()
             if self.device.status != "online" or self.device.stop.is_set():
                 raise ValueError
-            if action == "allow" and set(fields) == {"operation", "choice"}:
+            if action == "allow" and set(fields) - {"control"} == {"operation", "choice"}:
+                if grant.approved or not grant.chosen:
+                    raise ValueError
+                selected = fields.get("control", False)
+                if not isinstance(selected, bool) or (selected and not self.requested):
+                    raise ValueError
+                binding = choice(grant.offer, grant.endpoint.directory) if selected else None
                 grant.approve(UUID(fields["choice"]))
+                self.file_choice = binding
                 self.phase = "allowed"
                 return self.view()
             if (
@@ -552,6 +590,10 @@ class Receiver:
                 if now.steps or not permitted():
                     raise WriteAborted()
                 self._watch(grant.offer.folder_id)
+                if self.file_choice:
+                    if self.file_choice != choice(grant.offer, grant.endpoint.directory):
+                        raise ConfigurationChanged()
+                    self.device.controls.accept(self.file_choice)
             else:
                 raise WriteAborted()
             reply["status"] = "ok"
@@ -588,6 +630,7 @@ class Receiver:
             fields = dict(
                 operation=op,
                 approval=approval,
+                control=bool(self.file_choice) and approval is not None,
                 declined=self.decline_pending,
                 reply=self.reply if active else None,
             )
@@ -607,6 +650,8 @@ class Receiver:
                     or (grant and grant.offer.operation == offer.operation)
                 ):
                     return False
+                self.requested = answer.get("control") is True
+                self.file_choice = None
                 self.consent = LocalConsent(offer, int(answer["expires"]))
                 self.suggestion = (
                     None
