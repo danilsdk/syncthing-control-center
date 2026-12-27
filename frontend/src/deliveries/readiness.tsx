@@ -98,6 +98,8 @@ export function Readiness({ version, evidence, compact = false }: {
       <span>Обязательные устройства · {required.join(", ") || "не выбраны"}</span>
       {version.deadline_at && <span>Срок · {localTime(version.deadline_at)}
         {compact && version.deadline_missed && " · Срок пропущен"}</span>}
+      {compact && version.original_result?.status === "missed" && !version.deadline_missed &&
+        <span className="delivery-warning">Пропущен первоначальный срок · {localTime(version.original_result.deadline_at)}</span>}
       {help.length > 0 && <span>{help.join(" / ")}</span>}
       {incomplete && <span>Данных для вывода о доступности всех копий недостаточно.</span>}
       <span className={safe ? "copy-confirmed" : "delivery-warning"}>

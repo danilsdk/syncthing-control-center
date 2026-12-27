@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DeadlineSummary } from "../deliveries/deadlines";
 import { DeliveryDetails } from "../deliveries/details";
 import { ControlRule } from "../deliveries/ControlRule";
 import { localTime } from "../deliveries/localTime";
@@ -104,6 +105,7 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
         <p>Превышен лимит обхода папки. Проверьте количество и объём файлов.</p>}
       {inventory.data?.conflicts.map((name) => <p role="status" key={name}>Различаются копии · {name}</p>)}
       <ResourceNotice resource={history} onRetry={refreshHistory} />
+      {!history.error && <DeadlineSummary summary={history.data?.summary} />}
       {history.data && (
         <div className="file-grid">
           <section className="file-list">

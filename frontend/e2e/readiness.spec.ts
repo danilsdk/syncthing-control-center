@@ -18,6 +18,7 @@ async function backend(page: Page) {
     online: true, conflict: false, replaced: false, missing: false, edits: 0, reject: false,
     rule: { revision: 0, storage_revision: 1, minutes: null, required_device_ids: [] } as DirectControlRule,
     change: undefined as StorageChange | undefined,
+    ledger: "" as "" | "edited" | "legacy" | "empty" | "invalid",
   };
   await page.route("**/api/**", async (route) => {
     const req = route.request();
@@ -75,6 +76,28 @@ async function backend(page: Page) {
           content_check: { result: "match", current: true, checked_at: now, verified_at: now },
         })),
       };
+      if (state.ledger) {
+        const legacy = state.ledger === "legacy";
+        const initial = {
+          revision: 1, origin: legacy ? "legacy" : "rule",
+          recorded_at: legacy ? null : version.discovered_at, rule_revision: legacy ? null : 3,
+          author_id: legacy ? null : "admin", deadline_at: version.deadline_at,
+          required_evidence: "device_bytes", required_device_ids: ["device-1"],
+        };
+        const revised = { ...initial, revision: 2, recorded_at: now, origin: "manual", author_id: ids[1],
+          deadline_at: deadline, required_device_ids: ["device-0"], rule_revision: null };
+        const audit = {
+          ...version, deadline_missed: false, deadline_at: deadline, history_complete: !legacy,
+          recipients: version.recipients.map((item, i) => ({ ...item, required: i === 0 })),
+          original_result: { deadline_at: initial.deadline_at, revision: 1, status: legacy ? "unknown" : "missed" },
+          policy_revisions: [initial, revised],
+        };
+        const summary = state.ledger === "empty" ?
+          { due: 0, met: 0, missed: 0, unknown: 0, on_time_ratio: null } :
+          { due: 5, met: 2, missed: 2, unknown: 1, on_time_ratio: state.ledger === "invalid" ? 1 : 0.4 };
+        const items = state.ledger === "empty" ? [] : [audit];
+        return respond({ items, limit: 100, offset: 0, total: items.length ? 6 : 0, summary });
+      }
       return list(state.replaced ? [
         { ...version, id: "replacement", sha256: "2".repeat(64), previous_id: version.id,
           recipients: version.recipients.map((item) => ({ ...item, content_check: null })) },
@@ -159,3 +182,44 @@ test("Настроить контроль без веб-адреса", async ({ 
   await expect.poll(() => state.change?.source_agent_id).toBe(devices[0].agent_id);
   expect(state.change?.members).toEqual(devices.map(({ agent_id }) => ({ agent_id, browser_origin: null })));
 });
+
+for (const width of [390, 1366]) {
+  test("Перенос срока сохраняет исходный пропуск и автора · " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const state = await backend(page);
+    state.ledger = "edited";
+    await page.goto("/#/files/" + ids[1] + "?version=original-1");
+    const report = page.getByRole("region", { name: "Сводка по первоначальным срокам" });
+    await expect(report).toContainText("Вовремя · 2 из 5");
+    await expect(report).toContainText(/40\s*%/);
+    await expect(report).toContainText("Пропущено · 2 / Нет данных · 1");
+    await expect(page.locator(".deadline-outcome")).toContainText("Первоначальный срок пропущен");
+    await expect(page.locator(".deadline-outcome time")).toContainText("00:45");
+    await expect(page.locator(".delivery-meta time")).toContainText("03:45");
+    await expect(page.locator(".file-copy .copy-readiness")).toContainText("Сверено копий · 2");
+    const log = page.locator(".deadline-log");
+    await log.locator("summary").click();
+    await expect(log.locator("li").first()).toContainText("Вручную");
+    await expect(log.locator("li").first()).toContainText("Ноутбук");
+    await expect(log.locator("li").first()).toContainText(ids[1]);
+    await expect(log.locator("li").last()).toContainText("Правило папки №3");
+    await expect(log.locator("li").last()).toContainText("admin (вы)");
+    await expect(log.locator("li").last()).toContainText("Домашний Mac");
+    for (const component of [report, log]) {
+      expect(await component.evaluate((el) => el.scrollWidth <= el.clientWidth &&
+        document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+    state.ledger = "legacy";
+    await page.reload();
+    await expect(page.getByText(/История неполная/)).toBeVisible();
+    await expect(page.locator(".deadline-outcome")).toContainText("Исходный результат неизвестен");
+    state.ledger = "invalid";
+    await page.reload();
+    await expect(report).toContainText("Не удалось проверить сводку");
+    await expect(report).not.toContainText("%");
+    state.ledger = "empty";
+    await page.reload();
+    await expect(report).toContainText("Пока нет заданий с наступившим сроком");
+    await expect(report).not.toContainText("%");
+  });
+}

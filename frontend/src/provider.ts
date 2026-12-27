@@ -18,6 +18,7 @@ import type {
   AnalyticsQuery,
   EventQuery,
   DeliveryPolicy,
+  DeliverySummary,
   DeliveryVersion,
   Execution,
   ExecutionQuery,
@@ -151,6 +152,7 @@ type ManualRequest = {
 };
 
 class ApiSession {
+  user?: Session["user"];
   csrfToken: string | null = null;
   readonly resumeKeys = new Map<string, string>();
   readonly manualRequests = new Map<string, ManualRequest>();
@@ -164,6 +166,7 @@ class ApiSession {
 
   clearAuthentication() {
     this.csrfToken = null;
+    this.user = undefined;
     this.resumeKeys.clear();
     this.manualRequests.clear();
     this.manualListeners.forEach((listener) => listener());
@@ -237,8 +240,12 @@ export class ApiProvider implements Provider {
       options.signal?.removeEventListener("abort", abort);
     }
   }
+  get currentUser() {
+    return this.session.user;
+  }
   async currentSession() {
     const session = await this.request<Session>("/api/auth/me");
+    this.session.user = session.user;
     this.session.csrfToken = session.csrf_token;
     return session;
   }
@@ -248,6 +255,7 @@ export class ApiProvider implements Provider {
       body: JSON.stringify({ login, password }),
     });
     this.session.clearAuthentication();
+    this.session.user = session.user;
     this.session.csrfToken = session.csrf_token;
     return session;
   }
@@ -494,7 +502,9 @@ export class ApiProvider implements Provider {
 
   async deliveryHistory(folderId: string, offset: number, signal: AbortSignal, direct = false) {
     const path = direct ? `${directPath(folderId)}/history` : `/api/deliveries/${encodeURIComponent(folderId)}`;
-    const page = await this.request<Page<DeliveryVersion>>(`${path}?limit=100&offset=${offset}`, { signal });
+    const page = await this.request<Page<DeliveryVersion> & { summary?: DeliverySummary }>(
+      `${path}?limit=100&offset=${offset}`, { signal },
+    );
     if (!Array.isArray(page.items) || !Number.isInteger(page.total) || page.offset !== offset)
       throw new ProviderError("История доставки не получена.", "invalid_response");
     return page;

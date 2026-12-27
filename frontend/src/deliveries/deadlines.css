@@ -1,0 +1,57 @@
+.deadline-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 28px;
+  padding: 18px 22px;
+  margin-block: 16px;
+  border: 1px solid var(--hair);
+  border-radius: 17px;
+  background: var(--panel);
+  font-variant-numeric: tabular-nums;
+}
+.deadline-summary > div, .deadline-log li, .deadline-outcome {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.deadline-summary small, .deadline-log li > span, .deadline-outcome span {
+  color: var(--mute);
+  font-size: 13px;
+}
+.deadline-score {
+  flex: 1 1 14rem;
+  max-width: 32rem;
+}
+.deadline-bar {
+  display: flex;
+  height: 6px;
+  margin-block: 4px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--hair);
+}
+.deadline-bar i:first-child { background: #64c8a9; }
+.deadline-bar i:nth-child(2) { background: #ffc294; }
+.deadline-bar i:last-child { background: var(--mute); }
+.deadline-outcome {
+  border-inline-start: 3px solid var(--mute);
+  margin-block: 12px;
+  padding-inline-start: 12px;
+}
+.deadline-outcome[data-status="met"] { border-color: #64c8a9; }
+.deadline-outcome[data-status="missed"] { border-color: #ffc294; }
+.deadline-log summary {
+  font-weight: 600;
+  padding-block: 6px;
+}
+.deadline-log ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.deadline-log li {
+  padding: 12px 0;
+  border-top: 1px solid var(--hair);
+}
