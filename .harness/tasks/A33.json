@@ -1,0 +1,47 @@
+{
+  "id": "A33",
+  "role": "A",
+  "title": "Разрешать управление паузой из панели на устройстве после LAN-приглашения",
+  "branch": "codex/a33-lan-pause-consent",
+  "depends_on": [
+    "A28",
+    "A31",
+    "B24"
+  ],
+  "allow": [
+    "deploy/installer/lan_center.py",
+    "deploy/installer/lan_device.py",
+    "deploy/installer/lan_transport.py",
+    "deploy/installer/launcher.py",
+    "deploy/installer/local_stack.py",
+    "deploy/installer/panel.py",
+    "deploy/installer/folder_exchange.py",
+    "deploy/installer/pause_consent.py",
+    "deploy/installer/setup.html",
+    "deploy/installer/setup.js",
+    "deploy/installer/setup.css",
+    "backend/app/agents/service.py",
+    "backend/app/agents/pause_consent.py",
+    "agent/worker.py",
+    "frontend/src/folders.tsx",
+    "frontend/src/rules.tsx",
+    "frontend/src/provider.ts",
+    "frontend/src/types.ts",
+    "frontend/src/sharing/contract.ts",
+    "frontend/src/sharing/contract.test.ts",
+    "frontend/e2e/agent-schedules.spec.ts",
+    "tests/contract/agent/pause_consent/**",
+    "tests/integration/agent/pause_consent/**",
+    "tests/e2e/ui/agent-schedules/**",
+    "docs/design/a/lan-pause-consent.md",
+    "docs/agent-log/a/A33.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a33",
+  "acceptance": [
+    "Владелец открывает в SCC подключённую папку, видит, что пауза затрагивает все связи этой папки на выбранном устройстве, и разрешает управление из локальной панели этого устройства. Без согласия сохраняется наблюдение. Разрешение обмена, проверки версий или веб-передачи не включает паузу.",
+    "Сохранить согласие для конкретной регистрации, устройства и папки на обеих сторонах. Использовать существующий исходящий канал LAN с проверкой доверия и механизм A18 для допуска к записи и квитанции. Второй исполнитель, прямой доступ центра к API Syncthing и ручная правка профиля не нужны.",
+    "После закрытия вкладок, перезапуска и восстановления сети пересчитывать текущее расписание B24. Отказ, отзыв, смена устройства, папки или сессии исключают применение старой команды. При потере результата показывать неизвестный исход до новой проверки. Отзыв права оставляет синхронизацию, файлы и право наблюдения в сохранности.",
+    "Проверить на распакованном комплекте с двумя изолированными профилями без VPS от приглашения через панель до паузы и автоматического возврата. Проверить отказ и отзыв, повторное подключение, потерю ответа и контрольную папку. Для физической пары Windows x64 и Apple Silicon записать результат в #87."
+  ]
+}
