@@ -37,6 +37,13 @@ import type {
 import { ProviderError } from "./types";
 import { shareResponse, type ShareAction } from "./sharing/contract";
 
+export function canPauseFolder(folder: Folder, node?: Node) {
+  if (!node?.enabled || node.id !== folder.node_id) return false;
+  if (!node.via_agent) return node.allow_commands === true;
+  return node.api_status === "ok" && !node.is_stale && folder.present && !folder.is_stale &&
+    !!folder.agent_access?.agent_id && folder.agent_access.can_pause === true;
+}
+
 export type StoredFile = {
   id: string;
   name: string;

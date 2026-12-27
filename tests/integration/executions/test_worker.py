@@ -11,12 +11,19 @@ from app.contracts.dto import RulePatch
 from app.contracts.interfaces import AdapterError
 from app.contracts.locks import AdvisoryLocks, LockBusy, LockLost
 from app.db import Database
-from app.models import CommandExecution, SyncRule
+from app.models import (
+    CommandExecution,
+    DeviceAgent,
+    DeviceAgentCommand,
+    Folder,
+    ManagedNode,
+    SyncRule,
+)
 from app.reconciliation.service import ReconciliationService
 from app.scheduling.rules import update_rule
 from app.syncthing_adapter import WriteAborted
 from sqlalchemy import insert, select, text
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 NOW = datetime(2026, 10, 29, 10, tzinfo=UTC)
 SESSION = "a" * 64
@@ -413,3 +420,51 @@ def test_lost_folder_lease_after_sent_commit_prevents_external_write(
         assert row.status == "pending"
         assert row.sent_at == NOW
         assert row.verified_at is None
+
+
+@pytest.mark.parametrize("route", ["both", "agent", "observer", "old_client", "stale", "revoked"])
+def test_worker_uses_one_authorized_route(worker, graph, postgres_engine, route):
+    service, adapter, _locks = worker
+    add_rule(postgres_engine, graph)
+    seen = NOW - timedelta(seconds=45 if route == "stale" else 0)
+    with Session(postgres_engine) as db, db.begin():
+        node = db.get(ManagedNode, graph[1])
+        node.syncthing_device_id = "-".join(["ABCDEFG"] * 8)
+        node.api_status = "ok"
+        node.last_checked_at = node.last_seen_at = seen
+        if route != "both":
+            node.connection_ref = None
+        folder = db.get(Folder, graph[2])
+        folder.actual_paused = True
+        folder.config_observed_at = seen
+        db.add(
+            DeviceAgent(
+                id=uuid4(),
+                node_id=node.id,
+                device_id=node.syncthing_device_id,
+                display_name="Test agent",
+                folders=[{"folder_id": "shared", "allow_pause": route != "observer"}],
+                invitation_digest="c" * 64,
+                credential_digest="b" * 64,
+                created_at=seen - timedelta(seconds=5),
+                confirmed_at=seen - timedelta(seconds=2),
+                expires_at=seen + timedelta(seconds=30),
+                revoked_at=NOW if route == "revoked" else None,
+                last_observed_at=seen,
+                last_contact_at=seen,
+                observation={
+                    "source_session_id": None if route == "old_client" else SESSION,
+                    "folders": [{"folder_id": "shared", "paused": True, "can_pause": True}],
+                },
+            )
+        )
+    service.run_once()
+    assert adapter.writes == ([("shared", False)] if route == "both" else [])
+    with Session(postgres_engine) as db:
+        offers = db.scalars(select(DeviceAgentCommand)).all()
+        assert len(offers) == int(route == "agent")
+        if offers:
+            execution = db.get(CommandExecution, offers[0].command_id)
+            assert execution.sent_at == offers[0].created_at
+            assert execution.source_session_id == SESSION
+            assert execution.status == "pending"

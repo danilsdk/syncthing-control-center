@@ -41,8 +41,8 @@ def read_rules(
 
 
 @router.post("", response_model=Rule, status_code=status.HTTP_201_CREATED)
-def add_rule(data: RuleCreate, locks: LocksDep) -> Rule:
-    return create_rule(data, locks)
+def add_rule(data: RuleCreate, locks: LocksDep, clock: ClockDep) -> Rule:
+    return create_rule(data, locks, clock)
 
 
 @router.get("/{rule_id}", response_model=Rule)
@@ -55,15 +55,17 @@ def patch_rule(
     rule_id: UUID,
     data: RulePatch,
     locks: LocksDep,
+    clock: ClockDep,
 ) -> Rule:
-    return update_rule(rule_id, data, locks)
+    return update_rule(rule_id, data, locks, clock)
 
 
 @router.delete("/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_rule(
     rule_id: UUID,
     locks: LocksDep,
+    clock: ClockDep,
     expected_version: int = Query(..., ge=1),
 ) -> Response:
-    delete_rule(rule_id, expected_version, locks)
+    delete_rule(rule_id, expected_version, locks, clock)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

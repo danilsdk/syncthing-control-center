@@ -30,7 +30,8 @@ import {
   type Appearance,
 } from "./identity";
 import { Icon } from "./icons";
-import { ApiProvider } from "./provider";
+import { ApiProvider, canPauseFolder } from "./provider";
+import { NextWindows } from "./planner";
 import { FolderStorage } from "./storage/FolderStorage";
 import { desired, dayNames } from "./overview";
 import { FolderMap, copyHistory } from "./topology";
@@ -383,13 +384,14 @@ export function FolderDetail({
       }
     : f;
   const fresh = isFresh(observed, n);
+  const permitted = canPauseFolder(f, n);
   const canControl =
-    ready && !!rules && fresh && n?.allow_commands === true &&
-    !topology.loading && isFresh(f, n) && anchor?.present === true;
+    ready && !!rules && fresh && permitted && isFresh(f, n) &&
+    (n?.via_agent || (!topology.loading && anchor?.present === true));
   const canResume =
       canControl &&
-      anchor?.actual_paused === true &&
-      anchor.allowed_actions?.includes("resume") &&
+      observed.actual_paused === true &&
+      (n?.via_agent || anchor?.allowed_actions?.includes("resume")) &&
       !r &&
       !f.active_rule_id &&
       f.actual_paused === true;
@@ -421,7 +423,7 @@ export function FolderDetail({
       live = false;
       clearTimeout(timer);
     };
-  }, [attempt, provider, onFailure, onRefresh, poll, node_id, id]);
+  }, [attempt, provider, onFailure, onRefresh, poll, node_id, id, revision]);
   async function runManual(
     action: () => Promise<Execution> | Promise<Rule>,
     retrying = false,
@@ -542,6 +544,9 @@ export function FolderDetail({
               </div>
             ))}
           </dl>
+          {n?.via_agent && permitted && (
+            <p className="hint">Команду выполнит локальная служба. Пауза затрагивает всю папку на этом компьютере.</p>
+          )}
           {canResume ? (
             <button
               className="btn primary"
@@ -562,7 +567,7 @@ export function FolderDetail({
             <p className="hint">
               {!fresh
                 ? "Для команды нужно свежее наблюдение."
-                : !n?.allow_commands
+                : !permitted
                   ? "Для этого узла доступно только наблюдение."
                   : r
                     ? "Действующее расписание показано в соседней панели."
@@ -593,7 +598,12 @@ export function FolderDetail({
                   : "Расписание выключено"}
               </p>
               <OverrideStatus rule={related} />
-              {n?.enabled && n.allow_commands && r?.id === f.active_rule_id && r && (
+              {n?.via_agent && related.enabled && <>
+                <h3>Ближайшие окна обмена</h3>
+                <NextWindows rule={related} />
+                <p className="hint">Вне окна вся папка будет на паузе, если не действует временное исключение.</p>
+              </>}
+              {permitted && r?.id === f.active_rule_id && r && (
                 <ManualScheduleActions
                   key={r.id}
                   rule={r}
@@ -606,7 +616,7 @@ export function FolderDetail({
                 Открыть правило <Icon name="diagonal" />
               </PageLink>
             </>
-          ) : rules && observed.present && n?.enabled && n.allow_commands ? (
+          ) : rules && observed.present && permitted ? (
             <PageLink className="btn" to={"/rules/new?folder=" + f.id}>
               Создать правило
             </PageLink>
