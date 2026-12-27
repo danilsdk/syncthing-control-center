@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 import run_live as live
 from app.agents.inventory_protocol import InventoryReport, InventoryRequest
 from app.models import DeviceAgent, Folder
+from check_goals import verify_upgrade
 from sqlalchemy import select
 
 from agent.center import CenterError
@@ -65,7 +66,19 @@ def exercise(api, db, stack, nodes, roots, password, browser):
     assert saved == rule | {"revision": 1}
     api.request("PUT", rule_path, rule, headers=headers, expected=409)
 
-    def verify_rule(version, minutes):
+    def verify_rule(version, minutes, revision):
+        assert version["history_complete"]
+        first = version["policy_revisions"][0]
+        assert (
+            first["origin"] == "rule"
+            and first["author_id"]
+            and first["recorded_at"] == version["discovered_at"]
+        )
+        assert first["rule_revision"] == revision
+        assert first["required_device_ids"] == [required_id]
+        assert version["original_result"] == dict(
+            revision=1, status="pending", deadline_at=first["deadline_at"]
+        )
         assert [d["device_id"] for d in version["recipients"] if d["required"]] == [required_id]
         assert version["required_evidence"] == "device_bytes"
         assert datetime.fromisoformat(version["deadline_at"]) - datetime.fromisoformat(
@@ -91,7 +104,7 @@ def exercise(api, db, stack, nodes, roots, password, browser):
     assert len(current()) == 1, api.request("GET", path + "/inventory")[1]
     original = current()[0]
     assert original["source"] == "local"
-    verify_rule(original, 45)
+    verify_rule(original, 45, 1)
     assert not any(
         d["content_check"] and d["content_check"]["current"]
         for d in original["recipients"]
@@ -101,6 +114,25 @@ def exercise(api, db, stack, nodes, roots, password, browser):
     live.evidence(api, workers, path + "/history", original["id"], 2)
     assert peer.read_bytes() == b"first"
     print("Device-only file detected, two independent byte checks, no browser listener", flush=True)
+
+    # Manual changes and repeated submits must not replace the first assignment.
+    policy_path = path + "/versions/" + original["id"]
+    policy = dict(
+        required_device_ids=[required_id],
+        deadline_at=original["deadline_at"],
+        required_evidence="device_bytes",
+    )
+    api.request("PATCH", policy_path, policy, expected=403)
+    edit = policy | {"required_device_ids": [], "deadline_at": None}
+    _, changed = api.request("PATCH", policy_path, edit, headers=headers)
+    _, repeated = api.request("PATCH", policy_path, edit, headers=headers)
+    assert changed["policy_revisions"] == repeated["policy_revisions"]
+    rule_revision, manual = changed["policy_revisions"]
+    assert manual["origin"] == "manual" and manual["author_id"] == rule_revision["author_id"]
+    assert manual["recorded_at"] and manual["rule_revision"] is None
+    assert changed["original_result"] == original["original_result"]
+    api.request("PATCH", policy_path, policy, headers=headers)
+    assert api.request("GET", path + "/history")[1]["summary"]["on_time_ratio"] is None
 
     # Reconnect with the previous event stream gone. Replacement has the same length.
     api.stop()
@@ -116,9 +148,10 @@ def exercise(api, db, stack, nodes, roots, password, browser):
         worker.files.profile = worker.profile
     headers = live.panel_session(api, api.url, password)
     assert api.request("GET", rule_path)[1] == saved
+    assert len(current()[0]["policy_revisions"]) == 3
     _, updated = api.request("PUT", rule_path, saved | {"minutes": 60}, headers=headers)
     assert updated["revision"] == 2
-    verify_rule(current()[0], 45)
+    verify_rule(current()[0], 45, 1)
     poll()
     poll()
     state = api.request("GET", path + "/inventory")[1]
@@ -131,7 +164,7 @@ def exercise(api, db, stack, nodes, roots, password, browser):
     (latest,) = current()
     assert len(history()) == 2 and latest["previous_id"] == original["id"]
     assert latest["id"] != original["id"]
-    verify_rule(latest, 60)
+    verify_rule(latest, 60, 2)
     print("Automatic copy goals survive restart and preserve older deadlines OK", flush=True)
     assert all(
         not d["content_check"] or not d["content_check"]["current"]
@@ -245,7 +278,7 @@ def exercise(api, db, stack, nodes, roots, password, browser):
         (web,) = current()
         assert web["source"] == "web" and web["id"] == ticket["version_id"]
         assert len(history()) == 9
-        verify_rule(web, 60)
+        verify_rule(web, 60, 3)
         print("Chromium PUT racing two scans, single web version and revision check OK", flush=True)
 
     (plan,) = center.inventory_plans(request)
@@ -287,6 +320,7 @@ def main():
         }
         db = stack.enter_context(live.a18.private_database(args.pg_bin, directory, environment))
         stack.callback(db.close)
+        verify_upgrade(db)
         password = token_urlsafe(24)
         live.create_administrator(db, "admin", password)
         api = live.Api(environment)

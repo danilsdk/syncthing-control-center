@@ -612,6 +612,28 @@ class DeliveryDevice(DTO):
     content_check: DeliveryContentCheck | None = None
 
 
+class DeliveryRevision(DeliveryPolicy):
+    revision: Positive
+    origin: Literal["rule", "manual", "legacy"]
+    author_id: UUID | None
+    recorded_at: UtcDateTime | None
+    rule_revision: Positive | None
+
+
+class DeliveryOriginalResult(DTO):
+    revision: Positive
+    deadline_at: UtcDateTime
+    status: Literal["pending", "met", "missed", "unknown"]
+
+
+class DeliverySummary(DTO):
+    due: NonNegative
+    met: NonNegative
+    missed: NonNegative
+    unknown: NonNegative
+    on_time_ratio: Ratio | None
+
+
 class DeliveryVersionView(DTO):
     id: UUID
     previous_id: UUID | None
@@ -626,9 +648,13 @@ class DeliveryVersionView(DTO):
     required_evidence: DeliveryEvidence
     evidence_supported: StrictBool
     recipients: tuple[DeliveryDevice, ...]
+    history_complete: StrictBool
+    policy_revisions: tuple[DeliveryRevision, ...]
+    original_result: DeliveryOriginalResult | None
 
 
 class DeliveryHistory(DTO):
+    summary: DeliverySummary
     items: tuple[DeliveryVersionView, ...]
     limit: Positive
     offset: NonNegative

@@ -70,7 +70,16 @@ def update(request: Request, folder_id: UUID, version_id: UUID, policy: Delivery
     with scoped_folder(request, folder_id, "delivery_policy", "manage_folder", "read_files") as db:
         lock_mode(db, folder_id)
         target, now, max_age = _context(request, folder_id, db)
-        return store.update_policy(db, folder_id, target, version_id, policy, now, max_age)
+        return store.update_policy(
+            db,
+            folder_id,
+            target,
+            version_id,
+            policy,
+            now,
+            max_age,
+            request.state.user_session.user.id,
+        )
 
 
 direct_history_router = APIRouter(
@@ -169,5 +178,6 @@ def direct_policy(
             policy,
             request.app.state.clock.now_utc(),
             timedelta(seconds=STALE_SECONDS),
+            request.state.user_session.user.id,
             direct_files.members(mode),
         )

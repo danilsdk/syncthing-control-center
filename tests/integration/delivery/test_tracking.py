@@ -181,12 +181,31 @@ def test_background_inventory_versions_and_deadline(environment):
     source.available = frozenset({PEER, SECOND})
     DeliveryTracker(settings, db, clock, source).collect(folder, Event())
     client = TestClient(app)
-    login(client)
+    headers = login(client)
     (original_version,) = client.get(url).json()["items"]
     assert original_version["id"] == version["id"]
     assert original_version["deadline_missed"] is True
     assert states(original_version)[PEER]["evidence"] == "syncthing"
     assert states(original_version)[SECOND]["state"] == "offline"
+    assert original_version["history_complete"]
+    outcome = original_version["original_result"]
+    assert outcome == {"revision": 1, "status": "missed", "deadline_at": goal["deadline_at"]}
+    new_policy = goal | {
+        "deadline_at": (clock.now + timedelta(days=1)).isoformat().replace("+00:00", "Z"),
+        "required_device_ids": [SECOND],
+        "required_evidence": "device_bytes",
+    }
+    edited = client.patch(version_url, json=new_policy, headers=headers)
+    assert edited.status_code == 200
+    assert not edited.json()["deadline_missed"]
+    assert edited.json()["original_result"] == outcome
+    first, second = edited.json()["policy_revisions"]
+    assert first["author_id"] and first["author_id"] == second["author_id"]
+    assert first["required_device_ids"] == [PEER] and second["required_device_ids"] == [SECOND]
+    assert second["revision"] == 2 and second["origin"] == "manual"
+    assert client.get(url + "?offset=1").json()["summary"] == dict(
+        due=1, met=0, missed=1, unknown=0, on_time_ratio=0.0
+    )
 
     clock.now += timedelta(seconds=1)
     old_stat = original.stat()
@@ -201,6 +220,9 @@ def test_background_inventory_versions_and_deadline(environment):
     assert states(latest)[PEER]["state"] == "paused"
     assert states(latest)[SECOND]["state"] == "stale"
     assert states(previous)[PEER]["confirmed_at"] is not None
+    assert previous["original_result"] == outcome and latest["original_result"] is None
+    assert latest["policy_revisions"] == []
+    assert client.get(url + "?limit=1").json()["summary"]["missed"] == 1
 
     clock.now += timedelta(seconds=1)
     original.rename(area / "renamed.txt")

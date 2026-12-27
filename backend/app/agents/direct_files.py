@@ -352,4 +352,4 @@ def finish(service, credential, use):
         device_only=True,
         required_evidence="device_bytes",
     )
-    control.publish(db, version, selected_devices(db, mode), control.current(db, mode))
+    control.publish(db, version, selected_devices(db, mode), control.publication_rule(db, mode))
