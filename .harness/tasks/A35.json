@@ -1,0 +1,42 @@
+{
+  "id": "A35",
+  "role": "A",
+  "title": "Выдавать и отзывать доступ наблюдателя из панели установленного центра",
+  "branch": "codex/a35-local-observers",
+  "depends_on": [
+    "A17",
+    "A22",
+    "B18"
+  ],
+  "allow": [
+    "deploy/installer/launcher.py",
+    "deploy/installer/local_stack.py",
+    "deploy/installer/panel.py",
+    "deploy/installer/setup.js",
+    "deploy/installer/setup.html",
+    "deploy/installer/setup.css",
+    "backend/app/main.py",
+    "backend/app/registry/permissions.py",
+    "backend/app/registry/authentication.py",
+    "backend/app/api/access.py",
+    "frontend/src/App.tsx",
+    "frontend/src/access/**",
+    "frontend/src/provider.ts",
+    "frontend/src/types.ts",
+    "frontend/src/folders.tsx",
+    "frontend/e2e/access.spec.ts",
+    "tests/integration/installer/check_operators.py",
+    "tests/integration/installer/check_package.py",
+    "tests/e2e/ui/local-observers/**",
+    "docs/design/a/local-observers.md",
+    "docs/agent-log/a/A35.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a35",
+  "acceptance": [
+    "Владелец из панели установленного центра создаёт или выбирает наблюдателя и даёт ему просмотр состояния конкретной копии. Показать папку и устройство, объяснить границы доступа и подтвердить результат повторным чтением. Не нужны терминал, правка окружения, ручной ввод UUID, запросы API или VPS.",
+    "Наблюдатель входит в локальную панель своей учётной записью, видит назначенные копии, причины задержек и свой журнал B18. Создание учётной записи не выдаёт доступа автоматически. Право view_status не открывает файлы, управление, приглашения или чужую историю. Не менять существующие независимые права и состав обмена Syncthing.",
+    "Учитывать явное решение владельца об активации доступа. Обновление сохраняет владельца и ранее закрытый вход до согласия. Подготовленные ранее учётные записи не должны незаметно получить доступ. Отзыв и отключение действуют в открытой сессии, сохраняются после перезапуска и отражаются в аудите A17. Исключить секреты из журналов и адресов.",
+    "Проверить распакованный комплект на Windows x64 и macOS arm64 на изолированных профилях. Пройти создание, вход, просмотр двух одноимённых копий с разными правами, отказ в управлении, отзыв без повторного входа, повтор запуска и обновление. Проверить отказ и потерю ответа без дублей."
+  ]
+}
