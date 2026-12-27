@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { catalogEntries, type CatalogEntry } from "../deliveries/catalog";
+import { DeadlineSummary } from "../deliveries/deadlines";
 import { DeliveryDetails } from "../deliveries/details";
 import { FileCopy } from "../files";
 import type { WorkspaceData } from "../folders";
@@ -167,6 +168,7 @@ export function GatewayFiles({
         onFailure={onFailure}
         onChange={refresh}
       />
+      {!history.error && <DeadlineSummary summary={history.data?.summary} server />}
       {(catalog.data || history.data) && (
         <div className="file-grid">
           <section className="file-list">

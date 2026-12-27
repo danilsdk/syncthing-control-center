@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { isProviderError, type ApiProvider } from "../provider";
-import type { DeliveryVersion } from "../types";
+import type { DeliverySummary, DeliveryVersion } from "../types";
 import { useResource, type OnFailure } from "../ui";
 
 export function useDeliveryHistory(
@@ -17,19 +17,24 @@ export function useDeliveryHistory(
     items: DeliveryVersion[];
     more: boolean;
     warning?: string;
+    summary?: DeliverySummary;
   }> => {
     async function read(direct: boolean) {
       const items = new Map<string, DeliveryVersion>();
+      let summary: DeliverySummary | undefined;
       let total = 0;
       let offset = 0;
       for (let page = 0; page < pages; page++) {
         const result = await provider.deliveryHistory(folderId, offset, signal, direct);
-        if (!page) total = result.total;
+        if (!page) {
+          total = result.total;
+          summary = result.summary;
+        }
         for (const item of result.items) items.set(item.id, item);
         offset += result.items.length;
         if (!result.items.length || offset >= total || offset > 100_000) break;
       }
-      return { items: [...items.values()], more: offset < total && offset <= 100_000 };
+      return { summary, items: [...items.values()], more: offset < total && offset <= 100_000 };
     }
     if (mode !== "server-with-archive") return read(mode === "direct");
     const [primary, archive] = await Promise.allSettled([read(false), read(true)]);
@@ -45,6 +50,8 @@ export function useDeliveryHistory(
         if (item.ended_at && !items.has(item.id)) items.set(item.id, item);
     return {
       items: [...items.values()],
+      // The direct archive can also include closed server versions.
+      summary: primary.status === "fulfilled" ? primary.value.summary : undefined,
       more: (primary.status === "fulfilled" && primary.value.more) ||
         (archive.status === "fulfilled" && archive.value.more),
       warning: primary.status === "rejected" ? "История VPS сейчас недоступна." :

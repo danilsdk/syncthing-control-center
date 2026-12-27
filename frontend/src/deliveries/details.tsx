@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { DeadlineHistory, DeadlineTime, evidenceLabels } from "./deadlines";
 import { localTime, zone } from "./localTime";
 import type { ApiProvider } from "../provider";
 import type { DeliveryPolicy, DeliveryRecipient, DeliveryVersion } from "../types";
@@ -10,11 +11,6 @@ const stateLabels: Record<DeliveryRecipient["state"], string> = {
   paused: "Синхронизация на паузе",
   offline: "Нет связи с устройством",
   stale: "Нет свежего наблюдения",
-};
-
-const evidenceLabels: Record<DeliveryPolicy["required_evidence"], string> = {
-  syncthing: "Наблюдение Syncthing",
-  device_bytes: "Сверка байтов на устройстве",
 };
 
 type Props = {
@@ -92,15 +88,15 @@ export function DeliveryDetails(props: Props) {
           <dd>{version.source === "web" ? "Из панели" : "С устройства"} · {formatTime(version.discovered_at, "medium")}</dd>
         </div>
         <div>
-          <dt>Срок</dt>
-          <dd>{version.deadline_at ? formatTime(version.deadline_at, "medium") : "Не задан"}</dd>
+          <dt>Текущий срок</dt>
+          <dd>{version.deadline_at ? <DeadlineTime iso={version.deadline_at} /> : "Не задан"}</dd>
         </div>
         <div>
           <dt>Требуемая проверка</dt>
           <dd>{evidenceLabels[version.required_evidence]}</dd>
         </div>
       </dl>
-      {version.deadline_missed && <p className="delivery-warning" role="status">Срок пропущен.</p>}
+      <DeadlineHistory version={version} names={deviceNames} user={props.provider.currentUser} />
       {!version.evidence_supported && <p className="delivery-warning">Требуемая проверка пока недоступна.</p>}
       {version.ended_at && <p>Архивная версия · последние наблюдения до {formatTime(version.ended_at)}</p>}
       {version.previous_id && (

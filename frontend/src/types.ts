@@ -268,7 +268,30 @@ export interface DeliveryRecipient {
   content_check?: ContentCheck | null;
 }
 
+export interface DeliveryRevision extends DeliveryPolicy {
+  revision: number;
+  origin: "manual" | "rule" | "legacy";
+  author_id: string | null;
+  recorded_at: string | null;
+  rule_revision: number | null;
+}
+
+export interface DeliverySummary {
+  due: number;
+  met: number;
+  missed: number;
+  unknown: number;
+  on_time_ratio: number | null;
+}
+
 export interface DeliveryVersion {
+  history_complete?: boolean;
+  policy_revisions?: DeliveryRevision[];
+  original_result?: {
+    revision: number;
+    deadline_at: string;
+    status: "pending" | "met" | "missed" | "unknown";
+  } | null;
   id: string;
   previous_id: string | null;
   filename: string;

@@ -76,7 +76,12 @@ def exercise(api, db, stack, nodes, roots, password, browser):
         panel(source)
         _, after = api.request("GET", path + "/history")
         assert [r["id"] for r in after["items"] if r["source"] == source] == [item["id"]]
-        print(f"{source} version, retained rule, two verified copies after browser restart OK")
+        saved = next(row for row in after["items"] if row["id"] == item["id"])
+        first, edit = saved["policy_revisions"]
+        assert first["deadline_at"] == item["deadline_at"] != edit["deadline_at"]
+        assert saved["deadline_at"] == edit["deadline_at"]
+        assert saved["original_result"] == item["original_result"]
+        print(f"{source} version, retained rule, two proofs and manual edit after reload OK")
 
     assert all(not worker.files.listening for worker, _ in workers)
     panel("configure")

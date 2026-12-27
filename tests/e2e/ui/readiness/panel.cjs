@@ -46,6 +46,20 @@ const input = JSON.parse(readFileSync(0, "utf8"));
       await expect(result.getByText("Сверено копий · 2")).toBeVisible();
       await expect(result.getByText(/есть независимая копия/)).toBeVisible();
       await expect(result.getByText(action === "web" ? /Запись из панели/ : /Из папки/)).toBeVisible();
+      const log = page.locator(".deadline-log");
+      await expect(page.locator(".deadline-summary")).toContainText("Пока нет заданий");
+      await expect(page.locator(".deadline-outcome")).toContainText("Срок ещё не наступил");
+      await page.getByRole("button", { name: "Настроить контроль", exact: true }).click();
+      await page.getByRole("button", { name: "Через сутки" }).click();
+      await page.getByRole("button", { name: "Сохранить контроль", exact: true }).click();
+      await expect(log.locator("summary")).toContainText("История условий · 2");
+      await page.reload();
+      await log.locator("summary").click();
+      await expect(log.locator("li")).toHaveCount(2);
+      await expect(log).toContainText("Правило папки");
+      await expect(log).toContainText("Вручную");
+      await expect(log).toContainText("admin (вы)");
+      await expect(page.locator(".deadline-outcome")).toContainText("Условия №1");
     }
   } finally {
     await browser.close();
