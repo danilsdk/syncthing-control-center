@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { DeliveryAlerts } from "../alerts/DeliveryAlerts";
 import { NotificationForm } from "../alerts/NotificationForm";
 import { Brand } from "../chrome";
 import { FileCopy } from "../files";
@@ -29,7 +30,10 @@ export function OperatorWorkspace({
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
-  const load = useCallback(() => provider.listAccessibleFolders(), [provider]);
+  const load = useCallback(
+    (signal: AbortSignal) => provider.listAccessibleFolders(signal),
+    [provider],
+  );
   const folders = useResource(load, revision, onFailure, true);
 
   useEffect(() => {
@@ -49,6 +53,21 @@ export function OperatorWorkspace({
 
   const list =
     (route.section === "overview" || route.section === "folders") && !route.id;
+  function alerts(item: ScopedFolder) {
+    return (
+      item.permissions.view_status && (
+        <DeliveryAlerts
+          scoped
+          key={item.id}
+          folder={item}
+          provider={provider}
+          revision={revision}
+          onFailure={onFailure}
+          onRefresh={refresh}
+        />
+      )
+    );
+  }
   const folder =
     !route.sub && folders.data?.find((item) => item.id === route.id);
   const detail = route.section === "folders" && folder;
@@ -104,6 +123,7 @@ export function OperatorWorkspace({
                       {item.label}
                     </PageLink>
                     <Observation folder={item} />
+                    {route.section === "overview" && alerts(item)}
                   </li>
                 ))}
               </ul>
@@ -117,6 +137,7 @@ export function OperatorWorkspace({
             <section className="panel alert-panel">
               <h2>Состояние копии</h2>
               <Observation folder={folder} />
+              {alerts(folder)}
               {folder.permissions.read_files && (
                 <PageLink className="text-link" to={`/files/${folder.id}`}>
                   Открыть файлы →

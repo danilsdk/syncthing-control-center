@@ -279,13 +279,32 @@ export class ApiProvider implements Provider {
         return items;
     }
   }
-  listAccessibleFolders() {
-    return this.all<ScopedFolder>("/api/access/folders");
+  listAccessibleFolders(signal?: AbortSignal) {
+    return this.all<ScopedFolder>("/api/access/folders", signal);
   }
   folderAlerts(folderId: string, signal?: AbortSignal) {
     return this.request<FolderAlerts>(
       `/api/delivery-alerts/${encodeURIComponent(folderId)}`, { signal },
     );
+  }
+  async notificationAlerts(folderId: string, signal?: AbortSignal) {
+    try {
+      const alerts = await this.request<FolderAlerts>(
+        `/api/notifications/${encodeURIComponent(folderId)}/alerts`,
+        { signal, cache: "no-store" },
+      );
+      if (
+        alerts.folder_id !== folderId ||
+        !Array.isArray(alerts.items) ||
+        !Array.isArray(alerts.journal)
+      )
+        throw new ProviderError("Не удалось проверить данные этой копии.", "invalid_response");
+      return alerts;
+    } catch (error) {
+      if (isProviderError(error) && error.status === 404)
+        throw new ProviderError("Нет доступа к диагностике этой копии.", error.code, 404);
+      throw error;
+    }
   }
   notificationSettings(folderId: string, signal?: AbortSignal) {
     return this.request<NotificationSettings>(
