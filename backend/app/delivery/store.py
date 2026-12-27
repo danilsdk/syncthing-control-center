@@ -11,6 +11,7 @@ from app.contracts.dto import (
     DeliveryVersionView,
 )
 from app.contracts.errors import AppError
+from app.delivery import revisions
 from app.file_gateway.events import published_uploads
 from app.file_gateway.service import _binding
 from app.models import DeliveryRecipient, DeliveryVersion, DeviceAgent, Folder, ManagedNode
@@ -191,15 +192,19 @@ def history_where(db, folder_id, filters, limit, offset, now, max_age, allowed_a
     ).all()
     parties = _parties(db, versions)
     agents = _verification_agents(db, folder_id, now, allowed_agents)
+    history = revisions.histories(db, versions, now)
     return DeliveryHistory(
-        items=tuple(view(row, parties[row.id], now, max_age, agents) for row in versions),
+        summary=revisions.summary(db, where, now),
+        items=tuple(
+            view(row, parties[row.id], now, max_age, agents, history[row.id]) for row in versions
+        ),
         limit=limit,
         offset=offset,
         total=db.scalar(select(func.count()).select_from(DeliveryVersion).where(*where)),
     )
 
 
-def update_policy(db, folder_id, target, version_id, policy, now, max_age):
+def update_policy(db, folder_id, target, version_id, policy, now, max_age, author_id):
     row = db.scalar(
         current_versions(folder_id, target)
         .where(DeliveryVersion.id == version_id)
@@ -207,10 +212,10 @@ def update_policy(db, folder_id, target, version_id, policy, now, max_age):
     )
     if row is None:
         raise unavailable()
-    return apply_policy(db, row, policy, now, max_age)
+    return apply_policy(db, row, policy, now, max_age, author_id)
 
 
-def apply_policy(db, row, policy, now, max_age, allowed_agents=None):
+def apply_policy(db, row, policy, now, max_age, author_id, allowed_agents=None):
     parties = _parties(db, [row])[row.id]
     required = set(policy.required_device_ids)
     if not required <= {device.device_id for device in parties}:
@@ -221,8 +226,14 @@ def apply_policy(db, row, policy, now, max_age, allowed_agents=None):
     row.required_evidence = policy.required_evidence
     for device in parties:
         device.required = device.device_id in required
+    revisions.assign(db, row, required, author_id, now)
     return view(
-        row, parties, now, max_age, _verification_agents(db, row.folder_id, now, allowed_agents)
+        row,
+        parties,
+        now,
+        max_age,
+        _verification_agents(db, row.folder_id, now, allowed_agents),
+        revisions.histories(db, [row], now)[row.id],
     )
 
 
@@ -267,8 +278,7 @@ def _deadline_met(row, recipient, deadline):
     return confirmed is not None and confirmed <= deadline
 
 
-def view(row, parties, now, max_age: timedelta, agents=None):
-    agents = agents or {}
+def view(row, parties, now, max_age: timedelta, agents, history):
     deadline = row.deadline_at
     supported = (
         not row.device_only
@@ -281,6 +291,7 @@ def view(row, parties, now, max_age: timedelta, agents=None):
         and any(p.required and not _deadline_met(row, p, deadline) for p in parties)
     )
     return DeliveryVersionView(
+        **history,
         id=row.id,
         previous_id=row.previous_id,
         filename=row.filename,

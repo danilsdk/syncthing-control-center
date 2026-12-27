@@ -7260,6 +7260,9 @@
       },
       "DeliveryHistory": {
         "properties": {
+          "summary": {
+            "$ref": "#/components/schemas/DeliverySummary"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/DeliveryVersionView"
@@ -7286,6 +7289,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "summary",
           "items",
           "limit",
           "offset",
@@ -7432,6 +7436,27 @@
             },
             "type": "array",
             "title": "Recipients"
+          },
+          "history_complete": {
+            "type": "boolean",
+            "title": "History Complete"
+          },
+          "policy_revisions": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryRevision"
+            },
+            "type": "array",
+            "title": "Policy Revisions"
+          },
+          "original_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryOriginalResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -7449,7 +7474,10 @@
           "deadline_missed",
           "required_evidence",
           "evidence_supported",
-          "recipients"
+          "recipients",
+          "history_complete",
+          "policy_revisions",
+          "original_result"
         ],
         "title": "DeliveryVersionView"
       },
@@ -8987,6 +9015,184 @@
           "minutes"
         ],
         "title": "DirectControlRule"
+      },
+      "DeliveryRevision": {
+        "properties": {
+          "required_device_ids": {
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}$"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Required Device Ids"
+          },
+          "deadline_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "Z$",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline At"
+          },
+          "required_evidence": {
+            "type": "string",
+            "enum": [
+              "syncthing",
+              "device_bytes"
+            ],
+            "title": "Required Evidence"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "rule",
+              "manual",
+              "legacy"
+            ],
+            "title": "Origin"
+          },
+          "author_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Id"
+          },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "Z$",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded At"
+          },
+          "rule_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "required_device_ids",
+          "deadline_at",
+          "required_evidence",
+          "revision",
+          "origin",
+          "author_id",
+          "recorded_at",
+          "rule_revision"
+        ],
+        "title": "DeliveryRevision"
+      },
+      "DeliveryOriginalResult": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "deadline_at": {
+            "type": "string",
+            "pattern": "Z$",
+            "format": "date-time",
+            "title": "Deadline At"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "met",
+              "missed",
+              "unknown"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "deadline_at",
+          "status"
+        ],
+        "title": "DeliveryOriginalResult"
+      },
+      "DeliverySummary": {
+        "properties": {
+          "due": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Due"
+          },
+          "met": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Met"
+          },
+          "missed": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Missed"
+          },
+          "unknown": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Unknown"
+          },
+          "on_time_ratio": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Time Ratio"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "due",
+          "met",
+          "missed",
+          "unknown",
+          "on_time_ratio"
+        ],
+        "title": "DeliverySummary"
       }
     },
     "responses": {

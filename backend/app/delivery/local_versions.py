@@ -110,7 +110,7 @@ def reconcile(db, mode, devices, snapshots, agent, report, now):
     db.flush()
     if not added:
         return
-    rule = control.current(db, mode)
+    rule = control.publication_rule(db, mode)
     for name, version in sorted(added.items()):
         prior = removed.get(name)
         # A digest alone cannot distinguish multiple equal files.

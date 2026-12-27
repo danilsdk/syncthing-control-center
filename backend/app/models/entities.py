@@ -135,6 +135,45 @@ class DeliveryVersion(IdentityMixin, Base):
     device_only: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
 
+class DeliveryGoalRevision(Base):
+    """Append-only assignment for a specific file version, independent of the live policy."""
+
+    __tablename__ = "delivery_goal_revisions"
+    __table_args__ = (
+        CheckConstraint("revision > 0", name="revision"),
+        CheckConstraint("required_evidence IN ('syncthing', 'device_bytes')", name="evidence"),
+        CheckConstraint(
+            "(origin = 'legacy' AND revision = 1 AND author_id IS NULL AND recorded_at IS NULL)"
+            " OR (origin IN ('manual', 'rule') AND author_id IS NOT NULL"
+            " AND recorded_at IS NOT NULL)",
+            name="origin",
+        ),
+        CheckConstraint("(origin = 'rule') = (rule_revision IS NOT NULL)", name="rule_link"),
+        CheckConstraint(
+            "NOT original OR (deadline_at IS NOT NULL AND cardinality(required_device_ids) > 0)",
+            name="timed_assignment",
+        ),
+        Index(
+            "uq_delivery_goal_original",
+            "version_id",
+            unique=True,
+            postgresql_where=text("original"),
+        ),
+    )
+    version_id: Mapped[UUID] = mapped_column(
+        ForeignKey("delivery_versions.id", ondelete="CASCADE"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    origin: Mapped[str] = mapped_column(Text)
+    author_id: Mapped[UUID | None]
+    recorded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rule_revision: Mapped[int | None] = mapped_column(Integer)
+    required_device_ids: Mapped[list[str]] = mapped_column(ARRAY(String(63)))
+    required_evidence: Mapped[str] = mapped_column(Text)
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    original: Mapped[bool] = mapped_column(Boolean)
+
+
 class DeliveryRecipient(Base):
     __tablename__ = "delivery_recipients"
     __table_args__ = (
