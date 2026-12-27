@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 from sqlalchemy.dialects.postgresql import insert
 
 from app.access.service import hidden_folder
+from app.analytics.alerts.service import FolderAlerts, read_folder
 from app.api.auth import CSRF_PARAMETER, ORIGIN_PARAMETER
 from app.api.dependencies import scoped_folder
 from app.contracts import dto
@@ -22,6 +23,22 @@ def _recipient(request, db, folder_id):
     if db.get(Folder, folder_id) is None:
         raise hidden_folder()
     return request.state.user_session.user.id
+
+
+@router.get(
+    "/{folder_id}/alerts",
+    response_model=FolderAlerts,
+    operation_id="get_notification_alerts",
+    responses=ERRORS,
+)
+def notification_alerts(request: Request, folder_id: UUID):
+    """Current delivery issues and the caller's journal, without peer identities."""
+    with scoped_folder(request, folder_id, "notification_alerts", "view_status") as db:
+        user_id = _recipient(request, db, folder_id)
+        state = request.app.state
+        return read_folder(
+            db, state.settings, folder_id, user_id, state.clock.now_utc(), include_devices=False
+        )
 
 
 @router.get(

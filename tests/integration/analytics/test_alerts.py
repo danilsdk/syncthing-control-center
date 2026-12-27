@@ -66,6 +66,7 @@ def bench(tmp_path, monkeypatch):
     )
     assert url.port and url.port != 5432
     monkeypatch.setenv("SCC_FOLDER_OPERATORS_ENABLED", "1")
+    monkeypatch.delenv("SCC_NOTIFICATION_WEBHOOK_URL", raising=False)
     area = tmp_path / "demo"
     area.mkdir()
     folder_id, other_id, version_id = uuid4(), uuid4(), uuid4()
@@ -233,13 +234,13 @@ def run_pass(bench):
         db.commit()
 
 
-def set_grant(bench, enabled):
+def set_grant(bench, enabled, *, read_files=False):
     result = bench.admin.put(
         f"/api/access/operators/{bench.user}/folders/{bench.folder}",
         headers=bench.admin_headers,
         json={
             "view_status": enabled,
-            "read_files": False,
+            "read_files": read_files,
             "upload_files": False,
             "manage_folder": False,
         },
@@ -264,6 +265,105 @@ def confirm_delivery(bench):
         peer.state = "available"
         peer.observed_at = peer.confirmed_at = bench.clock.now
         db.commit()
+
+
+def test_operator_sees_only_personal_alerts_without_webhook(bench):
+    url = f"/api/notifications/{bench.folder}/alerts"
+    other = f"/api/notifications/{bench.other}/alerts"
+    settings = f"/api/notifications/{bench.folder}/settings"
+    observer = bench.operator
+    anonymous = TestClient(bench.app, base_url=ORIGIN)
+    try:
+        assert anonymous.get(url).status_code == 401
+    finally:
+        anonymous.close()
+    assert observer.get(url).status_code == 404
+    set_grant(bench, True)
+    with bench.database.session() as db:
+        # A previous grant left a receipt for the same user on the other copy.
+        db.add(
+            NotificationDelivery(
+                user_id=UUID(bench.user),
+                folder_id=bench.other,
+                event_id=uuid4(),
+                kind="delivery_delayed",
+                state="cancelled",
+                attempts=0,
+                created_at=NOW,
+                next_attempt_at=NOW,
+                finished_at=NOW,
+            )
+        )
+        db.commit()
+    assert observer.get(other).status_code == 404
+    assert observer.get(url).json()["journal"] == []
+    for client, headers, delay in (
+        (bench.admin, bench.admin_headers, 61),
+        (observer, bench.operator_headers, 60),
+    ):
+        response = client.put(
+            settings, headers=headers, json={"enabled": True, "delay_seconds": delay}
+        )
+        assert response.status_code == 200
+    observe_offline(bench)
+    bench.clock.now += timedelta(seconds=1)
+    run_pass(bench)
+    assert bench.admin.get(url).json()["items"] == []
+    first = observer.get(url).json()
+    assert first["folder_id"] == str(bench.folder)
+    assert [(row["state"], row["reason"]) for row in first["items"]] == [("delayed", "offline")]
+    assert [(row["kind"], row["state"]) for row in first["journal"]] == [
+        ("delivery_delayed", "pending")
+    ]
+    bench.clock.now += timedelta(seconds=1)
+    run_pass(bench)
+    admin_entry = bench.admin.get(url).json()["journal"][0]
+    bench.clock.now += timedelta(seconds=1)
+    confirm_delivery(bench)
+    run_pass(bench)
+    recovered = observer.get(url).json()
+    assert recovered["items"] == []
+    assert [(row["kind"], row["state"]) for row in recovered["journal"]] == [
+        ("delivery_recovered", "pending"),
+        ("delivery_delayed", "cancelled"),
+    ]
+    assert first["journal"][0]["id"] == recovered["journal"][1]["id"]
+    for hidden in (
+        "private-fixture",
+        SOURCE,
+        PEER,
+        "Fixture laptop",
+        str(bench.other),
+        str(bench.version),
+        admin_entry["id"],
+        "allow_commands",
+        "manage_folder",
+    ):
+        assert hidden not in json.dumps([first, recovered])
+    with bench.database.session() as db:
+        own = db.scalars(
+            select(NotificationDelivery.id).where(
+                NotificationDelivery.user_id == UUID(bench.user),
+                NotificationDelivery.folder_id == bench.folder,
+            )
+        )
+        assert {str(key) for key in own} == {entry["id"] for entry in recovered["journal"]}
+
+    # Keep the same authenticated session and even retain a different permission.
+    set_grant(bench, False, read_files=True)
+    assert observer.get(url).status_code == 404
+    set_grant(bench, False)
+    assert observer.get(url).status_code == 404
+    with bench.database.session() as db:
+        assert set(
+            db.scalars(
+                select(AccessAudit.result).where(
+                    AccessAudit.actor_id == UUID(bench.user),
+                    AccessAudit.action == "notification_alerts",
+                    AccessAudit.object_id == bench.folder,
+                )
+            )
+        ) == {"succeeded", "denied"}
 
 
 def test_delay_restarts_recovers_and_uses_current_access(bench, monkeypatch):

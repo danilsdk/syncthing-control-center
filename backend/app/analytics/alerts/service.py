@@ -253,7 +253,7 @@ def _journal(db, user_id, folder_id):
     ).all()
 
 
-def read_folder(db, settings, folder_id, user_id, now) -> FolderAlerts:
+def read_folder(db, settings, folder_id, user_id, now, *, include_devices=True) -> FolderAlerts:
     preference = db.get(NotificationPreference, (user_id, folder_id))
     threshold = preference.delay_seconds if preference else NotificationSettings().delay_seconds
     target = settings.file_targets.get(folder_id)
@@ -265,8 +265,8 @@ def read_folder(db, settings, folder_id, user_id, now) -> FolderAlerts:
                 items.append(
                     Alert(
                         id=observation.id,
-                        device_id=observation.device_id,
-                        device_name=observation.device_name,
+                        device_id=observation.device_id if include_devices else None,
+                        device_name=observation.device_name if include_devices else None,
                         state=item.state,
                         reason=item.reason,
                         elapsed_seconds=item.elapsed_seconds,
