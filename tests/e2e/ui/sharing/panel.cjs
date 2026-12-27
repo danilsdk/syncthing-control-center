@@ -1,6 +1,6 @@
 // Both browser contexts talk exclusively to the two isolated local origins.
 const { readFileSync, writeFileSync, existsSync } = require("node:fs");
-const { randomBytes } = require("node:crypto");
+const { password } = JSON.parse(readFileSync(0, "utf8"));
 const { createRequire } = require("node:module");
 const { resolve, dirname } = require("node:path");
 const assert = require("node:assert/strict");
@@ -45,7 +45,7 @@ async function main() {
     await click(center, /Подготовить Syncthing/);
     await center
       .locator("#password")
-      .fill(randomBytes(23).toString("base64url"));
+      .fill(password);
     await click(center, "Создать и открыть панель");
     await center.getByRole("link", { name: "Устройства", exact: true }).click();
     step = "pair";
@@ -73,6 +73,7 @@ async function main() {
     await expect(dialog).toContainText("отклонил запрос", { timeout: 15000 });
     await click(dialog, "Готово");
     step = "new request";
+    await dialog.getByLabel(/Проверять версии файлов/).check();
     await click(dialog, "Выбрать папку");
     await click(device, "Выбрать папку");
     await expect(
@@ -80,6 +81,7 @@ async function main() {
     ).toHaveCount(0);
     await click(device, "Разрешить обмен");
     step = "plan";
+    await expect(dialog).toContainText("разрешил только обмен", {timeout: 20000});
     await expect(dialog).toContainText("Возможны конфликты", {
       timeout: 14000,
     });
@@ -116,15 +118,34 @@ async function main() {
     const first = center.url();
     step = "existing";
     await click(center, "Поделиться папкой");
+    await dialog.getByLabel(/Проверять версии файлов/).check();
     await click(dialog, "Запросить разрешение");
     await click(device, "Выбрать папку");
+    await device.getByLabel(/Проверять версии файлов/).check();
     await click(device, "Разрешить обмен");
+    await expect(dialog).toContainText("Обе стороны разрешили контроль", {timeout: 20000});
     await expect(dialog.getByText("Изменения не нужны")).toHaveCount(2, {
       timeout: 16000,
     });
     await click(dialog, "Подтвердить обмен");
     await expect(receipt).toContainText("подтверждена", { timeout: 30000 });
     assert.equal(first, center.url());
+    step = "control";
+    await expect(device.getByText(/Отключить контроль/)).toBeVisible({ timeout: 30000 });
+    await expect(device.getByText(/Ожидаем привязку копии/)).toHaveCount(0, {timeout: 55000});
+    await click(center, "Поделиться папкой");
+    await expect(dialog.getByRole("button", {name: "Запросить разрешение"})).toBeEnabled({timeout:15000});
+    await expect(dialog.getByText(/уже настроен/)).toBeVisible();
+    step = "second folder";
+    await dialog.getByLabel("Папка в центре").selectOption("");
+    await expect(dialog.getByLabel(/Проверять версии файлов/)).not.toBeChecked();
+    await click(dialog, "Выбрать папку");
+    await click(device, "Создать пустую папку");
+    await click(device, "Разрешить обмен");
+    await click(dialog, "Подтвердить обмен");
+    await expect.poll(() => center.url(), {timeout: 60000}).not.toEqual(first);
+    await expect(receipt).toContainText("подтверждена", { timeout: 30000 });
+    console.log("Second share with same LAN participant and separate permission OK");
     assert.deepEqual(errors, []);
     console.log(
       "Packaged panels: registration, refusal, lost reply, resume, topology and same folder UUID OK",

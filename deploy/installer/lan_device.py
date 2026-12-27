@@ -12,6 +12,7 @@ from app.agents import protocol as wire
 from app.contracts.types import DisplayName
 from app.registry.resolver import configured_connection
 from app.syncthing_adapter import HttpSyncthingAdapter
+from file_control import DeviceChoices, FileClient
 from folder_exchange import Receiver
 from invitation import comparison
 from lan_transport import code, decode, discover, exchange
@@ -31,9 +32,10 @@ class Rejected(Exception):
     pass
 
 
-class Device:
+class Device(FileClient):
     def __init__(self, state):
         self.receiver = Receiver(state, self)
+        self.controls = DeviceChoices(state)
         self.share_pending = False
         self.path = state.home / "lan-device.json"
         self.isolated = state.isolated
@@ -142,10 +144,20 @@ class Device:
         _, reply = exchange(endpoint, payload, data["pin"])
         return reply
 
+    def files_call(self, kind, payload):
+        from agent.center import CenterError
+
+        answer = self.request("metadata", kind=kind, payload=payload)
+        if answer.get("status") != "ok":
+            raise CenterError(404)
+        return answer["data"]
+
     def session(self):
         response = {"status": "denied"}
         if not self.record["pending"] or self.record.get("submitted"):
-            response = self.request("session")
+            response = self.request(
+                "session", stopped=self.controls.stopped(self.record["agent_id"])
+            )
         if response["status"] == "denied" and self.record["pending"]:
             # Always check the saved credential first. A lost registration reply is recoverable.
             profile = self.worker.profile
@@ -172,18 +184,24 @@ class Device:
             )
             if result["status"] != "ok":
                 raise Rejected("duplicate" if result["status"] == "duplicate" else "denied")
-            response = self.request("session")
+            response = self.request(
+                "session", stopped=self.controls.stopped(self.record["agent_id"])
+            )
         if response["status"] != "ok":
             raise Rejected("denied")
         session = wire.AgentSession.model_validate(response["data"])
         if self.record["pending"]:
             self.record["pending"] = False
             self.save()
+        self.controls.sync(self.worker, response.get("controls", {}))
         self.share_pending = response.get("sharing") is True
         return session
 
     def heartbeat(self, heartbeat):
         response = self.request("heartbeat", heartbeat=heartbeat.model_dump(mode="json"))
+        if response["status"] == "duplicate":
+            # The center can revoke a folder between session lookup and heartbeat.
+            raise ConnectionError
         if response["status"] != "ok":
             raise Rejected("denied")
         return wire.AgentOffer.model_validate(response["data"])

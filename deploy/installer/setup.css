@@ -72,3 +72,8 @@ footer { justify-content: space-between; font-size: 13px; margin: 16px 3px }
 #share-buttons { padding: 0; border: 0; margin: 0; display: grid; gap: 8px; min-width: 0 }
 #share-select { min-width: 0; display: grid; gap: 6px }
 #share-agent { width: 100%; padding: 10px; font: inherit; border-radius: 8px }
+#control-option, #file-controls { padding: 12px; border: 1px solid #676767; border-radius: 12px; overflow-wrap: anywhere; font-size: 14px }
+#control-option small { display: block; margin-top: 6px; line-height: 1.5 }
+#file-controls { margin-top: 14px }
+#file-controls h2 { font-size: 18px }
+#controlled-folders button { max-width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere }

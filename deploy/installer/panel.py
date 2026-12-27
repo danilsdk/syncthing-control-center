@@ -185,7 +185,12 @@ def create_panel(state, stop):
         if not isinstance(fields, dict) or not state.lan:
             raise ValueError
         if state.stage == "paired" and state.device:
-            return state.device.receiver.action(action, fields)
+            device = state.device
+            if action == "stop-control" and set(fields) == {"operation"}:
+                device.controls.stop(fields["operation"])
+                action = "status"
+            result = device.receiver.action(action, fields)
+            return dict(result, controls=device.controls.view(device.record["agent_id"]))
         if state.stage != "ready" or not state.hub:
             raise ValueError
         hub = state.hub
@@ -199,7 +204,17 @@ def create_panel(state, stop):
                 and authorize(request).id == owner
             )
 
-        return hub.sharing.action(action, fields, owner, authorized)
+        if action == "stop-control" and set(fields) == {"operation"}:
+            hub.control.stop(fields["operation"])
+            action = "status"
+        result = hub.sharing.action(action, fields, owner, authorized)
+        return dict(
+            result,
+            controls=hub.control.view(),
+            control_agents=hub.control.agent_ids(),
+            control_folders=hub.control.copies(),
+            self_agent=hub.control.data.get("agent"),
+        )
 
     @panel.get("/setup/share/status")
     @panel.post("/setup/share/{action}")

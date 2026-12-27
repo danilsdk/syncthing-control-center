@@ -34,6 +34,12 @@ const list = (item: unknown) => json({ items: [item], total: 1 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Local sharing API", () => {
+  it("keeps local control explicit and bound to known registrations", () => {
+    expect(shareResponse({ ...result, control_requested: true, control_agreed: false })).toBeTruthy();
+    expect(() => shareResponse({ ...result, control_agreed: true })).toThrow();
+    expect(() => shareResponse({ ...result, control_requested: "yes" })).toThrow();
+    expect(() => shareResponse({ ...result, control_agents: ["any"] })).toThrow();
+  });
   it("accepts a complete reviewed result and a center without a source", () => {
     expect(shareResponse(result)).toEqual(result);
     expect(shareResponse({ phase: "idle", source_node_id: null }).phase).toBe(

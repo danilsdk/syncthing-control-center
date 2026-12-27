@@ -22,6 +22,9 @@ export const terminal = {
 type Step = keyof typeof steps;
 type Outcome = { node_id: string; action: Step; status: keyof typeof attempts };
 export type Plan = {
+  control_requested?: boolean;
+  control_agreed?: boolean;
+  control_agents?: string[];
   phase:
     | "waiting"
     | "review"
@@ -49,10 +52,10 @@ export type Plan = {
   expires: number;
 };
 export type ShareState =
-  | { phase: "idle"; source_node_id: string | null }
+  | { phase: "idle"; source_node_id: string | null; control_agents?: string[]; control_folders?: string[] }
   | Plan;
 export type ShareAction =
-  | { action: "start"; agent: string; folder?: string }
+  | { action: "start"; agent: string; folder?: string; control?: true }
   | { action: "apply"; operation: string; confirmation: string }
   | { action: "cancel"; operation: string };
 
@@ -65,10 +68,18 @@ const isList = (value: unknown): value is string[] =>
 
 export function shareResponse(value: unknown): ShareState {
   const data = value as ShareState;
+  if (data?.control_agents !== undefined &&
+      (!isList(data.control_agents) || !data.control_agents.every(uuid)))
+    throw new ProviderError("Не удалось проверить регистрации устройств.", "invalid_response");
   if (data?.phase === "idle") {
-    if (data.source_node_id === null || uuid(data.source_node_id)) return data;
+    if ((data.control_folders === undefined ||
+        (isList(data.control_folders) && data.control_folders.every(uuid))) &&
+        (data.source_node_id === null || uuid(data.source_node_id))) return data;
   } else if (
     data &&
+    (data.control_requested === undefined || typeof data.control_requested === "boolean") &&
+    (data.control_agreed === undefined || typeof data.control_agreed === "boolean") &&
+    (!data.control_agreed || data.control_requested === true) &&
     typeof data.phase === "string" &&
     [
       "waiting",
@@ -132,12 +143,13 @@ export function shareResponse(value: unknown): ShareState {
   );
 }
 
-export function eligible(agent: DeviceAgent) {
+export function eligible(agent: DeviceAgent, controlled?: string[]) {
   return (
     agent.node_id &&
     agent.status === "online" &&
     agent.observation_fresh === true &&
-    !agent.folders.some((folder) => folder.allow_files || folder.allow_pause)
+    !agent.folders.some((folder) => folder.allow_pause) &&
+    (!agent.folders.some((folder) => folder.allow_files) || controlled?.includes(agent.agent_id))
   );
 }
 
@@ -159,7 +171,7 @@ export async function confirmedCopy(
   );
   if (
     !agent ||
-    !eligible(agent) ||
+    !eligible(agent, plan.control_agents) ||
     !agent.observation?.folders.some(
       (row) => row.folder_id === plan.syncthing_folder_id,
     )

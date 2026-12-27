@@ -8,6 +8,7 @@ from app.agents.service import AgentService
 from app.contracts.errors import AppError
 from app.contracts.interfaces import SystemClock
 from app.contracts.types import DisplayName
+from file_control import CenterControl
 from folder_exchange import Sharing
 from invitation import Invitation
 from lan_transport import Listener, addresses, code
@@ -21,6 +22,7 @@ class Hub:
         self.isolated = state.isolated
         self.invite = Invitation()
         self.sharing = Sharing(state)
+        self.control = CenterControl(state, self)
         self.lock = threading.RLock()
         self.listener = None
         self.enabled = self.home / "lan-enabled"
@@ -45,9 +47,11 @@ class Hub:
                 listener.close()
                 raise
             self.listener = listener
+            self.control.start()
 
     def close(self):
         self.sharing.close()
+        self.control.close()
         if self.listener:
             self.listener.close()
             self.listener = None
@@ -120,6 +124,9 @@ class Hub:
             credential = message["credential"]
             if not isinstance(credential, str) or not wire.TOKEN_PATTERN.fullmatch(credential):
                 raise ValueError
+            if op == "metadata":
+                result = self.control.dispatch(credential, message["kind"], message["payload"])
+                return dict(status="ok", data=result)
             if op in ("share", "session"):
                 with self.service() as service:
                     session = service.session(credential)
@@ -129,6 +136,9 @@ class Hub:
                         status="ok",
                         data=session.model_dump(mode="json"),
                         sharing=self.sharing.available(session.agent_id),
+                        controls=self.control.approved(
+                            session.agent_id, message.get("stopped", [])
+                        ),
                     )
                 try:
                     return self.sharing.poll(session, message)
@@ -146,6 +156,10 @@ class Hub:
                         return {"status": "ok"}
                 if op == "heartbeat":
                     heartbeat = wire.AgentHeartbeat.model_validate(message["heartbeat"])
+                    if heartbeat.observation and any(
+                        f.can_transfer_files for f in heartbeat.observation.folders
+                    ):
+                        raise ValueError
                     result = service.heartbeat(credential, heartbeat)
                 else:
                     raise ValueError
