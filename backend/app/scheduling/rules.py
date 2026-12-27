@@ -15,9 +15,11 @@ from sqlalchemy.orm import Session
 
 from app.contracts.dto import PauseOverride, Rule, RuleCreate, RuleFields, RulePatch
 from app.contracts.errors import AppError
+from app.contracts.interfaces import Clock, SystemClock
 from app.contracts.locks import AdvisoryLocks
 from app.contracts.types import days_to_mask, hhmm_to_time, mask_to_days, time_to_hhmm
 from app.models import AppUser, CommandExecution, Folder, ManagedNode, SyncRule
+from app.reconciliation.agent_route import before_rule_change, endpoint
 
 _ACTIVE_INDEX = "uq_sync_rules_active_folder"
 
@@ -87,24 +89,26 @@ def _folder_for_rule(session: Session, folder_id: UUID, *, require_present: bool
     return folder
 
 
-def _assert_can_enable(session: Session, folder: Folder) -> None:
+def _assert_can_enable(session: Session, folder: Folder, clock: Clock) -> None:
     node = session.get(ManagedNode, folder.node_id)
     if node is None:
         raise _error(404, "node_not_found", "Node was not found")
     if not node.enabled:
         raise _error(409, "node_disabled", "The node is disabled")
+    if node.connection_ref is None and not endpoint(session, node, folder, clock):
+        raise _error(403, "commands_disabled", "No current permission for this folder")
     if not folder.present:
         raise _error(404, "folder_not_found", "Folder was not found")
 
 
-def create_rule(data: RuleCreate, locks: AdvisoryLocks) -> Rule:
+def create_rule(data: RuleCreate, locks: AdvisoryLocks, clock: Clock) -> Rule:
     """Create one rule, serializing active-rule checks per folder."""
 
     with locks.folder(data.folder_id) as lease:
         with lease.session() as session:
             folder = _folder_for_rule(session, data.folder_id, require_present=True)
             if data.enabled:
-                _assert_can_enable(session, folder)
+                _assert_can_enable(session, folder, clock)
             active = session.scalar(
                 select(SyncRule.id).where(
                     SyncRule.folder_id == data.folder_id, SyncRule.enabled.is_(True)
@@ -190,9 +194,12 @@ def _rule_folder_id(session: Session, rule_id: UUID) -> UUID:
     return folder_id
 
 
-def update_rule(rule_id: UUID, data: RulePatch, locks: AdvisoryLocks) -> Rule:
+def update_rule(
+    rule_id: UUID, data: RulePatch, locks: AdvisoryLocks, clock: Clock | None = None
+) -> Rule:
     """Apply a versioned patch while holding the folder lock."""
 
+    clock = clock or SystemClock()
     # This lookup is only to locate the lock.  The authoritative row is read
     # again after the lock is acquired, so a concurrent delete cannot be used.
     with locks.engine.connect() as connection:
@@ -224,7 +231,8 @@ def update_rule(rule_id: UUID, data: RulePatch, locks: AdvisoryLocks) -> Rule:
             # Editing an already-active rule must remain possible so an admin
             # can correct its window before re-enabling the node.
             if merged.enabled and not current.enabled:
-                _assert_can_enable(session, folder)
+                _assert_can_enable(session, folder, clock)
+            before_rule_change(session, folder.id, clock)
             row.timezone = merged.timezone
             row.days_mask = days_to_mask(merged.days_of_week)
             row.start_time = hhmm_to_time(merged.start_time)
@@ -242,7 +250,7 @@ def update_rule(rule_id: UUID, data: RulePatch, locks: AdvisoryLocks) -> Rule:
             return result
 
 
-def delete_rule(rule_id: UUID, expected_version: int, locks: AdvisoryLocks) -> None:
+def delete_rule(rule_id: UUID, expected_version: int, locks: AdvisoryLocks, clock: Clock) -> None:
     """Delete only the version the caller read; history keeps its snapshot."""
 
     with locks.engine.connect() as connection:
@@ -256,5 +264,6 @@ def delete_rule(rule_id: UUID, expected_version: int, locks: AdvisoryLocks) -> N
                 raise _error(404, "rule_not_found", "Rule was not found")
             if row.version != expected_version:
                 raise _error(409, "version_conflict", "Rule version is stale")
+            before_rule_change(session, folder_id, clock)
             session.delete(row)
             session.commit()

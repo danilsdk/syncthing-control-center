@@ -261,10 +261,28 @@ function Workspace({
   const [loggingOut, setLoggingOut] = useState(false);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
+    const refreshVisible = () => { if (!document.hidden) reload(); };
     const timer = setInterval(reload, 30_000);
-    return () => clearInterval(timer);
+    window.addEventListener("online", reload);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", reload);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
   }, [reload]);
-  const loadNodes = useCallback(() => provider.listNodes(), [provider]);
+  const [unreachable, setUnreachable] = useState(false);
+  const loadNodes = useCallback(async (signal: AbortSignal) => {
+    try {
+      const result = await provider.listNodes();
+      if (!signal.aborted) setUnreachable(false);
+      return result;
+    } catch (error) {
+      if (!signal.aborted)
+        setUnreachable(isProviderError(error) && (error.code === "network_error" || error.status >= 500));
+      throw error;
+    }
+  }, [provider]);
   const loadRules = useCallback(() => provider.listRules(), [provider]);
   const nodes = useResource(loadNodes, revision, onFailure, true);
   const rules = useResource(loadRules, revision, onFailure, true);
@@ -437,6 +455,10 @@ function Workspace({
             </button>
           </div>}
         {logoutError && <ErrorNotice message={logoutError} />}
+        {unreachable && <p className="notice notice-error" role="status">
+          Нет связи с центром. Пока центр остановлен, управление по расписанию прерывается.
+          После подключения панель обновится автоматически.
+        </p>}
         <ResourceNotice resource={nodes} onRetry={reload} />
         {view !== "analytics" && (
           <>

@@ -20,7 +20,7 @@ import {
   attemptPath,
 } from "./identity";
 import { Icon } from "./icons";
-import { ApiProvider } from "./provider";
+import { ApiProvider, canPauseFolder } from "./provider";
 import { ReadinessOverview } from "./deliveries/readiness";
 import { DeliveryAlerts } from "./alerts/DeliveryAlerts";
 import { eventName } from "./event-history";
@@ -247,7 +247,7 @@ export function Overview({
             ) : (
               <>
                 <h2>{rules ? "Без правила" : "Правила недоступны"}</h2>
-                {f && rules && (
+                {f && rules && (!n?.via_agent || canPauseFolder(f, n)) && (
                   <PageLink
                     className="text-link"
                     to={"/rules/new?folder=" + f.id}

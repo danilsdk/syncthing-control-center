@@ -93,6 +93,12 @@ export interface Node {
 }
 
 export interface Folder {
+  agent_access?: {
+    agent_id: string;
+    can_pause: boolean;
+    can_verify_files: boolean;
+    can_transfer_files: boolean;
+  } | null;
   id: string;
   node_id: string;
   syncthing_folder_id: string;

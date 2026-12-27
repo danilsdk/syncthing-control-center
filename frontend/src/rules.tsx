@@ -11,6 +11,7 @@ import {
   rulePath,
   useSettings,
 } from "./identity";
+import { canPauseFolder } from "./provider";
 import { days, desired } from "./overview";
 import { WeekBoard, NextWindows, WindowNote } from "./planner";
 import { LatestAttempt } from "./records";
@@ -145,6 +146,7 @@ function RuleForm(
     base = draft?.base ?? selected;
   const f = folders.find((x) => x.id === form.folder_id),
     n = nodes.find((x) => x.id === f?.node_id);
+  const blocked = n?.via_agent && (!f || !canPauseFolder(f, n) || !isFresh(f, n));
   const update = (value: RuleInput) => {
     setDraft({ base, value });
     setError("");
@@ -172,6 +174,8 @@ function RuleForm(
   }
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (blocked && form.enabled && !selected?.enabled)
+      return setError("Службе нужно разрешение на паузу и свежее наблюдение этой папки.");
     if (!form.days_of_week.length)
       return setError("Выберите хотя бы один день недели.");
     if (!form.start_time || !form.end_time || form.start_time === form.end_time)
@@ -317,6 +321,9 @@ function RuleForm(
           {windowInputs}
           <WeekBoard form={form} update={update} disabled={busy} />
           <WindowNote form={form} />
+          {n?.via_agent && <p className="hint">{blocked ?
+            "Управление недоступно. Проверьте связь и разрешение локальной службы на паузу этой папки." :
+            "Расписание выполняет локальная служба при работающем центре. Вне окна пауза затрагивает всю папку на этом компьютере."}</p>}
           {conflict && (
             <div role="alert">
               На сервере версия {selected?.version} ·{" "}
@@ -370,7 +377,7 @@ function RuleForm(
               )}
               <button
                 className="btn primary"
-                disabled={busy || !ready || conflict || (!expanded && !draft)}
+                disabled={busy || !ready || conflict || (blocked && form.enabled && !selected?.enabled) || (!expanded && !draft)}
               >
                 {selected
                   ? expanded
@@ -416,7 +423,7 @@ function RuleForm(
           </PageLink>
           <button
             className="quiet"
-            disabled={busy || !!draft || !ready}
+            disabled={busy || !!draft || !ready || (blocked && !selected.enabled)}
             onClick={() =>
               void mutate(
                 () => provider.setRuleEnabled(selected, !selected.enabled),
