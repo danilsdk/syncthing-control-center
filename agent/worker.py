@@ -74,7 +74,9 @@ class Worker:
                 raise AdapterError("identity_mismatch")
             if before.source_session_id != after.source_session_id:
                 raise AdapterError("session_changed")
-            observation = wire.AgentObservation(folders=folders)
+            observation = wire.AgentObservation(
+                folders=folders, source_session_id=after.source_session_id
+            )
         except AdapterError as error:
             failure = error.code.value
         except ValidationError:
@@ -86,7 +88,9 @@ class Worker:
             error=failure,
         )
 
-    def _perform(self, command: wire.AgentCommand) -> wire.AgentReceipt:
+    def _perform(
+        self, command: wire.AgentCommand, expected_session: str | None = None
+    ) -> wire.AgentReceipt:
         identity = wire.AgentIdentity(device_id=self.profile.device_id)
         monotonic_start, wall_start = self.ticks(), self.wall_time()
         lease = self.center.start(command.command_id, identity)
@@ -116,6 +120,8 @@ class Worker:
                 system = self.adapter.read_system()
                 if system.device_id != identity.device_id:
                     raise AdapterError("identity_mismatch")
+                if expected_session is not None and system.source_session_id != expected_session:
+                    raise AdapterError("session_changed")
                 before = self.adapter.read_folder(command.folder_id)
                 if before.paused == command.paused:
                     if can_write() and verify(system.source_session_id):
@@ -136,7 +142,10 @@ class Worker:
         except AdapterError:
             status = "unknown" if may_have_sent else "rejected"
         return wire.AgentReceipt(
-            device_id=identity.device_id, status=status, observed_paused=observed_paused
+            device_id=identity.device_id,
+            status=status,
+            observed_paused=observed_paused,
+            source_session_id=system.source_session_id if observed_paused is not None else None,
         )
 
     def _send_receipt(self):
@@ -174,7 +183,7 @@ class Worker:
             )
         ):
             try:
-                receipt = self._perform(offer.command)
+                receipt = self._perform(offer.command, heartbeat.observation.source_session_id)
             except CenterError as error:
                 if error.status != 409:
                     raise

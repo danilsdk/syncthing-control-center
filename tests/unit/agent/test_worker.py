@@ -92,3 +92,24 @@ def test_lost_start_response_does_not_send_a_patch():
     with pytest.raises(CenterError):
         worker._perform(SimpleNamespace(command_id=uuid4()))
     assert not adapter.mock_calls
+
+
+@pytest.mark.parametrize("restart", ["before", "after", None])
+def test_pause_evidence_uses_the_observed_session(restart):
+    center = Mock()
+    center.start.return_value = wire.AgentLease(valid_seconds=15)
+    adapter = Mock()
+    epoch = "a" * 64
+    old = SimpleNamespace(device_id=DEVICE, source_session_id=epoch)
+    new = SimpleNamespace(device_id=DEVICE, source_session_id="b" * 64)
+    adapter.read_system.side_effect = [
+        new if restart == "before" else old,
+        new if restart == "after" else old,
+    ]
+    adapter.read_folder.side_effect = [SimpleNamespace(paused=False), SimpleNamespace(paused=True)]
+    adapter.restart_required.return_value = False
+    command = SimpleNamespace(command_id=uuid4(), folder_id="watched", paused=True)
+    receipt = Worker(profile(), center, adapter)._perform(command, epoch)
+    assert receipt.status == {"before": "rejected", "after": "unknown", None: "applied"}[restart]
+    assert receipt.source_session_id == (epoch if restart is None else None)
+    assert adapter.set_paused_guarded.call_count == int(restart != "before")

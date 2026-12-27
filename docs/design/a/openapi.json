@@ -8225,6 +8225,19 @@
             "maxItems": 100,
             "title": "Folders",
             "type": "array"
+          },
+          "source_session_id": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Session Id"
           }
         },
         "required": [
