@@ -1,4 +1,4 @@
-"""Outbound observer and local consent handler for an enrolled portable device."""
+"""Outbound worker and local consent handler for an enrolled portable device."""
 
 import json
 import secrets
@@ -17,8 +17,10 @@ from folder_exchange import Receiver
 from invitation import comparison
 from lan_transport import code, decode, discover, exchange
 from local_stack import write_private
+from pause_consent import LocalChoices
 from pydantic import Field, TypeAdapter
 
+from agent.center import CenterError
 from agent.profile import Profile
 from agent.worker import Worker
 
@@ -41,6 +43,8 @@ class Device(FileClient):
         self.isolated = state.isolated
         self.source = state.source
         self.stop = threading.Event()
+        self.wake = threading.Event()
+        self.pauses = LocalChoices(state, self)
         self.thread = None
         self.adapter = None
         self.record = None
@@ -53,7 +57,7 @@ class Device(FileClient):
             raise ValueError
         if self.path.is_file():
             self.record = json.loads(self.path.read_bytes())
-            self.start()
+            self.launch()
             return
         endpoint, tag = decode(locator, self.isolated)
         credential = secrets.token_urlsafe(32)
@@ -90,7 +94,7 @@ class Device(FileClient):
         self.profile()
         self.source.remember()
         self.save()
-        self.start()
+        self.launch()
 
     def save(self):
         write_private(self.path, json.dumps(self.record).encode())
@@ -109,14 +113,15 @@ class Device(FileClient):
             syncthing_url=settings.base_url.get_secret_value(),
             syncthing_key=settings.api_key,
             watch=tuple(data["watch"]),
+            allow_pause=tuple(self.pauses.active),
         )
 
-    def start(self):
+    def launch(self):
         profile = self.profile()
         self.adapter = HttpSyncthingAdapter(
             profile.connection(), expected_device_id=profile.device_id
         )
-        self.worker = Worker(profile, self, self.adapter)
+        self.worker = Worker(profile, self, self.adapter, pause_guard=self.pauses.allowed)
         _, tag = decode(self.record["locator"], self.isolated)
         self.proof = comparison(
             self.record["pin"], tag, wire.token_digest(self.record["credential"])
@@ -127,6 +132,7 @@ class Device(FileClient):
 
     def close(self):
         self.stop.set()
+        self.wake.set()
         self.receiver.close()
         if self.adapter:
             self.adapter.close()
@@ -145,18 +151,33 @@ class Device(FileClient):
         return reply
 
     def files_call(self, kind, payload):
-        from agent.center import CenterError
-
         answer = self.request("metadata", kind=kind, payload=payload)
         if answer.get("status") != "ok":
             raise CenterError(404)
         return answer["data"]
 
+    def start(self, command_id, identity):
+        response = self.request(
+            "pause-start", command=str(command_id), identity=identity.model_dump(mode="json")
+        )
+        if response["status"] != "ok":
+            raise CenterError(409)
+        return wire.AgentLease.model_validate(response["lease"])
+
+    def receipt(self, command_id, receipt):
+        response = self.request(
+            "pause-receipt", command=str(command_id), receipt=receipt.model_dump(mode="json")
+        )
+        if response["status"] != "ok":
+            raise CenterError(409)
+        self.wake.set()
+
     def session(self):
+        decisions = self.pauses.decisions()
         response = {"status": "denied"}
         if not self.record["pending"] or self.record.get("submitted"):
             response = self.request(
-                "session", stopped=self.controls.stopped(self.record["agent_id"])
+                "session", stopped=self.controls.stopped(self.record["agent_id"]), pause=decisions
             )
         if response["status"] == "denied" and self.record["pending"]:
             # Always check the saved credential first. A lost registration reply is recoverable.
@@ -185,7 +206,7 @@ class Device(FileClient):
             if result["status"] != "ok":
                 raise Rejected("duplicate" if result["status"] == "duplicate" else "denied")
             response = self.request(
-                "session", stopped=self.controls.stopped(self.record["agent_id"])
+                "session", stopped=self.controls.stopped(self.record["agent_id"]), pause=decisions
             )
         if response["status"] != "ok":
             raise Rejected("denied")
@@ -193,6 +214,15 @@ class Device(FileClient):
         if self.record["pending"]:
             self.record["pending"] = False
             self.save()
+        self.pauses.sync(session, response.get("pauses", []), decisions)
+        updated = self.profile()
+        if bool(self.worker.profile.allow_pause) != bool(updated.allow_pause):
+            replacement = HttpSyncthingAdapter(
+                updated.connection(), expected_device_id=updated.device_id
+            )
+            self.adapter.close()
+            self.adapter = self.worker.adapter = replacement
+        self.worker.profile = updated
         self.controls.sync(self.worker, response.get("controls", {}))
         self.share_pending = response.get("sharing") is True
         return session
@@ -223,6 +253,7 @@ class Device(FileClient):
 
     def run(self):
         while not self.stop.is_set():
+            self.wake.clear()
             delay = 10
             try:
                 self.status = "online" if self.worker.poll() == "ok" else "source_error"
@@ -251,4 +282,4 @@ class Device(FileClient):
                     except (OSError, ValueError):
                         pass
                 delay = 4
-            self.stop.wait(delay)
+            self.wake.wait(delay)

@@ -380,6 +380,25 @@ export class ApiProvider implements Provider {
     if (!key) throw new ProviderError("Откройте SCC на компьютере с центром.", "setup_required");
     return { "X-SCC-Setup": key };
   }
+  hasLocalSetup() {
+    return location.protocol === "http:" && location.hostname === "127.0.0.1" &&
+      !!sessionStorage.getItem("scc-setup");
+  }
+  async pausePermission(
+    action: "status" | "request" | "stop", copy: string, agent: string, operation?: string,
+    signal?: AbortSignal,
+  ) {
+    const data = await this.request<{copy: string; agent: string; operation: string | null; status: string}>(
+      "/setup/share/pause-" + action, {
+        method: "POST", headers: this.localHeaders(), signal, redirect: "error", cache: "no-store",
+        body: JSON.stringify({copy, agent, operation}),
+      });
+    if (data.copy !== copy || data.agent !== agent ||
+        !["idle", "waiting", "confirming", "granted", "declined", "expired", "revoked"].includes(data.status) ||
+        (data.status !== "idle" && typeof data.operation !== "string"))
+      throw new ProviderError("Не удалось проверить разрешение.", "invalid_response");
+    return data;
+  }
   async shareStatus(signal: AbortSignal) {
     return shareResponse(await this.request<unknown>("/setup/share/status", {
       signal, headers: this.localHeaders(), redirect: "error", cache: "no-store",

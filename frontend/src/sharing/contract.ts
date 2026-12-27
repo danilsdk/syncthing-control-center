@@ -148,8 +148,8 @@ export function eligible(agent: DeviceAgent, controlled?: string[]) {
     agent.node_id &&
     agent.status === "online" &&
     agent.observation_fresh === true &&
-    !agent.folders.some((folder) => folder.allow_pause) &&
-    (!agent.folders.some((folder) => folder.allow_files) || controlled?.includes(agent.agent_id))
+    (!agent.folders.some((folder) => folder.allow_files || folder.allow_pause) ||
+      controlled?.includes(agent.agent_id))
   );
 }
 

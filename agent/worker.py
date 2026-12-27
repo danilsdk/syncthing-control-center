@@ -23,6 +23,7 @@ class Worker:
         adapter: HttpSyncthingAdapter,
         *,
         files=None,
+        pause_guard: Callable[[str, str | None], bool] | None = None,
         ticks: Callable[[], float] = monotonic,
         wall_time: Callable[[], float] = time,
     ):
@@ -30,6 +31,7 @@ class Worker:
         self.center = center
         self.adapter = adapter
         self.files = files
+        self.pause_guard = pause_guard
         self.ticks = ticks
         self.wall_time = wall_time
         self.pending_receipt: tuple[UUID, wire.AgentReceipt] | None = None
@@ -99,7 +101,9 @@ class Worker:
             # Some monotonic clocks stop while the device is asleep. Check elapsed wall
             # time as well, without depending on the device clock agreeing with SCC.
             elapsed = max(self.ticks() - monotonic_start, self.wall_time() - wall_start)
-            return elapsed < lease.valid_seconds
+            return elapsed < lease.valid_seconds and (
+                self.pause_guard is None or self.pause_guard(command.folder_id, None)
+            )
 
         def verify(epoch: str) -> bool:
             observed = self.adapter.read_folder(command.folder_id)
@@ -122,6 +126,10 @@ class Worker:
                     raise AdapterError("identity_mismatch")
                 if expected_session is not None and system.source_session_id != expected_session:
                     raise AdapterError("session_changed")
+                if self.pause_guard and not self.pause_guard(
+                    command.folder_id, system.source_session_id
+                ):
+                    raise AdapterError("write_not_allowed")
                 before = self.adapter.read_folder(command.folder_id)
                 if before.paused == command.paused:
                     if can_write() and verify(system.source_session_id):

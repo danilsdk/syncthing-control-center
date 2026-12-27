@@ -281,6 +281,9 @@ class AgentService:
             self._fresh(agent, now)
             and self._agent_route(agent, current=True)
             and any(
+                row["folder_id"] == folder_id and row.get("allow_pause") for row in agent.folders
+            )
+            and any(
                 row["folder_id"] == folder_id and row["can_pause"]
                 for row in agent.observation["folders"]
             )

@@ -43,8 +43,7 @@ def registration(db, state, agent_id, *, lock=False):
         or not peer.enabled
         or peer.connection_ref is not None
         or peer.syncthing_device_id != agent.device_id
-        or any(p.allow_pause for p in policy.folders)
-        or (any(p.allow_files for p in policy.folders) and not enrolled(agent))
+        or (any(p.allow_files or p.allow_pause for p in policy.folders) and not enrolled(agent))
     ):
         raise WriteAborted()
     return agent, local.id, policy.folders
