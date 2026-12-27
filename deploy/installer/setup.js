@@ -228,14 +228,47 @@ const actions = {add_device:'связать устройства', create_folder
 function peers(agents) {
   const box = byId('share-agent')
   const rows = agents.filter(a => a.node_id && a.agent_id !== shareState?.self_agent && a.status === 'online' && a.observation_fresh &&
-    !a.folders.some(f => f.allow_pause) &&
-    (!a.folders.some(f => f.allow_files) || shareState?.control_agents?.includes(a.agent_id)))
+    (!a.folders.some(f => f.allow_files || f.allow_pause) || shareState?.control_agents?.includes(a.agent_id)))
   const options = rows.map(a => new Option(a.display_name + ' · ' + a.device_id.slice(0,7), a.agent_id))
   const selected = box.value
   if (options.map(o => o.value + o.text).join() !== Array.from(box.options, o => o.value + o.text).join()) {
     box.replaceChildren(...options)
     if (selected) box.value = selected
   }
+}
+function drawPause(items) {
+  const box = byId('pause-folders')
+  const signature = JSON.stringify(items)
+  byId('pause-consent').hidden = !items.length
+  if (box.dataset.entries === signature) return
+  box.dataset.entries = signature
+  box.replaceChildren(...items.map(item => {
+    const row = document.createElement('div')
+    const label = document.createElement('strong')
+    label.textContent = item.path
+    row.append(label)
+    const button = (text, action) => {
+      const control = document.createElement('button')
+      control.textContent = text
+      control.onclick = async () => {
+        if (sharing) return
+        sharing = true
+        control.disabled = true
+        try { await shareRequest(action, {operation:item.operation}) }
+        catch (error) { warn(error) }
+        finally { sharing = false; control.disabled = false }
+      }
+      row.append(control)
+    }
+    if (item.status === 'waiting') {
+      button('Разрешить управление паузой', 'pause-allow')
+      button('Только наблюдение', 'pause-deny')
+    } else {
+      row.append('При отзыве состояние папки не изменится. Если обмен приостановлен, сначала возобновите его в центре.')
+      button('Отозвать право на паузу', 'pause-deny')
+    }
+    return row
+  }))
 }
 function drawShare(data) {
   const {phase, peer, path, mode, label, target, others = []} = data
@@ -247,6 +280,7 @@ function drawShare(data) {
   if (data.operation !== shareState?.operation || phase !== shareState?.phase)
     byId('control-files').checked = false
   byId('control-option').hidden = !(center ? idle : phase === 'selected' && data.control_requested)
+  drawPause(data.pauses || [])
   const controls = data.controls || []
   byId('file-controls').hidden = !controls.length
   const rows = byId('controlled-folders')

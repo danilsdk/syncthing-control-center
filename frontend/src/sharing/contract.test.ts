@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiProvider } from "../provider";
-import { confirmedCopy, shareResponse, type Plan } from "./contract";
+import { eligible, confirmedCopy, shareResponse, type Plan } from "./contract";
 
 const id = (n: number) =>
   "ba230000-0000-4000-8000-" + n.toString().padStart(12, "0");
@@ -34,6 +34,17 @@ const list = (item: unknown) => json({ items: [item], total: 1 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Local sharing API", () => {
+  it("only offers another share to the known LAN registration with pause access", () => {
+    const peer = {
+      display_name: "Device", device_id: "peer", agent_id: id(2), node_id: id(3),
+      status: "online" as const, observation_fresh: true, fingerprint: null,
+      expires_at: "", last_contact_at: null, last_observed_at: null, error: null,
+      observation: null, folders: [{folder_id: "one", allow_pause: true, allow_files: false}],
+    };
+    expect(eligible(peer, [id(1)])).toBeFalsy();
+    expect(eligible(peer, [id(2)])).toBe(true);
+    expect(eligible({...peer, observation_fresh: false}, [id(2)])).toBeFalsy();
+  });
   it("keeps local control explicit and bound to known registrations", () => {
     expect(shareResponse({ ...result, control_requested: true, control_agreed: false })).toBeTruthy();
     expect(() => shareResponse({ ...result, control_agreed: true })).toThrow();

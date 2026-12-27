@@ -186,15 +186,24 @@ def create_panel(state, stop):
             raise ValueError
         if state.stage == "paired" and state.device:
             device = state.device
+            if action in ("pause-allow", "pause-deny") and set(fields) == {"operation"}:
+                device.pauses.decide(action, fields["operation"])
+                action = "status"
             if action == "stop-control" and set(fields) == {"operation"}:
                 device.controls.stop(fields["operation"])
                 action = "status"
             result = device.receiver.action(action, fields)
-            return dict(result, controls=device.controls.view(device.record["agent_id"]))
+            return dict(
+                result,
+                controls=device.controls.view(device.record["agent_id"]),
+                pauses=device.pauses.view(),
+            )
         if state.stage != "ready" or not state.hub:
             raise ValueError
         hub = state.hub
         owner = authorize(request).id
+        if action in ("pause-request", "pause-status", "pause-stop"):
+            return hub.pauses.action(action, fields)
 
         def authorized():
             return (
@@ -211,7 +220,7 @@ def create_panel(state, stop):
         return dict(
             result,
             controls=hub.control.view(),
-            control_agents=hub.control.agent_ids(),
+            control_agents=sorted(set(hub.control.agent_ids()) | hub.pauses.agents()),
             control_folders=hub.control.copies(),
             self_agent=hub.control.data.get("agent"),
         )
