@@ -65,6 +65,8 @@ def create_panel(state, stop):
         if not request.client or request.client.host != LOOPBACK:
             return Response(status_code=403)
         path = request.url.path
+        if getattr(state, "operation", None) == "removing" and path != "/setup/state":
+            return Response(status_code=409)
         if getattr(state, "operation", None) == "recovering" and path not in {
             "/setup/state", "/health/ready", "/setup/stop", *("/setup/" + a for a in ASSETS)
         }:
@@ -131,6 +133,7 @@ def create_panel(state, stop):
             proof=state.device.proof if stage in ("verify", "paired") else None,
             link_error=getattr(state, "link_error", None),
             role=state.role,
+            removal_pending=getattr(state, "removal_pending", False),
             stage=stage,
             progress=PROGRESS.get(stage, 0),
             failure=state.failure,
@@ -348,6 +351,45 @@ def create_panel(state, stop):
                 raise HTTPException(422, "invalid_owner") from None
             state.stage = "ready"
             return {"stage": "ready"}
+
+    @panel.post("/setup/removal/{action}")
+    async def uninstall(action: str, request: Request):
+        from removal import begin, fingerprint, plan
+
+        async with link_lock:
+            if state.task and not state.task.done():
+                raise HTTPException(409)
+            role, stage = state.role, state.stage
+            if role == "center":
+                await maintenance_access(request)
+            elif role != "device" or stage not in {"paired", "device", "invitation"}:
+                raise HTTPException(409)
+            try:
+                payload = await request.json()
+                if payload["role"] != role or action not in {"check", "apply"}:
+                    raise ValueError
+                job = await asyncio.to_thread(plan, state)
+                state.observe()
+                if state.stage != stage or state.role != role:
+                    raise ValueError
+                stamp = fingerprint(job)
+                if action == "check":
+                    return dict(stamp=stamp, startup=job["enabled"],
+                                files=sum(map(len, job["builds"].values())))
+                if payload["confirm"] is not True or payload["stamp"] != stamp:
+                    raise ValueError
+                if role == "center":
+                    await maintenance_access(request)
+                state.stage, state.operation = "removing", "removing"
+                port = await asyncio.to_thread(begin, state, job)
+            except HTTPException:
+                raise
+            except Exception:
+                if state.stage == "removing":
+                    state.stage, state.operation = stage, None
+                raise HTTPException(409, "removal_blocked") from None
+            stop()
+            return dict(port=port)
 
     @panel.post("/setup/{action}")
     async def change(action: str):
