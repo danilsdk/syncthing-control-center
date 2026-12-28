@@ -164,6 +164,7 @@ def verify(stage, output):
         ("e2e/ui/pairing/check_devices.py", []),
         ("e2e/ui/sharing/check_panel.py", []),
         ("e2e/ui/agent-schedules/check_lan.py", []),
+        ("integration/installer/check_local_alerts.py", []),
     ]:
         print(f"macOS bundle: {check}", flush=True)
         run(sys.executable, f"tests/{check}", package, *options, env=env)
