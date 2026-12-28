@@ -64,6 +64,11 @@ footer { justify-content: space-between; font-size: 13px; margin: 16px 3px }
 #startup-hint { margin: 6px 0 0 24px }
 #connection .overline, #wizard[data-failed] .overline { color: #ffab8d }
 
+#recovery { margin-top: 16px; font-size: 14px; overflow-wrap: anywhere }
+#recovery summary { cursor: pointer; font-weight: 650; padding: 8px 0 }
+#restore-copy { width: 100%; min-width: 0; padding: 9px; font: inherit; border-radius: 8px }
+#restore { min-width: 0 }
+#recovery-result { color: var(--ink) }
 #maintenance { margin-top: 20px; font-size: 14px; overflow-wrap: anywhere }
 #maintenance summary { cursor: pointer; font-weight: 650; color: var(--ink); padding: 8px 0 }
 #maintenance p { white-space: pre-line; margin: 8px 0 }

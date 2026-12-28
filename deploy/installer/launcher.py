@@ -68,6 +68,8 @@ class Installation:
         self.home = home
         self.isolated = isolated
         self.origin = origin
+        self.operation = None
+        self.write = write_private
         self.token = secrets.token_urlsafe(32)
         self.cluster = Cluster(home)
         self.source = LocalSyncthing(home, isolated)
@@ -168,7 +170,7 @@ class Installation:
             return False
         return True
 
-    def start_center(self, choice):
+    def start_center(self, choice, *, restoring=False):
         from app.api.access import local_observers, prepare_local_observers
         from app.main import create_app
         from app.registry.admin import AdminStore
@@ -178,7 +180,8 @@ class Installation:
 
         self.stage = "checkpoint"
         self.maintenance = Maintenance(self.home, ROOT / "manifest.json", write_private)
-        self.maintenance.before_start()
+        if not restoring:
+            self.maintenance.before_start()
         if not self.prepare_source(choice):
             return
         self.stage = "database"
@@ -213,7 +216,8 @@ class Installation:
         if not self.alerts.thread.is_alive():
             raise RuntimeError("Notification service unavailable")
         self.stage = "checkpoint"
-        self.maintenance.ready()
+        if not restoring:
+            self.maintenance.ready()
         self.stage = stage
 
     def prepare(self, choice):
@@ -253,7 +257,19 @@ class Installation:
         if self.stage == "device" and self.agent.poll() is not None:
             self.stage, self.failure = "failed", "agent"
 
+    def restore(self, selection=None):
+        from recovery import recover
+
+        self.stage, self.operation, self.failure = "recovering", "recovering", None
+        self.task = asyncio.create_task(asyncio.to_thread(recover, self, selection))
+
     def resume(self):
+        from maintenance import present
+
+        if self.role == "center" and present(self.home / "recovery.json"):
+            self.restore()
+            return
+        self.operation = None
         choice = self.source.center_startup_choice() if self.role == "center" else None
         self.start(self.role, choice)
 

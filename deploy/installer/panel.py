@@ -65,6 +65,10 @@ def create_panel(state, stop):
         if not request.client or request.client.host != LOOPBACK:
             return Response(status_code=403)
         path = request.url.path
+        if getattr(state, "operation", None) == "recovering" and path not in {
+            "/setup/state", "/health/ready", "/setup/stop", *("/setup/" + a for a in ASSETS)
+        }:
+            return Response(status_code=409)
         if not path.startswith("/setup/"):
             response = await call_next(request)
             if path in {"/api/auth/login", "/api/auth/me"} and response.status_code == 200:
@@ -102,7 +106,8 @@ def create_panel(state, stop):
     @panel.get("/setup/state")
     async def status():
         state.observe()
-        stage = state.stage
+        operation = getattr(state, "operation", None)
+        stage = "recovering" if operation == "recovering" else state.stage
         actions = {
             "choose": ["center", "device"],
             "owner": ["owner"],
@@ -129,6 +134,9 @@ def create_panel(state, stop):
             stage=stage,
             progress=PROGRESS.get(stage, 0),
             failure=state.failure,
+            operation=operation,
+            recovery=stage in {"ready", "failed"} and hasattr(state, "maintenance")
+            and operation != "interrupted",
             actions=[*actions, "stop"],
             startup=startup,
         )
@@ -165,6 +173,40 @@ def create_panel(state, stop):
         except OSError:
             raise HTTPException(503) from None
         return Response(status_code=202)
+
+    async def recovery_access(request):
+        if state.stage == "ready":
+            return await maintenance_access(request)
+        if state.stage != "failed" or state.role != "center" or not hasattr(state, "maintenance"):
+            raise HTTPException(409)
+        return state.maintenance
+
+    @panel.get("/setup/recovery/list")
+    async def recovery_choices(request: Request):
+        from recovery import choices
+
+        service = await recovery_access(request)
+        return await asyncio.to_thread(choices, service)
+
+    @panel.post("/setup/recovery/apply")
+    async def recovery_apply(request: Request):
+        async with link_lock:
+            service = await recovery_access(request)
+            try:
+                payload = await request.json()
+                kind, sha, password = (payload[k] for k in ("kind", "sha256", "password"))
+                if not isinstance(password, str) or not 1 <= len(password) <= 1024:
+                    raise ValueError
+                if payload["confirm"] is not True or service.state["copies"][kind]["sha256"] != sha:
+                    raise ValueError
+            except (TypeError, ValueError, KeyError):
+                raise HTTPException(400) from None
+            if (state.task and not state.task.done()) or state.operation == "interrupted":
+                raise HTTPException(409)
+            if state.maintenance is not service or state.stage not in {"ready", "failed"}:
+                raise HTTPException(409)
+            state.restore((kind, sha, password))
+            return Response(status_code=202)
 
     @panel.post("/setup/source/{choice}")
     async def select_source(choice: str):
