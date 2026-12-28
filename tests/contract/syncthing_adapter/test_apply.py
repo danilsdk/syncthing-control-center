@@ -252,6 +252,38 @@ def test_new_membership_between_confirmation_and_write_is_not_overwritten(bench)
     assert len(bench.one.writes) == 1 and not bench.two.writes
 
 
+@pytest.mark.parametrize("change", ["membership", "metadata"])
+def test_folder_changed_after_connect_requires_fresh_consent_before_patch(bench, change):
+    bench.one.devices.extend([device(B), device(C)])
+    bench.two.devices.append(device(A))
+    bench.one.folders = [folder(bench.source.directory, A)]
+    bench.plan = bench.approved = bench.choose()
+
+    def edit():
+        group = folder(bench.source.directory, A, C)
+        if change == "metadata":
+            group = folder(bench.source.directory, A)
+            group["devices"][0]["introducedBy"] = C
+        bench.one.folders = [group]
+
+    bench.one.before_send = edit
+    assert bench.run().status == "review"
+    assert not bench.one.writes and not bench.two.writes
+    assert [row.status for row in bench.rows()] == ["changed"]
+    bench.one.before_send = None
+    assert bench.run().status == "review"
+    assert not bench.one.writes
+    bench.plan = bench.choose()
+    assert bench.run().status == "denied"
+    bench.approved = bench.plan
+    assert bench.run().status == "verified"
+    members = bench.one.folders[0]["devices"]
+    if change == "membership":
+        assert {d["deviceID"] for d in members} == {A, B, C}
+    else:
+        assert members[0]["introducedBy"] == C
+
+
 def test_transport_does_not_permit_arbitrary_or_unguarded_posts():
     transport = HttpTransport(connection())
     with pytest.raises(ValueError):

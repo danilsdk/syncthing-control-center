@@ -114,6 +114,13 @@ class ProvisioningAdapter(HttpSyncthingAdapter):
             def guard() -> bool:
                 if not permitted():
                     return False
+                # Connecting may take time. A PATCH replaces the entire devices list,
+                # including association metadata not present in the preview.
+                if method == "PATCH":
+                    if self._change(expected, directory)[2] != body:
+                        raise ConfigurationChanged()
+                    if not permitted():
+                        return False
                 if not unchanged():
                     raise ConfigurationChanged()
                 return True
