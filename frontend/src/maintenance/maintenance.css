@@ -1,0 +1,105 @@
+.objects .maintenance {
+  margin-bottom: 16px;
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  border-radius: 16px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.objects .maintenance > summary,
+.maintenance-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.objects .maintenance summary {
+  cursor: pointer;
+}
+.objects .maintenance > summary {
+  padding: 18px 22px;
+  font-size: 17px;
+  font-weight: 580;
+  letter-spacing: -.02em;
+}
+.maintenance > summary .ic,
+.maintenance strong {
+  color: var(--accent);
+}
+.maintenance > summary::after {
+  content: "+";
+  margin-left: auto;
+  color: var(--mute);
+}
+.maintenance[open] > summary::after {
+  content: "−";
+}
+.maintenance-body {
+  display: grid;
+  gap: 18px;
+  padding: 0 22px 22px;
+}
+.maintenance-tools {
+  flex-wrap: wrap;
+  color: var(--mute);
+  font-size: 13px;
+}
+.maintenance-tools > span {
+  margin-right: auto;
+}
+.maintenance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));
+  gap: 16px;
+}
+.maintenance-body section {
+  border-top: 1px solid var(--hair);
+  padding-top: 16px;
+}
+.maintenance-body h3 {
+  font-size: 16px;
+  margin: 0 0 12px;
+}
+.maintenance-body dl {
+  margin: 0;
+  display: grid;
+  gap: 9px;
+}
+.maintenance-body dl div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+}
+.maintenance-body dt,
+.maintenance-body p,
+.maintenance-body .build-id {
+  color: var(--mute);
+  line-height: 1.55;
+}
+.maintenance-body dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.maintenance-body .build-id {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.maintenance-body code {
+  display: block;
+  white-space: normal;
+}
+.maintenance-body p {
+  margin: 0;
+  max-width: 90ch;
+}
+.maintenance-body p[role="alert"] {
+  color: var(--accent);
+}
+.maintenance-body .backup dl {
+  max-width: 500px;
+}
+.maintenance-body .backup p,
+.maintenance-body .backup button {
+  margin-top: 14px;
+}

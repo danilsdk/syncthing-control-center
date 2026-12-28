@@ -39,6 +39,7 @@ import type {
 } from "./types";
 import { ProviderError } from "./types";
 import { shareResponse, type ShareAction } from "./sharing/contract";
+import { parseMaintenance } from "./maintenance/contract";
 
 export function canPauseFolder(folder: Folder, node?: Node) {
   if (!node?.enabled || node.id !== folder.node_id) return false;
@@ -194,7 +195,7 @@ export class ApiProvider implements Provider {
 
   private async request<T>(
     path: string,
-    options: RequestInit = {},
+    { expectAccepted, ...options }: RequestInit & { expectAccepted?: boolean } = {},
     timeoutMs = 20_000,
   ): Promise<T> {
     const headers = new Headers(options.headers);
@@ -215,6 +216,10 @@ export class ApiProvider implements Provider {
       });
       if (path === "/api/auth/login" || path === "/api/auth/me")
         this.session.localCenter = response.headers.get("X-SCC-Local-Center") === "1";
+      if (expectAccepted && response.ok) {
+        if (response.status === 202) return undefined as T;
+        throw new ProviderError("Очередь не подтверждена.", "invalid_response");
+      }
       if (response.status === 204) return undefined as T;
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
@@ -288,6 +293,22 @@ export class ApiProvider implements Provider {
   }
   get localCenter() {
     return this.session.localCenter;
+  }
+  private maintenanceOptions() {
+    if (!this.localCenter || !this.currentUser || this.currentUser.role === "operator" ||
+        !this.session.csrfToken)
+      throw new ProviderError("Нужен вход владельца на компьютере центра.", "setup_required");
+    return { headers: this.localHeaders(), redirect: "error", cache: "no-store", mode: "same-origin" } as const;
+  }
+  async maintenance(signal: AbortSignal) {
+    return parseMaintenance(await this.request<unknown>("/setup/maintenance", {
+      ...this.maintenanceOptions(), signal,
+    }));
+  }
+  async queueBackup() {
+    await this.request<void>("/setup/maintenance/backup", {
+      ...this.maintenanceOptions(), method: "POST", expectAccepted: true,
+    });
   }
   listObservers(signal?: AbortSignal) {
     return this.all<ObserverAccount>("/api/access/operators", signal);
@@ -471,8 +492,12 @@ export class ApiProvider implements Provider {
     return { "X-SCC-Setup": key };
   }
   hasLocalSetup() {
-    return location.protocol === "http:" && location.hostname === "127.0.0.1" &&
-      !!sessionStorage.getItem("scc-setup");
+    try {
+      return location.protocol === "http:" && location.hostname === "127.0.0.1" &&
+        !!sessionStorage.getItem("scc-setup");
+    } catch {
+      return false;
+    }
   }
   async pausePermission(
     action: "status" | "request" | "stop", copy: string, agent: string, operation?: string,
