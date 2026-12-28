@@ -15,6 +15,8 @@ import type {
   NotificationReceipt,
   NotificationSettings,
   ScopedFolder,
+  ObserverAccount,
+  ObserverReview,
   AnalyticsQuery,
   EventQuery,
   DeliveryPolicy,
@@ -154,6 +156,7 @@ type ManualRequest = {
 };
 
 class ApiSession {
+  localCenter = false;
   user?: Session["user"];
   csrfToken: string | null = null;
   readonly resumeKeys = new Map<string, string>();
@@ -210,6 +213,8 @@ export class ApiProvider implements Provider {
         headers,
         signal: controller.signal,
       });
+      if (path === "/api/auth/login" || path === "/api/auth/me")
+        this.session.localCenter = response.headers.get("X-SCC-Local-Center") === "1";
       if (response.status === 204) return undefined as T;
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
@@ -280,6 +285,50 @@ export class ApiProvider implements Provider {
       if (!page.items.length || offset + page.items.length >= page.total)
         return items;
     }
+  }
+  get localCenter() {
+    return this.session.localCenter;
+  }
+  listObservers(signal?: AbortSignal) {
+    return this.all<ObserverAccount>("/api/access/operators", signal);
+  }
+  createObserver(login: string, password: string) {
+    return this.request<ObserverAccount>("/api/access/operators", {
+      method: "POST",
+      body: JSON.stringify({ login, password }),
+    });
+  }
+  async observerReview(id: string, signal?: AbortSignal) {
+    const review = await this.request<ObserverReview>(
+      `/api/access/operators/${encodeURIComponent(id)}/review`,
+      { signal },
+    );
+    if (
+      review.account?.id !== id ||
+      typeof review.account.login !== "string" ||
+      typeof review.account.is_active !== "boolean" ||
+      !Array.isArray(review.assignments) ||
+      review.assignments.some((a) =>
+        typeof a?.folder_id !== "string" || !a.label || !a.device ||
+        typeof a.permissions?.view_status !== "boolean" ||
+        typeof a.permissions.read_files !== "boolean" ||
+        typeof a.permissions.upload_files !== "boolean" ||
+        typeof a.permissions.manage_folder !== "boolean"
+      )
+    ) throw new ProviderError("Не удалось проверить права наблюдателя.", "invalid_response");
+    return review;
+  }
+  changeObserver(folder: string, expected: ObserverReview, action: "allow" | "revoke" | "disable") {
+    const account = `/api/access/operators/${encodeURIComponent(expected.account.id)}`;
+    if (action === "disable")
+      return this.request<ObserverAccount>(account, {
+        method: "PATCH",
+        body: JSON.stringify({ is_active: false }),
+      });
+    return this.request<void>(
+      `${account}/folders/${encodeURIComponent(folder)}/observation`,
+      { method: "PUT", body: JSON.stringify({ action, expected }) },
+    );
   }
   listAccessibleFolders(signal?: AbortSignal) {
     return this.all<ScopedFolder>("/api/access/folders", signal);

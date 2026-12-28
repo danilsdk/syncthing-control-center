@@ -44,6 +44,10 @@ async function request(action, body) {
     body: body && JSON.stringify(body),
   })
   if (!response.ok) {
+    if (response.headers.get('X-SCC-Observer') === '1') {
+      location.replace('/#/overview')
+      throw new InvalidSession('Открываем доступные папки.')
+    }
     if (response.status === 403) throw new InvalidSession('Откройте SCC заново с этого компьютера.')
     if (action === 'enable' || action === 'disable') {
       throw Error('Автозапуск не изменён. Проверьте разрешение на фоновый запуск и повторите выбор.')
@@ -420,7 +424,12 @@ async function ownerPanel() {
     lanText('Другие компьютеры', 'Для приглашения потребуется войти в центр.')
     return
   }
-  csrf = (await session.json()).csrf_token
+  const identity = await session.json()
+  if (identity.user?.role === 'operator') {
+    location.replace('/#/overview')
+    return
+  }
+  csrf = identity.csrf_token
   const info = await lanRequest('status')
   if (currentStage !== 'ready') return
   byId('auth').hidden = true
@@ -533,8 +542,13 @@ byId('auth').onsubmit = async event => {
       method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({login:byId('auth-login').value.trim().toLowerCase(), password})
     })
-    if (!response.ok) throw Error('Не удалось войти. Проверьте имя и пароль владельца.')
-    csrf = (await response.json()).csrf_token
+    if (!response.ok) throw Error('Не удалось войти. Проверьте имя и пароль.')
+    const identity = await response.json()
+    if (identity.user?.role === 'operator') {
+      location.replace('/#/overview')
+      return
+    }
+    csrf = identity.csrf_token
     byId('auth').hidden = true
     if (byId('auth-submit').dataset.next === 'login') await refresh()
     else await linkAction('invite')

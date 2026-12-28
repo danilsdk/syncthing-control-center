@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { hasLocalSetup, SetupNextStep } from "./setup/SetupNextStep";
 import { ShareDialog } from "./sharing/ShareDialog";
 import { folderPath } from "./identity";
+import { ObserverAccess } from "./access/ObserverAccess";
 import { OperatorWorkspace } from "./access/OperatorWorkspace";
 import { NotificationForm } from "./alerts/NotificationForm";
 import { Devices } from "./devices";
@@ -60,7 +61,7 @@ function Login({
             <PaperFront />
             <div className="folder-head">
               <Icon name="folder" />
-              Панель администратора
+              Панель управления
             </div>
             <div className="folder-body">
               <div className="login-wordmark">
@@ -122,7 +123,7 @@ function Login({
             <div className="login-foot">
               {mode === "mock"
                 ? "Демонстрационные данные · пароль не проверяется"
-                : "Вход администратора · Backend API"}
+                : "Войдите под своей учётной записью SCC"}
             </div>
           </section>
         </div>
@@ -567,6 +568,15 @@ function WorkspaceScreen({
             f={folder}
             n={data.nodes.find((n) => n.id === folder.node_id)}
           />
+          {data.provider instanceof ApiProvider && data.provider.localCenter && (
+            <ObserverAccess
+              key={folder.id}
+              folder={folder}
+              device={data.nodes.find((n) => n.id === folder.node_id)?.display_name}
+              provider={data.provider}
+              onFailure={data.onFailure}
+            />
+          )}
           {data.provider instanceof ApiProvider && folder.present && (
             <NotificationForm
               key={folder.id}

@@ -234,3 +234,136 @@ test("наблюдатель видит журнал только выданно
     new Set(["/api/auth/me", "/api/access/folders", alertsPath]),
   );
 });
+
+test("владелец проверяет актуальные права после потери ответа и отказа", async ({
+  page,
+}) => {
+  const who = "44444444-4444-4444-8444-444444444444";
+  const node = "55555555-5555-4555-8555-555555555555";
+  const user = { id: who, login: "guest", is_active: false };
+  const base = "/api/access/operators";
+  const rights = {
+    view_status: false,
+    read_files: true,
+    upload_files: false,
+    manage_folder: false,
+  };
+  const mutations: string[] = [];
+  let created = false;
+  let local = false;
+  let incomplete = false;
+  const items = (items: object[]) => ({
+    items,
+    total: items.length,
+    limit: 100,
+    offset: 0,
+  });
+  await page.setViewportSize({ width: 390, height: 850 });
+  await page.route("**/api/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path === "/api/auth/me")
+      return route.fulfill({
+        headers: local ? { "X-SCC-Local-Center": "1" } : {},
+        json: {
+          user: { id: "owner", login: "owner" },
+          csrf_token: "fixture",
+          expires_at: new Date(Date.now() + 120000).toISOString(),
+        },
+      });
+    if (path === "/api/nodes")
+      return route.fulfill({
+        json: items([
+          {
+            id: node,
+            display_name: "Ноутбук",
+            enabled: true,
+            api_status: "ok",
+          },
+        ]),
+      });
+    if (path === "/api/nodes/" + node + "/folders")
+      return route.fulfill({
+        json: items([
+          {
+            id: folder,
+            node_id: node,
+            label: "Проекты",
+            present: true,
+            syncthing_folder_id: "demo",
+            actual_paused: false,
+          },
+        ]),
+      });
+    if (path === "/api/demo-files/target")
+      return route.fulfill({ status: 404, json: {} });
+    if (path.startsWith(base) && req.method() !== "GET") {
+      expect(req.headers()["x-csrf-token"]).toBe("fixture");
+      mutations.push(req.method());
+      if (path === base) {
+        expect(req.postDataJSON().login).toBe("guest");
+        created = true;
+        return route.abort();
+      }
+      expect(path).toBe(
+        base + "/" + who + "/folders/" + folder + "/observation",
+      );
+      const data = req.postDataJSON();
+      expect(data.expected.account.id).toBe(who);
+      expect(data.expected.assignments[0].permissions.read_files).toBe(true);
+      if (data.action === "allow") {
+        user.is_active = true;
+        rights.view_status = true;
+        return route.abort();
+      }
+      // A nominally successful response with no change must not confirm revocation.
+      return route.fulfill({ status: 204 });
+    }
+    if (path === base)
+      return route.fulfill({ json: items(created ? [user] : []) });
+    if (path === base + "/" + who + "/review")
+      return route.fulfill({
+        json: {
+          account: user,
+          assignments: [
+            {
+              folder_id: folder,
+              label: "Проекты",
+              device: "Ноутбук",
+              permissions: incomplete ? {} : rights,
+            },
+          ],
+        },
+      });
+    return route.fulfill({ json: items([]) });
+  });
+  await page.goto("/#/folders/" + folder);
+  await expect(
+    page.getByText("Уведомления о доставке", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Доступ наблюдателей")).toHaveCount(0);
+  local = true;
+  await page.reload();
+  await page.getByText("Доступ наблюдателей", { exact: true }).click();
+  const panel = page.locator(".observer-access");
+  await panel.getByLabel("Логин наблюдателя").fill("guest");
+  await panel.getByLabel("Пароль наблюдателя").fill("demo-password-only");
+  await panel.getByRole("button", { name: "Создать учётную запись" }).click();
+  await expect(panel).toContainText("guest · Вход закрыт");
+  await expect(panel).toContainText("чтение файлов");
+  await panel
+    .getByRole("button", { name: "Разрешить вход и просмотр" })
+    .click();
+  await expect(panel).toContainText("Просмотр этой копии подтверждён.");
+  await panel.getByRole("button", { name: "Отозвать просмотр" }).click();
+  await expect(panel).toContainText("Изменение не подтверждено");
+  await expect(panel).toContainText("Просмотр этой копии назначен.");
+  incomplete = true;
+  await panel.getByRole("button", { name: "Отозвать просмотр" }).click();
+  await expect(panel).toContainText("Не удалось проверить права наблюдателя");
+  await expect(
+    panel.getByRole("button", { name: "Отозвать просмотр" }),
+  ).toHaveCount(0);
+  expect(mutations).toEqual(["POST", "PUT", "PUT", "PUT"]);
+  expect(page.url()).not.toContain("demo-password-only");
+});

@@ -252,6 +252,12 @@ def check(package, work, browser=False):
                 check=True,
                 timeout=160,
             )
+        if bundled:
+            subprocess.run(
+                [sys.executable, Path(__file__).with_name("check_operators.py"), package],
+                check=True,
+                timeout=900,
+            )
 
 
 if __name__ == "__main__":

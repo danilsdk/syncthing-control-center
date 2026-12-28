@@ -37,9 +37,14 @@ export function OperatorWorkspace({
   const folders = useResource(load, revision, onFailure, true);
 
   useEffect(() => {
-    const timer = setInterval(refresh, 30_000);
-    return () => clearInterval(timer);
-  }, [refresh]);
+    const visible = () => { if (!document.hidden) refresh(); };
+    const timer = setInterval(visible, provider.localCenter ? 5_000 : 30_000);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [refresh, provider]);
 
   async function logout() {
     try {

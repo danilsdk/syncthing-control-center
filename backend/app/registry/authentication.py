@@ -1,5 +1,9 @@
 """Authentication without framework objects or Syncthing calls."""
 
+from threading import Lock
+from time import monotonic_ns
+from uuid import UUID
+
 from app.config import Settings
 from app.contracts.dto import Session, User
 from app.contracts.errors import AppError
@@ -11,8 +15,39 @@ from app.registry.security import (
     LoginLimiter,
     PasswordHasher,
     PasswordHashError,
+    SessionClaims,
     SessionCodec,
 )
+
+
+class LocalObserverSessions:
+    """The installed centre has one process and a fresh cookie secret at each start."""
+
+    def __init__(self) -> None:
+        self.lock = Lock()
+        self.closed: dict[UUID, int] = {}
+        self.sessions: dict[str, SessionClaims] = {}
+
+    def add(self, claims: SessionClaims, started: int, now) -> bool:
+        with self.lock:
+            if started <= self.closed.get(claims.user_id, -1):
+                return False
+            self.sessions = {
+                key: item for key, item in self.sessions.items() if item.expires_at > now
+            }
+            self.sessions[claims.csrf_token] = claims
+            return True
+
+    def accepts(self, claims: SessionClaims) -> bool:
+        with self.lock:
+            return self.sessions.get(claims.csrf_token) == claims
+
+    def close(self, user_id: UUID) -> None:
+        with self.lock:
+            self.closed[user_id] = monotonic_ns()
+            self.sessions = {
+                key: item for key, item in self.sessions.items() if item.user_id != user_id
+            }
 
 
 class AdministratorAuth:
@@ -30,6 +65,7 @@ class AdministratorAuth:
         self.hasher = hasher if hasher is not None else PasswordHasher()
         self.limiter = limiter if limiter is not None else LoginLimiter()
         self.operators_enabled = operators_enabled
+        self.local_sessions: LocalObserverSessions | None = None
         self._dummy = self.hasher.dummy_hash()
 
     def _codec(self) -> SessionCodec:
@@ -71,6 +107,7 @@ class AdministratorAuth:
 
     def login(self, login: str, password: str, peer: str) -> tuple[str, Session]:
         codec = self._codec()
+        started = monotonic_ns()
         with self.limiter.reserve(peer):
             admin = self._lookup(login=login.lower())
             try:
@@ -91,6 +128,12 @@ class AdministratorAuth:
             if not recorded:
                 raise AppError(401, "invalid_credentials", "Invalid administrator credentials")
             token, claims = codec.issue(admin.id, self.clock.now_utc())
+            if (
+                admin.role == "operator"
+                and self.local_sessions is not None
+                and not self.local_sessions.add(claims, started, self.clock.now_utc())
+            ):
+                raise AppError(401, "invalid_credentials", "Invalid administrator credentials")
             return token, self._session(admin, claims)
 
     def authenticate(self, token: str | None) -> Session:
@@ -105,6 +148,15 @@ class AdministratorAuth:
             ) from None
         if self.operators_enabled:
             admin = self._lookup(user_id=claims.user_id)
-        if admin is None or admin.id != claims.user_id or not self._active(admin):
+        if (
+            admin is None
+            or admin.id != claims.user_id
+            or not self._active(admin)
+            or (
+                admin.role == "operator"
+                and self.local_sessions is not None
+                and not self.local_sessions.accepts(claims)
+            )
+        ):
             raise AppError(401, "authentication_required", "Administrator session is required")
         return self._session(admin, claims)
