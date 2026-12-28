@@ -85,7 +85,7 @@ class Installation:
         self.task = None
         self.role_file = home / "role"
         self.role = self.role_file.read_text("ascii") if self.role_file.exists() else None
-        if self.role not in (None, "center", "device"):
+        if self.role not in (None, "center", "device", "receiving", "retired"):
             raise ValueError("Invalid SCC profile")
         self.stage = "choose"
         self.failure = None
@@ -267,7 +267,10 @@ class Installation:
 
     def resume(self):
         from maintenance import present
+        from transfer import resume
 
+        if resume(self):
+            return
         if self.role == "center" and present(self.home / "recovery.json"):
             self.restore()
             return
@@ -300,7 +303,7 @@ class Installation:
             self.operation = "updating"
             self.start("center", self.source.center_startup_choice())
             watcher = asyncio.create_task(watch())
-        elif self.role:
+        elif self.role or (self.home / "incoming.sccmove").exists():
             self.resume()
             if self.role == "center" and read(self.home).get("result") and not self.operation:
                 self.operation = "updating"

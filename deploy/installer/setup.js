@@ -24,6 +24,8 @@ const descriptions = {
   updating: ['Обновляем центр', 'Проверяем запуск и службы. Мастер откроется в новой вкладке. После прерывания запустите SCC ещё раз.'],
   recovering: ['Восстанавливаем центр', 'Проверяем копию, пароль владельца, запуск базы и служб. Дождитесь результата.'],
   failed: ['Запуск приостановлен'],
+  transferring: ['Проверяем передачу управления', 'При обрыве откройте мастер ещё раз. Не создавайте другой центр.'],
+  retired: ['Управление передано', 'Службы этого центра остановлены. Сохраните файл, перенесите его на компьютер, выдавший код, и подтвердите приём в его мастере. Другие компьютеры его не примут.'],
   stopped: ['SCC завершает работу', 'Закройте вкладку. При следующем запуске ваши настройки сохранятся.'],
 }
 const advice = {
@@ -103,6 +105,7 @@ function render({stage, actions, recovery, operation, failure, progress, startup
   if (stage === 'invitation' && !lan) byId('detail').textContent = 'Для подключения нужен готовый профиль службы или полная сборка SCC.'
   if (stage === 'source' && role === 'device' && !syncthing.problem) byId('detail').textContent = 'После подтверждения центр увидит имя компьютера и состояние текущих папок. Управление и доступ к файлам останутся выключены.'
   renderSource(stage, syncthing)
+  transferView(stage, operation, lan)
   byId('recovery').hidden = !recovery
   if (!recovery) byId('recovery').open = false
   const result = byId('recovery-result')
@@ -129,12 +132,71 @@ function render({stage, actions, recovery, operation, failure, progress, startup
     button.hidden = !actions.includes(button.dataset.action) || (stage === 'invitation' && lan && button.dataset.action === 'retry')
   })
   byId('progress').value = progress
-  const working = ['updating', 'recovering', 'starting', 'checkpoint', 'connecting', 'database', 'migrations', 'registering', 'worker', 'api', 'agent'].includes(stage)
+  const working = ['transferring', 'updating', 'recovering', 'starting', 'checkpoint', 'connecting', 'database', 'migrations', 'registering', 'worker', 'api', 'agent'].includes(stage)
   byId('progress').hidden = !working
   clearTimeout(timer)
   if (working || ['device', 'ready', 'paired'].includes(stage)) {
     timer = setTimeout(refresh, working ? 550 : lan ? 2000 : 5000)
   }
+}
+function transferView(stage, result, lan) {
+  byId('send-center').hidden = !lan || stage !== 'ready'
+  byId('receive-center').hidden = !lan || stage !== 'choose'
+  byId('download-center').hidden = stage !== 'retired'
+  if (stage !== 'choose') {
+    byId('transfer-code').textContent = ''
+    byId('transfer-code').hidden = byId('receive-form').hidden = true
+    byId('transfer-file').value = ''
+  }
+  if (stage !== 'ready') {
+    byId('send-code').value = ''
+    byId('send-consent').checked = false
+  }
+  const note = byId('transfer-status')
+  note.textContent = {
+    received: 'Перенос проверен. Войдите заново. Подключите местный Syncthing как новый экземпляр без прежних разрешений. Подтвердите доверие к устройствам через новые приглашения. Прежний VPS не отсоединён.',
+    invalid_transfer: 'Файл повреждён или предназначен для другого компьютера. Сохраните его ещё раз на исходном центре и повторите.',
+    send_failed: 'Остановка и передача не подтверждены. Проверьте диск и повторите запуск здесь. Не запускайте другой центр.',
+    receive_failed: 'Активация не подтверждена. Проверьте место и версию SCC. Повторите запуск на этом компьютере.',
+  }[result] || ''
+  note.hidden = !note.textContent
+}
+async function handover(action, data) {
+  if (busy) return
+  busy = true
+  cancelRead()
+  byId('notice').textContent = ''
+  try {
+    const headers = {'X-SCC-Setup': key, 'X-CSRF-Token': csrf || ''}
+    if (action === 'receive') headers['X-SCC-Receive'] = 'confirm'
+    const response = await fetch('transfer/' + action, {method: 'POST', headers, body: data})
+    if (!response.ok) throw Error('Проверьте код, вход владельца и состояние профиля. Для приёма нужен новый профиль.')
+    if (action === 'code') {
+      byId('transfer-code').textContent = (await response.json()).code.match(/.{4}/g).join(' ')
+      byId('transfer-code').hidden = byId('receive-form').hidden = false
+    } else if (action === 'download') {
+      const file = document.createElement('a')
+      file.href = URL.createObjectURL(await response.blob())
+      file.download = 'SCC.sccmove'
+      file.click()
+      setTimeout(() => URL.revokeObjectURL(file.href), 60000)
+    }
+  } catch (error) {
+    warn(error)
+  } finally {
+    busy = false
+    await refresh()
+  }
+}
+byId('recipient').onclick = () => handover('code')
+byId('download-center').onclick = () => handover('download')
+byId('send-form').onsubmit = event => {
+  event.preventDefault()
+  handover('send', JSON.stringify({code: byId('send-code').value, retire: true}))
+}
+byId('receive-form').onsubmit = event => {
+  event.preventDefault()
+  handover('receive', byId('transfer-file').files[0])
 }
 function warn(error) {
   byId('notice').textContent = error instanceof TypeError ?
