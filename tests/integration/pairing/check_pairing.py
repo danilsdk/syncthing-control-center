@@ -4,10 +4,13 @@ import json
 import secrets
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 from urllib.request import Request
@@ -152,6 +155,33 @@ def with_folder(package, home):
     doc.write(config, encoding="utf-8")
 
 
+@contextmanager
+def untrusted_source(work, origin):
+    """Use a separate TLS identity on loopback. Never allow a transfer or install trust."""
+    from lan_transport import identity
+
+    from agent.browser import PATH, BrowserServer
+
+    class ProbeServer(BrowserServer):
+        def handle_error(self, request, client_address):
+            # Chromium aborts this untrusted handshake before issuing an HTTP request.
+            if not isinstance(sys.exception(), ssl.SSLError):
+                super().handle_error(request, client_address)
+
+    home = work / "untrusted"
+    home.mkdir()
+    context, _ = identity(home)
+    with ProbeServer(("127.0.0.1", 0), None, "", origin, context) as server:
+        server.authority = f"127.0.0.1:{server.server_port}"
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield "https://" + server.authority + PATH
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def main():
     package = Path(sys.argv[1]).resolve()
     work = Path(tempfile.gettempdir()) / ("scc-pair-" + secrets.token_hex(10))
@@ -160,13 +190,18 @@ def main():
         check(package, work)
         if "--browser" in sys.argv:
             with_folder(package, work / "browser-device")
-            with run(package, work / "browser-center"), run(package, work / "browser-device"):
+            with (
+                run(package, work / "browser-center") as (center, _),
+                run(package, work / "browser-device"),
+                untrusted_source(work, center.origin) as source,
+            ):
                 subprocess.run(
                     [
                         "node",
                         Path(__file__).with_name("check_pairing.cjs"),
                         work / "browser-center/session",
                         work / "browser-device/session",
+                        source,
                     ],
                     timeout=190,
                     check=True,
