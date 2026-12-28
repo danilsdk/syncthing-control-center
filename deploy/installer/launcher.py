@@ -74,6 +74,7 @@ class Installation:
         self.hub = self.device = self.target = self.link_error = None
         self.lan = (ROOT / "tls").is_dir() and (ROOT / "syncthing").is_dir()
         self.worker = None
+        self.alerts = None
         self.db = None
         self.api = None
         self.agent = None
@@ -95,6 +96,9 @@ class Installation:
         if self.agent and self.agent.poll() is None:
             self.agent.terminate()
             self.agent.wait(timeout=15)
+        if self.alerts:
+            self.alerts.close()
+            self.alerts = None
         if self.worker:
             self.worker.close()
         # The mounted API does not run its own FastAPI lifespan.
@@ -168,6 +172,7 @@ class Installation:
         from app.main import create_app
         from app.registry.admin import AdminStore
         from fastapi.staticfiles import StaticFiles
+        from local_alerts import LocalAlerts
 
         if not self.prepare_source(choice):
             return
@@ -191,6 +196,7 @@ class Installation:
         self.stage = "worker"
         self.worker = LocalWorker()
         self.worker.start(settings)
+        self.alerts = LocalAlerts(self.api.state, self.home)
         self.stage = "api"
         self.api.mount("/", StaticFiles(directory=ROOT / "ui", html=True))
         if self.lan:
@@ -224,7 +230,9 @@ class Installation:
         self.task = asyncio.create_task(asyncio.to_thread(self.prepare, choice))
 
     def observe(self):
-        if self.stage in {"owner", "ready"} and not self.worker.thread.is_alive():
+        if self.stage in {"owner", "ready"} and not (
+            self.worker.thread.is_alive() and self.alerts.thread.is_alive()
+        ):
             self.stage, self.failure = "failed", "worker"
         if self.stage == "device" and self.agent.poll() is not None:
             self.stage, self.failure = "failed", "agent"
