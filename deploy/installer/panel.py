@@ -65,11 +65,7 @@ def create_panel(state, stop):
         if not request.client or request.client.host != LOOPBACK:
             return Response(status_code=403)
         path = request.url.path
-        if getattr(state, "operation", None) == "transferring" and path not in {
-            "/setup/state", "/health/ready", "/setup/stop", *("/setup/" + a for a in ASSETS)
-        }:
-            return Response(status_code=409)
-        if getattr(state, "operation", None) == "recovering" and path not in {
+        if getattr(state, "operation", None) in {"recovering", "updating", "transferring"} and path not in {
             "/setup/state", "/health/ready", "/setup/stop", *("/setup/" + a for a in ASSETS)
         }:
             return Response(status_code=409)
@@ -111,9 +107,7 @@ def create_panel(state, stop):
     async def status():
         state.observe()
         operation = getattr(state, "operation", None)
-        stage = "recovering" if operation == "recovering" else state.stage
-        if operation == "transferring":
-            stage = "transferring"
+        stage = operation if operation in {"recovering", "updating", "transferring"} else state.stage
         actions = {
             "choose": ["center", "device"],
             "owner": ["owner"],
@@ -180,6 +174,44 @@ def create_panel(state, stop):
         except OSError:
             raise HTTPException(503) from None
         return Response(status_code=202)
+
+    @panel.post("/setup/update/{action}")
+    async def offline_update(request: Request, action: str):
+        from recovery import NoSpace
+        from update import LIMIT, package, prepare
+
+        async with link_lock:
+            service = await maintenance_access(request)
+            try:
+                if action not in {"check", "apply"}:
+                    raise ValueError
+                length = int(request.headers["content-length"])
+                if not 0 < length <= LIMIT:
+                    raise ValueError
+                data = await request.body()
+                target = request.headers["x-scc-build"] if action == "apply" else None
+                if len(data) != length or (target is not None and len(target) != 64):
+                    raise ValueError
+                result = await asyncio.to_thread(package, state.home, ROOT, data, target)
+            except NoSpace:
+                raise HTTPException(507) from None
+            except Exception:
+                raise HTTPException(400) from None
+            if service is not state.maintenance or state.stage != "ready":
+                raise HTTPException(409)
+            if action == "check":
+                return result
+            if state.task and not state.task.done():
+                raise HTTPException(409)
+
+            async def install():
+                await asyncio.to_thread(prepare, state, result)
+                stop()
+
+            state.operation = "updating"
+            state.stage = "updating"
+            state.task = asyncio.create_task(install())
+            return Response(status_code=202)
 
     async def recovery_access(request):
         if getattr(state, "operation", None) in {"send_failed", "receive_failed"}:
@@ -457,6 +489,7 @@ def serve(state, sock, url):
             if self.started and url:
                 await asyncio.to_thread(webbrowser.open, url)
 
+    state.exit_server = stop
     config = uvicorn.Config(
         create_panel(state, stop),
         access_log=False,

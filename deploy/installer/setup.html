@@ -91,6 +91,16 @@
       <p id="copy-list"></p>
       <p role="status" id="copy-status"></p>
       <button id="backup" class="link" hidden>Создать копию при следующем запуске</button>
+      <section id="updates" hidden aria-labelledby="update-heading">
+        <h2 id="update-heading">Обновить SCC без интернета</h2>
+        <label>Пакет издателя (.scc)<input type="file" id="update-file" accept=".scc"></label>
+        <p id="update-info" role="status"></p>
+        <div id="update-confirm" hidden>
+          <p>Панель временно закроется. До обновления SCC сохранит базу, настройки и историю. Файлы обмена и Syncthing останутся на месте. При сбое SCC автоматически вернёт прежнюю сборку и данные.</p>
+          <button id="install-update">Установить обновление</button>
+          <button id="cancel-update" class="link">Отмена</button>
+        </div>
+      </section>
     </details>
     <div id="pairing" hidden>
       <h2 id="lan-heading">Другие компьютеры</h2>

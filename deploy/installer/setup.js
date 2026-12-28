@@ -21,6 +21,7 @@ const descriptions = {
   verify: ['Проверьте код', 'Убедитесь, что на экране центра показан тот же код. Подтвердите совпадение на обоих компьютерах.'],
   paired: ['Связь с центром', 'Центр может наблюдать за Syncthing. Передача файлов через браузер отключена, пока нет разрешённого источника.'],
   device: ['Служба запущена', 'Связь с центром и время последнего обмена можно проверить на основном компьютере.'],
+  updating: ['Обновляем центр', 'Проверяем запуск и службы. Мастер откроется в новой вкладке. После прерывания запустите SCC ещё раз.'],
   recovering: ['Восстанавливаем центр', 'Проверяем копию, пароль владельца, запуск базы и служб. Дождитесь результата.'],
   failed: ['Запуск приостановлен'],
   transferring: ['Проверяем передачу управления', 'При обрыве откройте мастер ещё раз. Не создавайте другой центр.'],
@@ -109,6 +110,8 @@ function render({stage, actions, recovery, operation, failure, progress, startup
   if (!recovery) byId('recovery').open = false
   const result = byId('recovery-result')
   result.textContent = {
+    updated: 'Установленная сборка проверена. Центр и службы работают.',
+    rolled_back: 'Обновление прервано. Возвращены прежняя сборка и профиль. Центр проверен.',
     restored: 'Центр восстановлен. База, панель и службы проверены. Войдите заново.',
     denied: 'Проверьте пароль владельца копии и права доступа к диску.',
     space: 'Недостаточно места. Освободите место для второй базы и повторите.',
@@ -129,7 +132,7 @@ function render({stage, actions, recovery, operation, failure, progress, startup
     button.hidden = !actions.includes(button.dataset.action) || (stage === 'invitation' && lan && button.dataset.action === 'retry')
   })
   byId('progress').value = progress
-  const working = ['transferring', 'recovering', 'starting', 'checkpoint', 'connecting', 'database', 'migrations', 'registering', 'worker', 'api', 'agent'].includes(stage)
+  const working = ['transferring', 'updating', 'recovering', 'starting', 'checkpoint', 'connecting', 'database', 'migrations', 'registering', 'worker', 'api', 'agent'].includes(stage)
   byId('progress').hidden = !working
   clearTimeout(timer)
   if (working || ['device', 'ready', 'paired'].includes(stage)) {
@@ -489,6 +492,7 @@ async function showObservers() {
 let copyRevision = 0
 function clearCopies(message = '') {
   copyRevision++
+  byId('updates').hidden = true
   byId('build-info').textContent = ''
   byId('copy-list').textContent = ''
   byId('copy-status').textContent = message
@@ -568,6 +572,7 @@ async function readCopies() {
     byId('copy-status').textContent = info.queued ?
       'Копия запланирована. SCC создаст её при следующем запуске центра до открытия базы.' : ''
     byId('backup').hidden = info.queued
+    byId('updates').hidden = false
   } catch {
     if (id === copyRevision) clearCopies('Состояние не подтверждено. Повторяем проверку.')
   }
@@ -578,6 +583,51 @@ byId('maintenance').ontoggle = () => {
     if (csrf) readCopies()
     else if (!busy) refresh()
   }
+}
+let checkedUpdate
+async function sendUpdate(apply) {
+  const input = byId('update-file')
+  const file = input.files[0]
+  if (!file || busy || !csrf || (apply && checkedUpdate?.file !== file)) return
+  const headers = {'X-SCC-Setup': key, 'X-CSRF-Token': csrf}
+  if (apply) headers['X-SCC-Build'] = checkedUpdate.build
+  checkedUpdate = null
+  const info = byId('update-info')
+  byId('update-confirm').hidden = true
+  input.disabled = busy = true
+  cancelRead()
+  info.textContent = apply ? 'Готовим обновление…' : 'Проверяем подпись, совместимость и файлы…'
+  try {
+    const response = await fetch('update/' + (apply ? 'apply' : 'check'), {
+      method: 'POST', headers, body: file, signal: AbortSignal.timeout(240000)
+    })
+    if (response.status === 507) throw Error('Недостаточно места для второй сборки и копии базы.')
+    if (!response.ok) throw Error('Обновление отклонено. Нужен целый совместимый пакет доверенного издателя и вход владельца.')
+    if (apply) {
+      input.value = ''
+      info.textContent = 'Дождитесь открытия мастера. Если связь оборвалась, запустите SCC повторно.'
+    } else {
+      const result = await response.json()
+      checkedUpdate = {file, build: result.build}
+      info.textContent = 'Подпись и совместимость проверены. ' + result.platform + ' ' + result.arch +
+        ' · ' + result.postgres + '\nСейчас №' + result.previous + ' · ' + result.current.slice(0, 12) +
+        '\nПосле обновления SCC ' + result.version + ' №' + result.sequence + ' · ' + result.build.slice(0, 12)
+      byId('update-confirm').hidden = false
+    }
+  } catch (error) {
+    input.value = ''
+    info.textContent = error instanceof TypeError ? 'Связь прервана. Откройте SCC для проверки.' : error.message
+  } finally {
+    input.disabled = busy = false
+    await refresh()
+  }
+}
+byId('update-file').onchange = () => sendUpdate(false)
+byId('install-update').onclick = () => sendUpdate(true)
+byId('cancel-update').onclick = () => {
+  checkedUpdate = null
+  byId('update-file').value = byId('update-info').textContent = ''
+  byId('update-confirm').hidden = true
 }
 byId('backup').onclick = async () => {
   if (!csrf || busy || currentStage !== 'ready') return

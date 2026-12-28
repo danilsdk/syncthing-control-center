@@ -69,6 +69,8 @@ class Installation:
         self.isolated = isolated
         self.origin = origin
         self.operation = None
+        self.restart = None
+        self.trial = None
         self.write = write_private
         self.token = secrets.token_urlsafe(32)
         self.cluster = Cluster(home)
@@ -278,11 +280,39 @@ class Installation:
 
     @asynccontextmanager
     async def lifespan(self, app):
-        if self.role or (self.home / "incoming.sccmove").exists():
+        from update import finish, read
+
+        async def watch():
+            await self.task
+            if self.stage != "ready":
+                self.operation = None
+                if self.trial:
+                    self.exit_server()
+                return
+            try:
+                await asyncio.to_thread(finish, self, self.trial)
+            except Exception:
+                if self.trial:
+                    self.exit_server()
+                else:
+                    self.operation = None
+                    self.stage, self.failure = "failed", "api"
+
+        watcher = None
+        if self.trial:
+            self.operation = "updating"
+            self.start("center", self.source.center_startup_choice())
+            watcher = asyncio.create_task(watch())
+        elif self.role or (self.home / "incoming.sccmove").exists():
             self.resume()
+            if self.role == "center" and read(self.home).get("result") and not self.operation:
+                self.operation = "updating"
+                watcher = asyncio.create_task(watch())
         try:
             yield
         finally:
+            if watcher:
+                await watcher
             if self.task:
                 await self.task
             self.close()
@@ -294,6 +324,8 @@ def main():
     parser.add_argument("--background", action="store_true")
     parser.add_argument("--isolated-profile", type=Path)
     parser.add_argument("--agent", type=Path)
+    parser.add_argument("--trial")
+    parser.add_argument("--entry", type=Path, default=ROOT)
     args = parser.parse_args()
     if args.check:
         check()
@@ -306,6 +338,23 @@ def main():
 
     home = (args.isolated_profile or private_home()).resolve()
     home.mkdir(mode=0o777 if os.name == "nt" else 0o700, parents=True, exist_ok=True)
+    import local_stack
+    from update import supervise
+
+    local_stack.ENTRY = args.entry.resolve(strict=True)
+
+    while restart := run_profile(home, args):
+        kit, trial = restart
+        if kit and supervise(kit, home, args, trial):
+            return
+        args.trial = None
+        if not args.isolated_profile:
+            args.background = False
+
+
+def run_profile(home, args):
+    from update import route
+
     session = home / "session"
     with exclusive(home) as acquired:
         if not acquired:
@@ -314,13 +363,18 @@ def main():
                 if re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/setup/#[\w-]{43}", url):
                     webbrowser.open(url)
             return
+        selected = route(home, ROOT, args.trial)
+        if selected:
+            return selected, None
         with local_socket() as sock:
             origin = f"http://{LOOPBACK}:{sock.getsockname()[1]}"
             state = Installation(home, origin, args.isolated_profile is not None)
+            state.trial = args.trial
             url = origin + "/setup/#" + state.token
             write_private(session, url.encode("ascii"))
             try:
                 serve(state, sock, None if args.background else url)
+                return state.restart
             finally:
                 session.unlink(missing_ok=True)
 
