@@ -4,6 +4,8 @@ import { ApiProvider, isProviderError } from "../provider";
 import type { Node } from "../types";
 import { Badge, formatTime, type OnFailure, type Resource } from "../ui";
 import { deviceStatus, type Maintenance } from "./contract";
+import { problems, summarize, type Problem } from "./diagnosis";
+import { Diagnostics } from "./Diagnostics";
 import "./maintenance.css";
 
 type Props = {
@@ -14,15 +16,22 @@ type Props = {
   refresh: () => void;
 };
 
-function failure(error: unknown) {
+const returnFlag = "scc-return-maintenance";
+
+function returning() {
+  try { return sessionStorage.getItem(returnFlag) === "1"; }
+  catch { return false; }
+}
+
+function failure(error: unknown): Problem {
   if (isProviderError(error)) {
-    if (error.code === "setup_required") return "Нет локальной сессии. Запустите SCC на компьютере центра и откройте панель из мастера.";
-    if (error.status === 403) return "Доступ закрыт. Заново откройте SCC на компьютере центра и войдите как владелец.";
-    if (error.status === 409) return "Центр ещё не готов. Проверьте запуск в мастере.";
-    if (error.status === 503) return "Служба обслуживания недоступна. Проверьте базу и службы в мастере.";
-    if (error.code === "network_error") return "Нет связи с мастером. Проверьте, запущен ли SCC.";
+    if (error.code === "setup_required") return "session";
+    if (error.status === 403) return "denied";
+    if (error.status === 409) return "starting";
+    if (error.status === 503) return "unavailable";
+    if (error.code === "network_error") return "offline";
   }
-  return "Не удалось проверить состояние центра.";
+  return "invalid";
 }
 
 function copyTime(date: string | null | undefined) {
@@ -72,9 +81,9 @@ function Registry({ nodes }: { nodes: Resource<Node[]> }) {
 }
 
 export function MaintenancePanel({ provider, revision, onFailure, nodes, refresh }: Props) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(returning);
   const [data, setData] = useState<Maintenance>();
-  const [error, setError] = useState("");
+  const [problem, setProblem] = useState<Problem>();
   const [checked, setChecked] = useState("");
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -83,19 +92,37 @@ export function MaintenancePanel({ provider, revision, onFailure, nodes, refresh
   const read = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (returning()) sessionStorage.removeItem(returnFlag);
+    function restored(event: PageTransitionEvent) {
+      if (!event.persisted) return;
+      if (returning()) sessionStorage.removeItem(returnFlag);
+      refresh();
+    }
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, [refresh]);
+
+  useEffect(() => {
     if (!open || sending) return;
+    if (!provider.hasLocalSetup()) {
+      setProblem("session");
+      setData(undefined);
+      setChecked(new Date().toISOString());
+      setLoading(false);
+      return;
+    }
     const controller = new AbortController();
     read.current = controller;
     setLoading(true);
     provider.maintenance(controller.signal).then(status => {
       if (controller.signal.aborted) return;
       setData(status);
-      setError("");
+      setProblem(undefined);
       if (status.queued) setNotice("");
     }).catch(reason => {
       if (controller.signal.aborted) return;
       setData(undefined);
-      setError(failure(reason));
+      setProblem(failure(reason));
       onFailure(reason);
     }).finally(() => {
       if (controller.signal.aborted) return;
@@ -116,7 +143,7 @@ export function MaintenancePanel({ provider, revision, onFailure, nodes, refresh
       setNotice("Запрос принят. Очередь пока не подтверждена.");
     } catch (reason) {
       onFailure(reason);
-      setNotice("Запрос не подтверждён. " + failure(reason));
+      setNotice("Запрос не подтверждён. " + problems[failure(reason)]);
     } finally {
       // Reconcile only by reading, including after a lost response.
       pending.current = false;
@@ -126,8 +153,8 @@ export function MaintenancePanel({ provider, revision, onFailure, nodes, refresh
     }
   }
 
-  return <details className="maintenance" onToggle={event => {
-    if (event.target !== event.currentTarget) return;
+  return <details className="maintenance" open={open} onToggle={event => {
+    if (event.target !== event.currentTarget || open === event.currentTarget.open) return;
     if (event.currentTarget.open) {
       setLoading(true);
       setData(undefined);
@@ -142,9 +169,12 @@ export function MaintenancePanel({ provider, revision, onFailure, nodes, refresh
         <button className="btn" disabled={loading || sending} onClick={refresh}>
           <Icon name="reset" />Проверить снова
         </button>
-        {provider.hasLocalSetup() && <a className="text-link" href="/setup/">Перейти в мастер →</a>}
+        {provider.hasLocalSetup() && problem !== "denied" && problem !== "offline" &&
+          <a className="text-link" href="/setup/" onClick={() => {
+            try { sessionStorage.setItem(returnFlag, "1"); } catch { /* Navigation still works. */ }
+          }}>Перейти в мастер →</a>}
       </div>
-      {error && <p role="alert">{error}</p>}
+      {problem && <p role="alert">{problems[problem]}</p>}
       <div className="maintenance-grid">
         {data && <Services data={data} />}
         <Registry nodes={nodes} />
@@ -166,6 +196,8 @@ export function MaintenancePanel({ provider, revision, onFailure, nodes, refresh
             </button>
           </>}
       </section>}
+      <Diagnostics busy={loading || sending || nodes.loading}
+        observation={{ checked, problem, data, devices: summarize(nodes.error ? undefined : nodes.data) }} />
     </div>}
   </details>;
 }
