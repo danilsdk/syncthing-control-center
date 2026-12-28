@@ -6,6 +6,7 @@ if (key) sessionStorage.setItem('scc-setup', key)
 const descriptions = {
   choose: ['Как использовать этот компьютер?', 'Выберите роль. Центр нужен только на одном компьютере.'],
   starting: ['Подготавливаем установку'],
+  checkpoint: ['Проверяем сборку и контрольную копию', 'При смене сборки сохраняем настройки и историю до открытия базы.'],
   source: ['Подключите Syncthing', 'Центр добавит этот компьютер и его папки для наблюдения. Доступ к файлам и настройкам останется без изменений.'],
   connecting: ['Проверяем Syncthing'],
   registering: ['Добавляем этот компьютер и его папки'],
@@ -24,6 +25,7 @@ const descriptions = {
   stopped: ['SCC завершает работу', 'Закройте вкладку. При следующем запуске ваши настройки сохранятся.'],
 }
 const advice = {
+  checkpoint: 'Проверьте свободное место и доступ к профилю. Завершите предыдущий запуск SCC. Используйте совместимую сборку и сохраните имеющиеся копии.',
   starting: 'Проверьте доступ к папке SCC и завершите предыдущий запуск.',
   connecting: 'Проверьте доступность выбранного профиля Syncthing.',
   registering: 'Не удалось добавить компьютер. Убедитесь, что выбранный Syncthing работает.',
@@ -112,7 +114,7 @@ function render({stage, actions, failure, progress, startup, syncthing, lan, lin
     button.hidden = !actions.includes(button.dataset.action) || (stage === 'invitation' && lan && button.dataset.action === 'retry')
   })
   byId('progress').value = progress
-  const working = ['starting', 'connecting', 'database', 'migrations', 'registering', 'worker', 'api', 'agent'].includes(stage)
+  const working = ['starting', 'checkpoint', 'connecting', 'database', 'migrations', 'registering', 'worker', 'api', 'agent'].includes(stage)
   byId('progress').hidden = !working
   clearTimeout(timer)
   if (working || ['device', 'ready', 'paired'].includes(stage)) {
@@ -410,14 +412,78 @@ async function showObservers() {
   box.replaceChildren(...rows)
   box.hidden = !rows.length
 }
-async function ownerPanel() {
+let copyRevision = 0
+function clearCopies(message = '') {
+  copyRevision++
+  byId('build-info').textContent = ''
+  byId('copy-list').textContent = ''
+  byId('copy-status').textContent = message
+  byId('backup').hidden = true
+}
+async function readCopies() {
+  if (currentStage !== 'ready' || !byId('maintenance').open || busy) return
+  const id = ++copyRevision
+  if (!csrf) {
+    clearCopies('Войдите в панель как владелец, затем вернитесь к мастеру.')
+    return
+  }
+  try {
+    const response = await fetch('maintenance', {
+      headers: {'X-SCC-Setup': key || ''}, signal: AbortSignal.timeout(10000)
+    })
+    if (!response.ok) throw Error()
+    const info = await response.json()
+    if (id !== copyRevision || currentStage !== 'ready') return
+    if (!info.database_ready || !info.worker_alive || !info.alerts_alive) throw Error()
+    byId('build-info').textContent = 'SCC ' + info.version + ' · сборка ' + info.build.slice(0, 12) +
+      '\nPostgreSQL ' + info.postgres + ' доступна. Службы расписаний и уведомлений запущены.' +
+      (info.bundled_syncthing ? '\nВ комплект входит Syncthing ' + info.bundled_syncthing + '.' : '')
+    const labels = {update: 'До обновления', manual: 'По запросу'}
+    byId('copy-list').textContent = Object.entries(info.copies).map(([kind, date]) =>
+      labels[kind] + ' · ' + (date ? new Date(date).toLocaleString('ru-RU') : 'копия недоступна')
+    ).join('\n') || 'На этом компьютере пока нет копий.'
+    byId('copy-status').textContent = info.queued ?
+      'Копия запланирована. SCC создаст её при следующем запуске центра до открытия базы.' : ''
+    byId('backup').hidden = info.queued
+  } catch {
+    if (id === copyRevision) clearCopies('Состояние не подтверждено. Повторяем проверку.')
+  }
+}
+byId('maintenance').ontoggle = () => {
+  clearCopies()
+  if (byId('maintenance').open && currentStage === 'ready') {
+    if (csrf) readCopies()
+    else if (!busy) refresh()
+  }
+}
+byId('backup').onclick = async () => {
+  if (!csrf || busy || currentStage !== 'ready') return
+  busy = true
+  cancelRead()
+  clearCopies('Проверяем запрос…')
+  try {
+    const response = await fetch('maintenance/backup', {
+      method: 'POST', signal: AbortSignal.timeout(10000),
+      headers: {'X-SCC-Setup': key || '', 'X-CSRF-Token': csrf}
+    })
+    if (!response.ok) throw Error()
+  } catch {
+    warn(Error('Ответ на запрос копии не подтверждён. Сверьте состояние в мастере.'))
+  } finally {
+    busy = false
+    await refresh()
+  }
+}
+async function ownerPanel(enabled) {
   const session = await fetch('/api/auth/me')
   if (currentStage !== 'ready') return
   if (!session.ok) {
+    csrf = null
+    clearCopies('Войдите в панель как владелец, затем вернитесь к мастеру.')
+    if (!enabled) return
     shareVersion++
     byId('sharing').hidden = true
     byId('file-controls').hidden = true
-    csrf = null
     currentProof = null
     byId('observers').hidden = true
     lanButtons(['invite', 'login'])
@@ -429,7 +495,10 @@ async function ownerPanel() {
     location.replace('/#/overview')
     return
   }
+  if (currentStage !== 'ready') return
   csrf = identity.csrf_token
+  readCopies()
+  if (!enabled) return
   const info = await lanRequest('status')
   if (currentStage !== 'ready') return
   byId('auth').hidden = true
@@ -453,6 +522,9 @@ async function ownerPanel() {
 function renderLan(stage, enabled, link, proof, error) {
   const entering = stage !== currentStage
   currentStage = stage
+  byId('maintenance').hidden = stage !== 'ready'
+  if (stage !== 'ready') clearCopies()
+  if (stage === 'ready' && !enabled && byId('maintenance').open) ownerPanel(false).catch(warn)
   byId('pairing').hidden = !enabled || !['ready','invitation','verify','paired'].includes(stage)
   if (entering || byId('pairing').hidden) {
     shareVersion++
@@ -465,7 +537,7 @@ function renderLan(stage, enabled, link, proof, error) {
     byId('join').hidden = stage !== 'invitation'
   }
   if (stage === 'ready') {
-    ownerPanel().catch(warn)
+    ownerPanel(true).catch(warn)
   } else if (stage === 'invitation') {
     lanText('Поиск центра', error ? pairingError : 'Можно выбрать найденный центр или ввести код вручную.')
     lanButtons(['find'])

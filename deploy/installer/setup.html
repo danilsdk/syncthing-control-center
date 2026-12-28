@@ -50,6 +50,14 @@
       <button data-action="retry" hidden>Повторить</button>
       <button data-action="back" class="link" hidden>Выбрать другую роль</button>
     </div>
+    <details id="maintenance" hidden>
+      <summary>Состояние центра и резервные копии</summary>
+      <p id="build-info"></p>
+      <p>Перед сменой сборки SCC автоматически сохраняет базу, настройки и историю на этом компьютере. Сохраняются последняя такая копия и одна по вашему запросу. Файлы из папок синхронизации и профиль Syncthing в них не входят.</p>
+      <p id="copy-list"></p>
+      <p role="status" id="copy-status"></p>
+      <button id="backup" class="link" hidden>Создать копию при следующем запуске</button>
+    </details>
     <div id="pairing" hidden>
       <h2 id="lan-heading">Другие компьютеры</h2>
       <p id="lan-detail"></p>

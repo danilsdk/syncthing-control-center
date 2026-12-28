@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 PROGRESS = {
     "choose": 0,
     "starting": 5,
+    "checkpoint": 6,
     "source": 8,
     "connecting": 10,
     "database": 15,
@@ -131,6 +132,39 @@ def create_panel(state, stop):
             actions=[*actions, "stop"],
             startup=startup,
         )
+
+    async def maintenance_access(request):
+        state.observe()
+        if state.stage != "ready" or state.role != "center":
+            raise HTTPException(409)
+        api = state.api
+        await asyncio.to_thread(authorize, request)
+        if state.stage != "ready" or state.api is not api:
+            raise HTTPException(409)
+        return state.maintenance
+
+    @panel.get("/setup/maintenance")
+    async def maintenance_status(request: Request):
+        service = await maintenance_access(request)
+        try:
+            await asyncio.to_thread(state.db.check_ready)
+            status = await asyncio.to_thread(service.status)
+        except Exception:
+            raise HTTPException(503) from None
+        state.observe()
+        if state.stage != "ready" or state.maintenance is not service:
+            raise HTTPException(409)
+        return dict(status, database_ready=True, worker_alive=True, alerts_alive=True)
+
+    @panel.post("/setup/maintenance/backup")
+    async def schedule_backup(request: Request):
+        service = await maintenance_access(request)
+        try:
+            # One atomic flag under the same event loop as start/reconnect.
+            service.request()
+        except OSError:
+            raise HTTPException(503) from None
+        return Response(status_code=202)
 
     @panel.post("/setup/source/{choice}")
     async def select_source(choice: str):

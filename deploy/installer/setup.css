@@ -64,6 +64,11 @@ footer { justify-content: space-between; font-size: 13px; margin: 16px 3px }
 #startup-hint { margin: 6px 0 0 24px }
 #connection .overline, #wizard[data-failed] .overline { color: #ffab8d }
 
+#maintenance { margin-top: 20px; font-size: 14px; overflow-wrap: anywhere }
+#maintenance summary { cursor: pointer; font-weight: 650; color: var(--ink); padding: 8px 0 }
+#maintenance p { white-space: pre-line; margin: 8px 0 }
+#copy-status { color: var(--ink) }
+
 #sharing { border-top: 1px solid #ffffff24; margin-top: 22px; padding-top: 20px; overflow-wrap: anywhere }
 #share-heading { margin: 0 0 6px; font-size: 19px }
 #sharing p, #share-select { font-size: 14px; margin: 0 0 12px }

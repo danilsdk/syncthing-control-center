@@ -174,7 +174,11 @@ class Installation:
         from app.registry.admin import AdminStore
         from fastapi.staticfiles import StaticFiles
         from local_alerts import LocalAlerts
+        from maintenance import Maintenance
 
+        self.stage = "checkpoint"
+        self.maintenance = Maintenance(self.home, ROOT / "manifest.json", write_private)
+        self.maintenance.before_start()
         if not self.prepare_source(choice):
             return
         self.stage = "database"
@@ -203,7 +207,14 @@ class Installation:
         self.api.mount("/", StaticFiles(directory=ROOT / "ui", html=True))
         if self.lan:
             self.hub = Hub(self)
-        self.stage = "owner" if AdminStore(self.db).administrator() is None else "ready"
+        stage = "owner" if AdminStore(self.db).administrator() is None else "ready"
+        # LocalWorker.start already waits for the singleton and checks its thread.
+        # LocalAlerts starts asynchronously and needs its own readiness check.
+        if not self.alerts.thread.is_alive():
+            raise RuntimeError("Notification service unavailable")
+        self.stage = "checkpoint"
+        self.maintenance.ready()
+        self.stage = stage
 
     def prepare(self, choice):
         try:
@@ -216,7 +227,10 @@ class Installation:
                 raise ValueError("Invalid role")
         except Exception:
             self.failure = self.stage
-            self.stage = "failed"
+            try:
+                self.close()
+            finally:
+                self.stage = "failed"
 
     def start(self, role, choice=None):
         if self.task and not self.task.done():
