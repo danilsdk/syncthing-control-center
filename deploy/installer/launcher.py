@@ -208,8 +208,10 @@ class Installation:
         if self.lan:
             self.hub = Hub(self)
         stage = "owner" if AdminStore(self.db).administrator() is None else "ready"
-        if not (self.worker.thread.is_alive() and self.alerts.thread.is_alive()):
-            raise RuntimeError("Center services unavailable")
+        # LocalWorker.start already waits for the singleton and checks its thread.
+        # LocalAlerts starts asynchronously and needs its own readiness check.
+        if not self.alerts.thread.is_alive():
+            raise RuntimeError("Notification service unavailable")
         self.stage = "checkpoint"
         self.maintenance.ready()
         self.stage = stage
