@@ -133,6 +133,33 @@ def test_invalid_ledger_never_reaches_external_directory(name):
         removal.directories({name: "0" * 64})
 
 
+def test_session_held_by_reader(tmp_path, monkeypatch):
+    path = tmp_path / "session"
+    path.write_bytes(b"own")
+    attempts = []
+    unlink = Path.unlink
+
+    def transient(target):
+        attempts.append(target)
+        if len(attempts) == 1:
+            error = PermissionError()
+            error.winerror = 32
+            raise error
+        unlink(target)
+
+    monkeypatch.setattr(Path, "unlink", transient)
+    removal.close_session(path, "own")
+    assert attempts == [path, path] and not path.exists()
+
+
+def test_never_unlink_changed_session(tmp_path):
+    path = tmp_path / "session"
+    path.write_bytes(b"another")
+    with pytest.raises(ValueError):
+        removal.close_session(path, "own")
+    assert path.read_bytes() == b"another"
+
+
 def test_cleanup_rejects_foreign_cache_file(tmp_path):
     root, ledger = removal.cache_paths(tmp_path.resolve())
     root.mkdir()

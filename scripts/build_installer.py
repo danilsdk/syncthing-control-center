@@ -149,6 +149,11 @@ def build(options, stage):
             if p.is_file()
         },
     }
+    if getattr(options, "publisher_key", None):
+        key = options.publisher_key.read_bytes()
+        if len(key) != 32 or options.sequence < 1:
+            raise ValueError("Provide raw Ed25519 public key and positive build sequence")
+        manifest["updates"] = {"publisher": key.hex(), "sequence": options.sequence}
     (package / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return package
 
@@ -157,6 +162,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("python-root", "postgres-root", "output"):
         parser.add_argument("--" + name, type=lambda s: Path(s).resolve(), required=True)
+    parser.add_argument("--publisher-key", type=Path)
+    parser.add_argument("--sequence", type=int, default=1)
     options = parser.parse_args()
     if sys.version_info[:2] != (3, 12) or sys.platform not in {"win32", "darwin"}:
         parser.error("Use native CPython 3.12 on Windows or macOS")

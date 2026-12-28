@@ -245,6 +245,25 @@ def locked(home):
         yield
 
 
+def close_session(path, url):
+    # A launcher opening the current session on Windows briefly denies deletion.
+    # Do not let a transient reader break the handoff to an update or a removal.
+    deadline = time.monotonic() + 4
+    while True:
+        try:
+            check(path)
+            if path.read_bytes() != url.encode("ascii"):
+                raise ValueError("Session changed")
+            path.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in {5, 32, 33} or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+
+
 def verify_stopped(home):
     if present(home / "session") or present(home / "database/postmaster.pid"):
         raise ValueError("Stop unconfirmed")
@@ -277,7 +296,18 @@ def execute(job):
         pending = home / PENDING
         record = dict(id=job["id"], role=job["role"], roots=list(job["builds"]))
         moved = []
+        active_record = None
         try:
+            if job["active"]:
+                # If interrupted between renames, the stable launcher must
+                # never dispatch to an already removed update directory.
+                update = home / "update.json"
+                check(update)
+                record_before = json.loads(update.read_bytes())
+                if record_before.get("active") != job["active"]:
+                    raise ValueError("Changed release")
+                atomic(update, {})
+                active_record = record_before
             for root, target, files in moves:
                 root.rename(target)
                 moved.append((root, target))
@@ -285,20 +315,14 @@ def execute(job):
                     raise ValueError("Changed during rename")
             if startup(item, payload) != job["enabled"]:
                 raise ValueError("Login item changed")
-            if job["active"]:
-                # Preserve inactive packages. A new kit must start from its own entry.
-                update = home / "update.json"
-                check(update)
-                if json.loads(update.read_bytes()).get("active") != job["active"]:
-                    raise ValueError("Changed release")
             if job["enabled"]:
                 item.unlink()
-            if job["active"]:
-                atomic(update, {})
         except BaseException:
             for original, stage in reversed(moved):
                 if not present(original):
                     stage.rename(original)
+            if active_record is not None and present(home / ("release-" + job["active"])):
+                atomic(update, active_record)
             raise
         for root, target, files in moves:
             erase(target, files)
