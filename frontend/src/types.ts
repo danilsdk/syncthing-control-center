@@ -55,6 +55,10 @@ export interface NotificationReceipt {
 
 export interface DeliveryAlert {
   id: string;
+  version_id?: string | null;
+  original_result?: DeliveryVersion["original_result"];
+  detail?: "mismatch" | "changing" | "access" | "scan" | "source_stale" | null;
+  overdue?: boolean;
   device_id: string | null;
   device_name: string | null;
   state: "delayed" | "at_risk" | "planned" | "unknown";
@@ -64,6 +68,7 @@ export interface DeliveryAlert {
 }
 
 export interface FolderAlerts {
+  desktop_enabled?: boolean | null;
   folder_id: string;
   items: DeliveryAlert[];
   journal: NotificationReceipt[];
