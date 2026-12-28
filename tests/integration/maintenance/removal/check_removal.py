@@ -1,5 +1,6 @@
 """Isolated Windows/macOS portable packages only. Never use a user's installation."""
 
+import argparse
 import hashlib
 import json
 import shutil
@@ -181,11 +182,64 @@ def service(package, baseline, work):
         )
 
 
+def updated(package, old, archive, work):
+    """Use a signed test package and a matching portable launcher."""
+    sys.path.insert(0, str(HERE.parent / "update"))
+    from check_update import stop, wait_session
+    from lab import Session
+
+    home, kit = work / "center", work / "SCC"
+    unpack(old, kit)
+    with external(old, home) as device_id:
+        owner, rows = seed(kit, home)
+        client, proc = launch(kit, home)
+        try:
+            wait_for(lambda: client.stage("ready"), proc)
+            assert snapshot(home) == rows
+            item = login_item(kit, home)
+            browser(
+                HERE.parent / "update/apply.cjs",
+                home,
+                dict(owner=owner, action="success", file=str(archive)),
+            )
+            client = wait_session(home, "updated", client.key)
+            assert snapshot(home) == rows and item.is_file()
+            proc.wait(45)
+            active = json.loads((home / "update.json").read_bytes())["active"]
+            release = home / ("release-" + active)
+            assert release.is_dir()
+            assert active == checksum(package / "manifest.json").hex()
+            browser(HERE / "uninstall.cjs", home, dict(owner=owner, role="center", interrupt=False))
+            assert not item.exists() and not release.exists() and not kit.exists()
+            assert (
+                not (home / "database/postmaster.pid").exists() and not (home / "session").exists()
+            )
+        finally:
+            if (home / "session").exists():
+                stop(Session(home / "session"), home)
+        unpack(package, kit)
+        with run(kit, home) as (restored, again):
+            wait_for(lambda: restored.stage("ready"), again)
+            restored.call("/api/auth/login", body=owner)
+            assert snapshot(home) == rows
+            assert json.loads((home / "local-source.json").read_bytes())["device"] == device_id
+            assert not (home / ".removal-runtime").exists()
+        print(
+            "Signed update, two program trees removed, same profile after reinstall OK", flush=True
+        )
+
+
 if __name__ == "__main__":
-    package, baseline = (Path(x).resolve() for x in sys.argv[1:3])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", type=Path)
+    parser.add_argument("baseline", type=Path)
+    parser.add_argument("--updated-from", type=Path, nargs=2, metavar=("OLD", "ARCHIVE"))
+    args = parser.parse_args()
     start = time.monotonic()
     for scenario in (center, service):
-        if len(sys.argv) == 3 or sys.argv[3] == scenario.__name__:
-            with temporary() as workspace:
-                scenario(package, baseline, workspace)
+        with temporary() as workspace:
+            scenario(args.package.resolve(), args.baseline.resolve(), workspace)
+    if args.updated_from:
+        with temporary() as workspace:
+            updated(args.package.resolve(), *(p.resolve() for p in args.updated_from), workspace)
     print(round(time.monotonic() - start, 2), "s", flush=True)
