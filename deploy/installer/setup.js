@@ -240,7 +240,7 @@ const phaseText = {
   declined: 'Второй компьютер отклонил запрос.',
   cancelled: 'Запрос остановлен.',
   expired: 'Время подтверждения истекло.',
-  changed: 'Настройки или папка изменились. Проверьте их и создайте новый запрос.'
+  changed: 'Папка, настройки или состав участников изменились. Прежнее подтверждение больше не действует.'
 }
 const actions = {add_device:'связать устройства', create_folder:'подключить папку', add_member:'добавить участника'}
 function peers(agents) {
@@ -323,6 +323,11 @@ function drawShare(data) {
   byId('share-info').textContent = !center && phase === 'declined' ? 'Вы отклонили запрос.' : phaseText[phase]
   const notes = []
   if (path) notes.push('Здесь — ' + path)
+  if (phase === 'changed') {
+    notes.push(center
+      ? 'Нажмите «Готово» и снова запросите обмен. Перед подтверждением проверьте обе папки и список участников.'
+      : 'Дождитесь нового запроса от центра. Проверьте участников и заново выберите папку на этом компьютере.')
+  }
   if (center && data.control_requested && (data.confirmation || phase === 'verified')) {
     notes.push(data.control_agreed ? 'Согласована проверка версий файлов на обоих компьютерах.' : 'Разрешён только обмен. Новая проверка версий не включится.')
   }

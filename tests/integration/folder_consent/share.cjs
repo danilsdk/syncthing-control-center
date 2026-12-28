@@ -8,7 +8,6 @@ const { chromium, expect } = frontend("@playwright/test");
 
 let step = "start";
 async function main() {
-  const account = JSON.parse(readFileSync(0, "utf8"));
   const browser = await chromium.launch({ channel: "chromium" });
   const errors = [];
   const click = (page, name) => page.getByRole("button", { name, exact:true }).click();
@@ -31,6 +30,18 @@ async function main() {
     return page;
   }
   try {
+    if (process.argv[2] === "--changed") {
+      step = "dismissed change";
+      const device = await open(process.argv[3]);
+      await expect(device.locator("#share-info")).toContainText("Прежнее подтверждение больше не действует");
+      await expect(device.locator("#share-notes")).toContainText("Дождитесь нового запроса");
+      await expect(device.locator("[data-share=allow]")).toBeHidden();
+      assert(await device.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.deepEqual(errors, []);
+      console.log("Changed plan and new consent guidance still visible at 390 px OK");
+      return;
+    }
+    const account = JSON.parse(readFileSync(0, "utf8"));
     const [center, device] = await Promise.all(process.argv.slice(2).map(open));
     step = "login";
     await click(center,"Войти для обмена папками");

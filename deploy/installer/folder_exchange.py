@@ -22,6 +22,8 @@ from folder_choice import endpoint, pick, registered_directory, suggested_direct
 from local_syncthing import REF
 from sqlalchemy import select
 
+FINAL_RESULTS = ("verified", "changed", "expired")
+
 
 def registration(db, state, agent_id, *, lock=False):
     agent = db.get(DeviceAgent, agent_id, with_for_update=lock)
@@ -263,12 +265,12 @@ class Sharing:
         self.lock = threading.Lock()
         self.choosing = False
         self.generation = 0
-        self.last_verified = None
+        self.last_result = None
 
     def close(self):
         with self.lock:
             self.generation += 1
-            self.last_verified = None
+            self.last_result = None
             if self.job:
                 self.job.stop("cancelled")
                 self.job = None
@@ -287,13 +289,13 @@ class Sharing:
     def poll(self, session, message):
         with self.lock:
             job = self._active()
-            previous = self.last_verified
-            if previous and previous == (
+            previous = self.last_result
+            if previous and previous[:3] == (
                 session.agent_id,
                 session.device_id,
                 message.get("operation"),
             ):
-                return dict(status="verified", operation=previous[2])
+                return dict(status=previous[3], operation=previous[2])
             if (
                 not job
                 or session.agent_id != job.offer.agent_id
@@ -389,11 +391,13 @@ class Sharing:
                 if job.live():
                     job.stop("cancelled")
                 elif not job.check_owner:
-                    if job.phase == "verified":
-                        self.last_verified = (
+                    # The owner may dismiss the result before the next device poll.
+                    if job.phase in FINAL_RESULTS:
+                        self.last_result = (
                             job.offer.agent_id,
                             job.offer.target.device_id,
                             str(job.offer.operation),
+                            job.phase,
                         )
                     self.job = None
                     return self.idle()
@@ -667,12 +671,12 @@ class Receiver:
                 if fields["declined"]:
                     self.decline_pending = False
                 return False
-            if answer.get("operation") != op or answer["status"] != "active":
-                self.close(
-                    "verified"
-                    if answer.get("operation") == op and answer["status"] == "verified"
-                    else "cancelled"
-                )
+            if answer.get("operation") != op:
+                self.close("cancelled")
+                return False
+            status = answer["status"]
+            if status != "active":
+                self.close(status if status in FINAL_RESULTS else "cancelled")
                 return False
             command = answer.get("command")
             if not command:

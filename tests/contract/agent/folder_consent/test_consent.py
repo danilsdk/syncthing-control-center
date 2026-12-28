@@ -1,8 +1,14 @@
 """No observer credential, stale snapshot or old ticket constitutes local consent."""
 
+import importlib.util
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
+from threading import Event
 from time import monotonic, sleep
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -31,6 +37,49 @@ def offer():
         mode="sendreceive",
         members=(),
     )
+
+
+@pytest.fixture
+def exchange(monkeypatch):
+    # No local picker, file grants or native profile are needed to poll a result.
+    for name in ("folder_choice", "file_control", "local_syncthing"):
+        monkeypatch.setitem(sys.modules, name, Mock())
+    path = Path(__file__).resolve().parents[4] / "deploy/installer/folder_exchange.py"
+    spec = importlib.util.spec_from_file_location("exchange", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("phase", ["changed", "expired", "verified", "cancelled"])
+def test_dismissed_result_is_bound_to_registration_device_and_operation(exchange, offer, phase):
+    center = exchange.Sharing(SimpleNamespace(source=SimpleNamespace(settings=None)))
+    session = SimpleNamespace(agent_id=offer.agent_id, device_id=offer.target.device_id)
+    owner = uuid4()
+    center.job = SimpleNamespace(
+        offer=offer,
+        owner=owner,
+        phase=phase,
+        remote=SimpleNamespace(stopped=True),
+        live=lambda: False,
+        check_owner=None,
+    )
+    fields = {"operation": str(offer.operation)}
+    center.action("cancel", fields, owner, lambda: True)
+    assert center.poll(session, {"operation": str(uuid4())}) == {"status": "idle"}
+    for wrong in (
+        SimpleNamespace(agent_id=uuid4(), device_id=session.device_id),
+        SimpleNamespace(agent_id=session.agent_id, device_id=offer.source.device_id),
+    ):
+        assert center.poll(wrong, fields) == {"status": "idle"}
+
+    device = SimpleNamespace(stop=Event(), request=lambda _, **data: center.poll(session, data))
+    receiver = exchange.Receiver(None, device)
+    receiver.consent = LocalConsent(offer, 60)
+    assert not receiver.tick()
+    assert receiver.phase == phase and not receiver.consent.live()
+    center.close()
+    assert center.poll(session, fields) == {"status": "idle"}
 
 
 @pytest.fixture

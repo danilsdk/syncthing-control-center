@@ -164,10 +164,19 @@ def check(package, work, browser):
         (right / "second.txt").write_bytes(b"replacement")
         outcome = action(center, "apply", csrf, operation=op, confirmation=token)
         assert outcome["phase"] == "changed", outcome["phase"]
+        action(center, "cancel", csrf, operation=op)
+        wait_for(lambda: state(device)["phase"] == "changed", proc)
+        assert state(device)["operation"] == op
+        action(device, "allow", operation=op, choice=state(device)["choice"], expected=409)
+        if browser:
+            subprocess.run(
+                ["node", HERE / "share.cjs", "--changed", remote / "session"],
+                timeout=60,
+                check=True,
+            )
         right.rename(remote / "unused")
         (remote / "previous").rename(right)
-        action(center, "cancel", csrf, operation=op)
-        print("Directory replacement blocked OK", flush=True)
+        print("Both panels rejected the replaced directory after dismissal OK", flush=True)
         op = start()
         token = approve(op)
         result = action(center, "apply", csrf, operation=op, confirmation=token)
