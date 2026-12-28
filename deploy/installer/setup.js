@@ -21,6 +21,7 @@ const descriptions = {
   verify: ['Проверьте код', 'Убедитесь, что на экране центра показан тот же код. Подтвердите совпадение на обоих компьютерах.'],
   paired: ['Связь с центром', 'Центр может наблюдать за Syncthing. Передача файлов через браузер отключена, пока нет разрешённого источника.'],
   device: ['Служба запущена', 'Связь с центром и время последнего обмена можно проверить на основном компьютере.'],
+  recovering: ['Восстанавливаем центр', 'Проверяем копию, пароль владельца, запуск базы и служб. Дождитесь результата.'],
   failed: ['Запуск приостановлен'],
   stopped: ['SCC завершает работу', 'Закройте вкладку. При следующем запуске ваши настройки сохранятся.'],
 }
@@ -83,7 +84,7 @@ function renderSource(stage, sync) {
   status.toggleAttribute('data-warn', Boolean(problem))
   status.textContent = problem ? reason : 'Syncthing подключён · Наблюдение'
 }
-function render({stage, actions, failure, progress, startup, syncthing, lan, link, proof, link_error, role}) {
+function render({stage, actions, recovery, operation, failure, progress, startup, syncthing, lan, link, proof, link_error, role}) {
   const [title, detail] = descriptions[stage]
   const entering = currentStage !== stage || !byId('connection').hidden
   byId('wizard').hidden = byId('footer').hidden = false
@@ -101,6 +102,17 @@ function render({stage, actions, failure, progress, startup, syncthing, lan, lin
   if (stage === 'invitation' && !lan) byId('detail').textContent = 'Для подключения нужен готовый профиль службы или полная сборка SCC.'
   if (stage === 'source' && role === 'device' && !syncthing.problem) byId('detail').textContent = 'После подтверждения центр увидит имя компьютера и состояние текущих папок. Управление и доступ к файлам останутся выключены.'
   renderSource(stage, syncthing)
+  byId('recovery').hidden = !recovery
+  if (!recovery) byId('recovery').open = false
+  const result = byId('recovery-result')
+  result.textContent = {
+    restored: 'Центр восстановлен. База, панель и службы проверены. Войдите заново.',
+    denied: 'Проверьте пароль владельца копии и права доступа к диску.',
+    space: 'Недостаточно места. Освободите место для второй базы и повторите.',
+    restore: 'Не удалось восстановить центр. Проверьте копию, версию и подключение Syncthing.',
+    interrupted: 'Не удалось завершить переключение. Проверьте доступ к диску и повторите запуск.',
+  }[operation] || ''
+  result.hidden = !result.textContent
   canShare = syncthing?.source && !syncthing.problem
   renderLan(stage, lan, link, proof, link_error)
   byId('choices').hidden = stage !== 'choose'
@@ -114,7 +126,7 @@ function render({stage, actions, failure, progress, startup, syncthing, lan, lin
     button.hidden = !actions.includes(button.dataset.action) || (stage === 'invitation' && lan && button.dataset.action === 'retry')
   })
   byId('progress').value = progress
-  const working = ['starting', 'checkpoint', 'connecting', 'database', 'migrations', 'registering', 'worker', 'api', 'agent'].includes(stage)
+  const working = ['recovering', 'starting', 'checkpoint', 'connecting', 'database', 'migrations', 'registering', 'worker', 'api', 'agent'].includes(stage)
   byId('progress').hidden = !working
   clearTimeout(timer)
   if (working || ['device', 'ready', 'paired'].includes(stage)) {
@@ -419,6 +431,55 @@ function clearCopies(message = '') {
   byId('copy-list').textContent = ''
   byId('copy-status').textContent = message
   byId('backup').hidden = true
+}
+byId('recovery').ontoggle = async () => {
+  byId('restore-password').value = ''
+  byId('restore').hidden = true
+  if (!byId('recovery').open) return
+  const info = byId('recovery-info')
+  info.textContent = 'Проверяем копии…'
+  try {
+    const response = await fetch('recovery/list', {headers: {'X-SCC-Setup': key}})
+    if (!response.ok) throw Error()
+    const {copies, postgres} = await response.json()
+    const menu = byId('restore-copy')
+    menu.replaceChildren()
+    const notes = []
+    for (const copy of copies) {
+      const label = new Date(copy.created).toLocaleString('ru-RU') +
+        (copy.kind === 'manual' ? ' · по запросу' : ' · до обновления')
+      if (copy.compatible) menu.add(new Option(label, JSON.stringify(copy)))
+      else notes.push(label + ' — повреждена или несовместима.')
+    }
+    info.textContent = [menu.length ? 'Совместимые копии для PostgreSQL ' + postgres :
+      'Нет доступных совместимых копий.', ...notes].join(' ')
+    byId('restore').hidden = !menu.length
+  } catch {
+    info.textContent = 'Не удалось получить копии. Для работающего центра войдите как владелец.'
+  }
+}
+byId('cancel-restore').onclick = () => { byId('recovery').open = false }
+byId('restore').onsubmit = async event => {
+  event.preventDefault()
+  if (busy) return
+  busy = true
+  cancelRead()
+  const {kind, sha256} = JSON.parse(byId('restore-copy').value)
+  const password = byId('restore-password').value
+  byId('recovery').open = false
+  try {
+    const response = await fetch('recovery/apply', {
+      method: 'POST', signal: AbortSignal.timeout(10000),
+      headers: {'Content-Type': 'application/json', 'X-SCC-Setup': key, 'X-CSRF-Token': csrf || ''},
+      body: JSON.stringify({kind, sha256, password, confirm: true})
+    })
+    if (!response.ok) throw Error('Запрос отклонён. Откройте список копий заново.')
+  } catch (error) {
+    warn(error)
+  } finally {
+    busy = false
+    await refresh()
+  }
 }
 async function readCopies() {
   if (currentStage !== 'ready' || !byId('maintenance').open || busy) return

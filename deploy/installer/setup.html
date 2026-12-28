@@ -50,6 +50,18 @@
       <button data-action="retry" hidden>Повторить</button>
       <button data-action="back" class="link" hidden>Выбрать другую роль</button>
     </div>
+    <p id="recovery-result" role="status" hidden></p>
+    <details id="recovery" hidden>
+      <summary>Восстановить центр из копии</summary>
+      <p>Панель временно остановится. База, правила, права и история вернутся к выбранной дате. Изменения после неё останутся в отдельном каталоге прежнего профиля. Папки обмена и настройки Syncthing не входят в копию.</p>
+      <p id="recovery-info" role="status"></p>
+      <form id="restore" hidden>
+        <label>Дата и тип копии<select id="restore-copy" required></select></label>
+        <label>Подтвердите личность владельца<input placeholder="Пароль на дату копии" id="restore-password" type="password" required autocomplete="off" maxlength="1024"></label>
+        <button>Подтвердить восстановление</button>
+        <button class="link" id="cancel-restore" type="button">Отмена</button>
+      </form>
+    </details>
     <details id="maintenance" hidden>
       <summary>Состояние центра и резервные копии</summary>
       <p id="build-info"></p>
