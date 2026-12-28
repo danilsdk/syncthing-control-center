@@ -50,6 +50,28 @@
       <button data-action="retry" hidden>Повторить</button>
       <button data-action="back" class="link" hidden>Выбрать другую роль</button>
     </div>
+    <details id="receive-center" hidden>
+      <summary>Перенести центр на этот компьютер</summary>
+      <p>Оставьте этот мастер открытым. На старом центре войдите как владелец, раскройте «Передать управление» и введите этот одноразовый код. Не сообщайте его другим людям.</p>
+      <button id="recipient">Получить код переноса</button>
+      <output id="transfer-code" hidden></output>
+      <form id="receive-form" hidden>
+        <label>Защищённый файл от старого центра<input type="file" id="transfer-file" accept=".sccmove" required></label>
+        <p>Будут приняты учётные записи, права, история и правила. Файлы, сеансы, права системы и настройки Syncthing не переносятся. Проверяйте доверие к устройствам заново. Связь со старым VPS нужно проверить отдельно.</p>
+        <button>Принять управление</button>
+      </form>
+    </details>
+    <details id="send-center" hidden>
+      <summary>Передать управление</summary>
+      <p>После подтверждения этот центр навсегда прекратит исполнение правил. Передача включает учётные записи, права, правила и историю. Файлы, сеансы, права системы и настройки Syncthing остаются здесь. Отключённый VPS остаётся привязанным.</p>
+      <form id="send-form">
+        <label>Код с нового компьютера<input id="send-code" autocomplete="off" required></label>
+        <label><input id="send-consent" type="checkbox" required> Подтверждаю остановку этого центра и передачу только на выбранный компьютер.</label>
+        <button>Остановить центр и подготовить файл</button>
+      </form>
+    </details>
+    <button id="download-center" hidden>Сохранить защищённый файл переноса</button>
+    <p id="transfer-status" role="status" hidden></p>
     <p id="recovery-result" role="status" hidden></p>
     <details id="recovery" hidden>
       <summary>Восстановить центр из копии</summary>

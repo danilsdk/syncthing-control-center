@@ -68,6 +68,11 @@ footer { justify-content: space-between; font-size: 13px; margin: 16px 3px }
 #startup-hint { margin: 6px 0 0 24px }
 #connection .overline, #wizard[data-failed] .overline { color: #ffab8d }
 
+#receive-center, #send-center { margin-top: 16px; font-size: 14px; overflow-wrap: anywhere }
+#receive-center summary, #send-center summary { font-weight: 650; cursor: pointer; margin-bottom: 12px }
+#transfer-code { display: block; font: bold 17px/1.6 monospace; margin: 10px 0; user-select: all }
+#transfer-file { width: 100%; min-width: 0; font-size: 14px }
+#send-consent { width: auto }
 #recovery { margin-top: 16px; font-size: 14px; overflow-wrap: anywhere }
 #recovery summary { cursor: pointer; font-weight: 650; padding: 8px 0 }
 #restore-copy { width: 100%; min-width: 0; padding: 9px; font: inherit; border-radius: 8px }
