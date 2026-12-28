@@ -61,6 +61,10 @@ footer { justify-content: space-between; font-size: 13px; margin: 16px 3px }
 
 #permissions, #startup-hint { display: block; font-size: 13px; line-height: 1.5; color: var(--muted) }
 #permissions { margin: 18px 0 0; border-top: 1px solid #ffffff24; padding-top: 14px }
+#uninstall { margin-top: 20px; font-size: 14px; overflow-wrap: anywhere }
+#uninstall summary { cursor: pointer; font-weight: 650; color: #ffab8d; margin-bottom: 12px }
+#uninstall p { margin-bottom: 12px }
+#removal-consent { width: auto }
 #startup-hint { margin: 6px 0 0 24px }
 #connection .overline, #wizard[data-failed] .overline { color: #ffab8d }
 

@@ -69,6 +69,7 @@ class Installation:
         self.isolated = isolated
         self.origin = origin
         self.operation = None
+        self.removal = None
         self.restart = None
         self.trial = None
         self.write = write_private
@@ -368,15 +369,31 @@ def run_profile(home, args):
             return selected, None
         with local_socket() as sock:
             origin = f"http://{LOOPBACK}:{sock.getsockname()[1]}"
+            import local_stack
+            from maintenance import digest
+            from removal import clean_cache, close_session, handoff
+
+            try:
+                clean_cache(home)
+            except (OSError, ValueError):
+                # An in-use or changed temporary kit must be left alone.
+                pass
             state = Installation(home, origin, args.isolated_profile is not None)
+            try:
+                state.entry_build = digest(getattr(local_stack, "ENTRY", ROOT) / "manifest.json")
+            except (OSError, ValueError):
+                state.entry_build = None
+            state.removal_pending = (home / "removal-pending.json").exists()
             state.trial = args.trial
             url = origin + "/setup/#" + state.token
             write_private(session, url.encode("ascii"))
             try:
                 serve(state, sock, None if args.background else url)
-                return state.restart
             finally:
-                session.unlink(missing_ok=True)
+                close_session(session, url)
+            if state.removal:
+                handoff(state)
+            return state.restart
 
 
 if __name__ == "__main__":

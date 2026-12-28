@@ -158,6 +158,20 @@
       <p>Отключение контроля сохранит файлы и синхронизацию.</p>
       <div id="controlled-folders"></div>
     </section>
+    <p id="removal-pending" role="status" hidden>Предыдущее удаление не завершилось. Закройте программы, использующие комплект, и повторите проверку в разделе удаления. Если комплект был удалён частично, откройте такую же сборку из прежней папки.</p>
+    <details id="uninstall" hidden>
+      <summary>Удалить SCC с компьютера</summary>
+      <p id="removal-role"></p>
+      <p>Остановим службы SCC, снимем его автозапуск и удалим файлы программы. На диске сохранятся профиль, ключи, база, резервные копии и ваши папки. Внешний Syncthing продолжит работать со своими настройками.</p>
+      <p>Для возврата откройте новый комплект SCC под той же учётной записью. Временные файлы удаления будут очищены при повторной установке.</p>
+      <p id="removal-status" role="status"></p>
+      <button id="review-removal">Проверить установку</button>
+      <form id="removal-form" hidden>
+        <label><input id="removal-consent" required type="checkbox"> Разрешаю остановку и удаление SCC с сохранением данных</label>
+        <button>Удалить программу</button>
+      </form>
+      <button type="button" class="link" id="keep-program">Отмена</button>
+    </details>
     <p role="alert" id="notice"></p>
     <label id="startup" hidden><input type="checkbox" id="auto" aria-describedby="startup-hint"> Запускать SCC при входе в систему</label>
     <small id="startup-hint" hidden>Система может попросить разрешение на фоновый запуск. Без него SCC можно открывать вручную.</small>

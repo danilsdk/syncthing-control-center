@@ -24,6 +24,7 @@ const descriptions = {
   updating: ['Обновляем центр', 'Проверяем запуск и службы. Мастер откроется в новой вкладке. После прерывания запустите SCC ещё раз.'],
   recovering: ['Восстанавливаем центр', 'Проверяем копию, пароль владельца, запуск базы и служб. Дождитесь результата.'],
   failed: ['Запуск приостановлен'],
+  removing: ['Удаляем SCC', 'Дождитесь проверки результата.'],
   transferring: ['Проверяем передачу управления', 'При обрыве откройте мастер ещё раз. Не создавайте другой центр.'],
   retired: ['Управление передано', 'Службы этого центра остановлены. Сохраните файл, перенесите его на компьютер, выдавший код, и подтвердите приём в его мастере. Другие компьютеры его не примут.'],
   stopped: ['SCC завершает работу', 'Закройте вкладку. При следующем запуске ваши настройки сохранятся.'],
@@ -87,7 +88,7 @@ function renderSource(stage, sync) {
   status.toggleAttribute('data-warn', Boolean(problem))
   status.textContent = problem ? reason : 'Syncthing подключён · Наблюдение'
 }
-function render({stage, actions, recovery, operation, failure, progress, startup, syncthing, lan, link, proof, link_error, role}) {
+function render({stage, actions, recovery, operation, failure, progress, startup, syncthing, lan, link, proof, link_error, role, removal_pending}) {
   const [title, detail] = descriptions[stage]
   const entering = currentStage !== stage || !byId('connection').hidden
   byId('wizard').hidden = byId('footer').hidden = false
@@ -105,6 +106,8 @@ function render({stage, actions, recovery, operation, failure, progress, startup
   if (stage === 'invitation' && !lan) byId('detail').textContent = 'Для подключения нужен готовый профиль службы или полная сборка SCC.'
   if (stage === 'source' && role === 'device' && !syncthing.problem) byId('detail').textContent = 'После подтверждения центр увидит имя компьютера и состояние текущих папок. Управление и доступ к файлам останутся выключены.'
   renderSource(stage, syncthing)
+  removalView(role, stage)
+  byId('removal-pending').hidden = !removal_pending
   transferView(stage, operation, lan)
   byId('recovery').hidden = !recovery
   if (!recovery) byId('recovery').open = false
@@ -138,6 +141,73 @@ function render({stage, actions, recovery, operation, failure, progress, startup
   if (working || ['device', 'ready', 'paired'].includes(stage)) {
     timer = setTimeout(refresh, working ? 550 : lan ? 2000 : 5000)
   }
+}
+let removalStamp, removalRole
+function resetRemoval() {
+  removalStamp = null
+  byId('removal-form').hidden = true
+  byId('removal-consent').checked = false
+  byId('review-removal').hidden = false
+  byId('removal-status').textContent = ''
+}
+function removalView(role, stage) {
+  const active = role === 'center' ? stage === 'ready' :
+    role === 'device' && ['device', 'paired', 'invitation'].includes(stage)
+  byId('uninstall').hidden = !active
+  if (role !== removalRole || !active) resetRemoval()
+  removalRole = role
+  byId('removal-role').textContent = role === 'center' ?
+    'Этот компьютер — центр. Расписания и уведомления перестанут работать. Для удаления войдите как владелец.' :
+    'Этот компьютер — служба. Центр перестанет получать сведения об этом устройстве.'
+}
+byId('keep-program').onclick = () => {
+  resetRemoval()
+  byId('uninstall').open = false
+}
+byId('uninstall').ontoggle = () => { if (!byId('uninstall').open) resetRemoval() }
+async function removeKit(apply) {
+  if (busy) return
+  busy = true
+  cancelRead()
+  const status = byId('removal-status')
+  status.textContent = apply ? 'Ещё раз проверяем файлы…' : 'Проверяем состав установки…'
+  byId('keep-program').disabled = apply
+  let leaving = false
+  try {
+    const response = await fetch('removal/' + (apply ? 'apply' : 'check'), {
+      method: 'POST', headers: {'X-SCC-Setup': key, 'X-CSRF-Token': csrf || '', 'Content-Type': 'application/json'},
+      body: JSON.stringify({role: removalRole, stamp: removalStamp, confirm: apply}),
+    })
+    if (!response.ok) throw Error([401, 403].includes(response.status) ?
+      'Войдите как владелец и повторите проверку.' :
+      'Не удалось подтвердить состав установки или автозапуск. Проверьте права, посторонние файлы и ссылки. Повторите проверку.')
+    const result = await response.json()
+    if (apply) {
+      if (!Number.isInteger(result.port) || result.port < 1024 || result.port > 65535) throw TypeError()
+      leaving = true
+      sessionStorage.removeItem('scc-setup')
+      location.replace('http://127.0.0.1:' + result.port + '/')
+    } else if (byId('uninstall').open) {
+      removalStamp = result.stamp
+      status.textContent = 'Проверено файлов программы — ' + result.files + (result.startup ?
+        '. Подтверждён автозапуск SCC.' : '. Автозапуск выключен.')
+      byId('review-removal').hidden = true
+      byId('removal-form').hidden = false
+    }
+  } catch (error) {
+    resetRemoval()
+    status.textContent = error instanceof TypeError ?
+      'Результат не получен. Откройте SCC повторно и проверьте состояние установки.' : error.message
+  } finally {
+    busy = false
+    byId('keep-program').disabled = false
+    if (!leaving) await refresh()
+  }
+}
+byId('review-removal').onclick = () => removeKit(false)
+byId('removal-form').onsubmit = event => {
+  event.preventDefault()
+  if (removalStamp && byId('removal-consent').checked) removeKit(true)
 }
 function transferView(stage, result, lan) {
   byId('send-center').hidden = !lan || stage !== 'ready'
