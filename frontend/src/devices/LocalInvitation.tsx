@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ApiProvider } from "../provider";
 import type { LocalInvitation } from "../types";
 import type { OnFailure } from "../ui";
+import { InstallerChoice } from "./InstallerChoice";
 
 type Props = { provider: ApiProvider; onFailure: OnFailure; refresh: () => void };
 type Action = "invite" | "approve" | "cancel";
@@ -91,10 +92,7 @@ export function Invitation({ provider, onFailure, refresh }: Props) {
       ) : !info ? (
         <p role="status">{busy ? "Обновляем приглашение…" : "Проверяем приглашение…"}</p>
       ) : !info.expires ? (
-        <div className="device-toolbar">
-          <h2>Компьютеры в локальной сети</h2>
-          <button type="button" className="btn primary" onClick={() => act("invite")}>Добавить компьютер</button>
-        </div>
+        <InstallerChoice invite={() => act("invite")} />
       ) : (
         <>
           <h2>{!info.proof ? "Ожидаем второй компьютер" : info.approved

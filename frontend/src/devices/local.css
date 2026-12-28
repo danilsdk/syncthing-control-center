@@ -37,3 +37,39 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.local-invite .installer-platforms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 10px;
+}
+.local-invite .installer-platforms .btn {
+  width: 100%;
+  justify-content: space-between;
+  padding: 14px;
+  background: var(--raised);
+  text-align: left;
+}
+.local-invite .installer-platforms .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.local-invite .installer-result {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  font-size: 14px;
+}
+.local-invite .installer-result .text-link {
+  color: var(--accent);
+}
+.local-invite .device-toolbar {
+  border-top: 1px solid var(--hair);
+  padding-top: 16px;
+  margin-top: 4px;
+}
+.local-invite .device-toolbar > div {
+  flex: 1 1 230px;
+}
+.local-invite h3 + p,
+.local-invite h2 + p {
+  margin-top: 6px;
+}
