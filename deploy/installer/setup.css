@@ -69,6 +69,9 @@ footer { justify-content: space-between; font-size: 13px; margin: 16px 3px }
 #restore-copy { width: 100%; min-width: 0; padding: 9px; font: inherit; border-radius: 8px }
 #restore { min-width: 0 }
 #recovery-result { color: var(--ink) }
+#updates { padding: 14px; margin-top: 16px; border-radius: 12px; box-shadow: none }
+#updates h2 { margin: 0 0 10px; font-size: 18px }
+#update-file { max-width: 100%; min-width: 0; font-size: 14px }
 #maintenance { margin-top: 20px; font-size: 14px; overflow-wrap: anywhere }
 #maintenance summary { cursor: pointer; font-weight: 650; color: var(--ink); padding: 8px 0 }
 #maintenance p { white-space: pre-line; margin: 8px 0 }
