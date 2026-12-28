@@ -65,6 +65,10 @@ def create_panel(state, stop):
         if not request.client or request.client.host != LOOPBACK:
             return Response(status_code=403)
         path = request.url.path
+        if getattr(state, "operation", None) == "transferring" and path not in {
+            "/setup/state", "/health/ready", "/setup/stop", *("/setup/" + a for a in ASSETS)
+        }:
+            return Response(status_code=409)
         if getattr(state, "operation", None) == "recovering" and path not in {
             "/setup/state", "/health/ready", "/setup/stop", *("/setup/" + a for a in ASSETS)
         }:
@@ -108,6 +112,8 @@ def create_panel(state, stop):
         state.observe()
         operation = getattr(state, "operation", None)
         stage = "recovering" if operation == "recovering" else state.stage
+        if operation == "transferring":
+            stage = "transferring"
         actions = {
             "choose": ["center", "device"],
             "owner": ["owner"],
@@ -136,6 +142,7 @@ def create_panel(state, stop):
             failure=state.failure,
             operation=operation,
             recovery=stage in {"ready", "failed"} and hasattr(state, "maintenance")
+            and operation not in {"send_failed", "receive_failed"}
             and operation != "interrupted",
             actions=[*actions, "stop"],
             startup=startup,
@@ -175,6 +182,8 @@ def create_panel(state, stop):
         return Response(status_code=202)
 
     async def recovery_access(request):
+        if getattr(state, "operation", None) in {"send_failed", "receive_failed"}:
+            raise HTTPException(409)
         if state.stage == "ready":
             return await maintenance_access(request)
         if state.stage != "failed" or state.role != "center" or not hasattr(state, "maintenance"):
@@ -207,6 +216,46 @@ def create_panel(state, stop):
                 raise HTTPException(409)
             state.restore((kind, sha, password))
             return Response(status_code=202)
+
+    @panel.post("/setup/transfer/{action}")
+    async def transfer_action(request: Request, action: str):
+        from transfer import LIMIT, begin, decode_key, export_center, import_center, receive_code
+
+        async with link_lock:
+            if not state.lan or (state.task and not state.task.done()):
+                raise HTTPException(409)
+            try:
+                if action == "code" and state.stage == "choose":
+                    return dict(code=receive_code(state))
+                if action == "send" and state.stage == "ready":
+                    service = await maintenance_access(request)
+                    payload = await request.json()
+                    if payload["retire"] is not True or service is not state.maintenance:
+                        raise ValueError
+                    key = decode_key(payload["code"])
+                    if state.stage != "ready":
+                        raise HTTPException(409)
+                    begin(state, export_center, key)
+                    return Response(status_code=202)
+                if action == "download" and state.stage == "retired":
+                    from maintenance import check
+
+                    path = state.home / "outgoing.sccmove"
+                    check(path)
+                    return FileResponse(path, filename="SCC.sccmove",
+                                        media_type="application/octet-stream")
+                if action == "receive" and state.stage == "choose":
+                    size = int(request.headers["content-length"])
+                    if not 28 < size <= LIMIT or request.headers.get("x-scc-receive") != "confirm":
+                        raise ValueError
+                    data = await request.body()
+                    if state.stage != "choose" or len(data) != size:
+                        raise HTTPException(409)
+                    begin(state, import_center, data)
+                    return Response(status_code=202)
+            except (ValueError, KeyError, TypeError, AttributeError, OSError):
+                raise HTTPException(400) from None
+            raise HTTPException(409)
 
     @panel.post("/setup/source/{choice}")
     async def select_source(choice: str):

@@ -83,7 +83,7 @@ class Installation:
         self.task = None
         self.role_file = home / "role"
         self.role = self.role_file.read_text("ascii") if self.role_file.exists() else None
-        if self.role not in (None, "center", "device"):
+        if self.role not in (None, "center", "device", "receiving", "retired"):
             raise ValueError("Invalid SCC profile")
         self.stage = "choose"
         self.failure = None
@@ -265,7 +265,10 @@ class Installation:
 
     def resume(self):
         from maintenance import present
+        from transfer import resume
 
+        if resume(self):
+            return
         if self.role == "center" and present(self.home / "recovery.json"):
             self.restore()
             return
@@ -275,7 +278,7 @@ class Installation:
 
     @asynccontextmanager
     async def lifespan(self, app):
-        if self.role:
+        if self.role or (self.home / "incoming.sccmove").exists():
             self.resume()
         try:
             yield
