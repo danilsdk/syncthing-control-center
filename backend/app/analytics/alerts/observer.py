@@ -48,15 +48,18 @@ def observe_once(state, stop: Event) -> None:
 
 
 def observe(state, stop: Event) -> None:
+    desktop = getattr(state, "desktop_alerts", None)
+    interval = state.settings.observation_interval_seconds
+    if desktop is not None:
+        interval = min(5, interval)
     while not stop.is_set():
         try:
             observe_once(state, stop)
-            desktop = getattr(state, "desktop_alerts", None)
             if desktop is not None and not stop.is_set():
                 desktop.dispatch(state, stop)
         except (DatabaseNotReady, SQLAlchemyError):
             logger.warning("Delivery alert pass deferred")
-        stop.wait(state.settings.observation_interval_seconds)
+        stop.wait(interval)
 
 
 @asynccontextmanager
