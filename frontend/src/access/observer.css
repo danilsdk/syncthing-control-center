@@ -1,0 +1,73 @@
+.observer-access > summary {
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.observer-body,
+.observer-create {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.observer-body {
+  margin-top: 1.25rem;
+  border-top: 1px solid var(--hair);
+  padding-top: 1.25rem;
+  max-width: 46rem;
+}
+
+.observer-body h3 {
+  margin: 0 0 0.75rem;
+  font-size: 1.05rem;
+}
+
+.observer-body p,
+.observer-body small {
+  margin: 0.4rem 0;
+  color: var(--mute);
+  line-height: 1.5;
+}
+
+.observer-body label {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  font-weight: 550;
+}
+
+.observer-body :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: 0.65rem 0.8rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--hair);
+  color: var(--ink);
+  background: var(--raised);
+}
+
+.observer-body .alert-items > li {
+  border-color: var(--accent);
+}
+
+.observer-body [role="status"] {
+  color: var(--ink);
+}
+
+.observer-body .btn {
+  white-space: normal;
+  height: auto;
+  min-height: 2.5rem;
+}
+
+@media (min-width: 860px) {
+  .observer-create {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .observer-create .alert-actions,
+  .observer-create small {
+    grid-column: 1 / -1;
+  }
+}

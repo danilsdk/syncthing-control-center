@@ -169,6 +169,7 @@ class Installation:
         return True
 
     def start_center(self, choice):
+        from app.api.access import local_observers, prepare_local_observers
         from app.main import create_app
         from app.registry.admin import AdminStore
         from fastapi.staticfiles import StaticFiles
@@ -185,7 +186,8 @@ class Installation:
         # Registration alone would leave the registry unable to refresh expired data.
         if self.source.settings is not None:
             settings.connections[REF] = self.source.settings
-        self.api = create_app(settings, self.db)
+        self.api = create_app(settings, self.db, routers=(local_observers,))
+        prepare_local_observers(self.api.state)
         try:
             self.source.register(self.api.state.registry)
         except Exception as exc:

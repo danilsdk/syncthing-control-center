@@ -65,13 +65,27 @@ def create_panel(state, stop):
             return Response(status_code=403)
         path = request.url.path
         if not path.startswith("/setup/"):
-            return await call_next(request)
+            response = await call_next(request)
+            if path in {"/api/auth/login", "/api/auth/me"} and response.status_code == 200:
+                response.headers["X-SCC-Local-Center"] = "1"
+            return response
         if request.method != "GET" or path[7:] not in ASSETS:
             keys = request.headers.getlist("x-scc-setup")
             if len(keys) != 1 or not hmac.compare_digest(keys[0].encode(), state.token.encode()):
                 return Response(status_code=403)
             if request.method != "GET" and request.headers.getlist("origin") != [state.origin]:
                 return Response(status_code=403)
+            token = request.cookies.get(COOKIE_NAME)
+            if token and state.stage == "ready":
+                try:
+                    current = await asyncio.to_thread(state.api.state.auth.authenticate, token)
+                except AppError as error:
+                    # Setup uses its own key even before login and after a restart.
+                    if error.status_code != 401:
+                        return Response(status_code=error.status_code)
+                else:
+                    if current.user.role == "operator":
+                        return Response(status_code=403, headers={"X-SCC-Observer": "1"})
         result = await call_next(request)
         result.headers["Cache-Control"] = "no-store"
         result.headers["Referrer-Policy"] = "no-referrer"
