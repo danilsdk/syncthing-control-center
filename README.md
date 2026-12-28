@@ -187,6 +187,12 @@ npm run dev:mock
 
 ## Для разработчиков и агентов
 
+[Две независимые очереди после #146](docs/agent-tasks.md#parallel) позволяют
+вести обслуживание центра и работу над панелью параллельно.
+[A / playerboom](docs/prompts/start-a.md) начинает с восстановления в локальном
+мастере. [B / danilsdk](docs/prompts/start-b.md) начинает с состояния центра
+в панели или с установки из Finder на Mac с Apple Silicon.
+
 Веб-интерфейс на React и TypeScript работает с FastAPI. PostgreSQL хранит настройки и историю. Один [фоновый исполнитель](deploy/compose/image/runtime.py) применяет правила и проверяет результат через [адаптер Syncthing](backend/app/syncthing_adapter/). После перезапуска он рассчитывает актуальное состояние на текущее время.
 
 | Раздел | Материалы |

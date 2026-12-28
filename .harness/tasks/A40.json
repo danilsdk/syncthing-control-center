@@ -1,0 +1,31 @@
+{
+  "id": "A40",
+  "role": "A",
+  "title": "Останавливать и удалять локальную установку SCC с сохранением данных",
+  "branch": "codex/a40-local-removal",
+  "depends_on": [],
+  "baseline": "d8dc5e49355f4ed4932b05f1b3554c72e53766e1",
+  "allow": [
+    "deploy/installer/launcher.py",
+    "deploy/installer/panel.py",
+    "deploy/installer/setup.html",
+    "deploy/installer/setup.js",
+    "deploy/installer/setup.css",
+    "deploy/installer/local_stack.py",
+    "deploy/installer/maintenance.py",
+    "deploy/installer/removal.py",
+    "deploy/installer/local_syncthing.py",
+    "tests/unit/maintenance/removal/**",
+    "tests/integration/maintenance/removal/**",
+    "docs/design/a/local-removal.md",
+    "docs/agent-log/a/A40.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a40",
+  "acceptance": [
+    "В локальном мастере показать роль, последствия, сохраняемые данные и отмену. Подтвердить право на действие. Поддержать центр и службу из базового комплекта #146 без ожидания приложения Finder.",
+    "Завершить только собственные процессы и снять только принадлежащий SCC автозапуск. Удалять только подтверждённые компоненты установки. При неизвестном владельце файла, ссылке, недоступном пути или работающем процессе остановиться без потери данных.",
+    "Сохранить базу, ключи профиля, резервные копии, папки пользователя и сторонний Syncthing с настройками. После повторной установки сверить владельца, UUID и Device ID. Отдельно показать, что осталось на диске.",
+    "В изолированной установке пройти отмену, прерывание, повтор, удаление и повторную установку. Сверить процессы, автозапуск и контрольные суммы демонстрационных данных. Подтверждать успех только после проверки результата."
+  ]
+}
