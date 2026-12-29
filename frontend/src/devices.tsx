@@ -413,7 +413,7 @@ function DeviceRow({
 }
 
 export function Devices(props: Props) {
-  if (props.provider instanceof ApiProvider && hasLocalSetup()) {
+  if (props.provider instanceof ApiProvider && (props.provider.desktop ? props.provider.hasLocalSetup() : hasLocalSetup())) {
     return (
       <LocalDevices
         {...props}

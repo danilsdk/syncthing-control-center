@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { hasLocalSetup, SetupNextStep } from "./setup/SetupNextStep";
+import { DesktopOverview, DesktopPreferences, DesktopSettings } from "./desktop/Desktop";
 import { MaintenancePanel } from "./maintenance/MaintenancePanel";
 import { ShareDialog } from "./sharing/ShareDialog";
 import { folderPath } from "./identity";
@@ -214,24 +215,20 @@ export default function App() {
         }}
       />
     );
-  if (session.user.role === "operator" && provider instanceof ApiProvider)
-    return (
-      <OperatorWorkspace
-        key={session.csrf_token}
-        user={session.user.login}
-        provider={provider}
-        onFailure={invalidate}
-        onLogout={() => setSession(null)}
-      />
-    );
   return (
-    <Workspace
-      key={session.csrf_token}
-      provider={provider}
-      session={session}
-      onFailure={invalidate}
-      onLogout={() => setSession(null)}
-    />
+    <DesktopPreferences key={session.csrf_token} provider={provider}>
+      {session.user.role === "operator" && provider instanceof ApiProvider ? (
+        <OperatorWorkspace
+          user={session.user.login}
+          provider={provider}
+          onFailure={invalidate}
+          onLogout={() => setSession(null)}
+        />
+      ) : (
+        <Workspace provider={provider} session={session}
+          onFailure={invalidate} onLogout={() => setSession(null)} />
+      )}
+    </DesktopPreferences>
   );
 }
 function Workspace({
@@ -259,7 +256,7 @@ function Workspace({
   const localSetup =
     provider instanceof ApiProvider &&
     (session.user.role ?? "administrator") === "administrator" &&
-    hasLocalSetup();
+    (provider.desktop ? provider.hasLocalSetup() : hasLocalSetup());
   const [loggingOut, setLoggingOut] = useState(false);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
@@ -422,7 +419,9 @@ function Workspace({
                   <Icon name="move"/> Поделиться папкой
                 </button>
               )}
-            {localSetup ? (
+            {localSetup && provider instanceof ApiProvider && provider.desktop ? (
+              <DesktopSettings logout={() => void logout()} busy={loggingOut} />
+            ) : localSetup ? (
               <a className="text-link" href="/setup/">Настройка центра</a>
             ) : (
               <span className="source-label">
@@ -473,6 +472,9 @@ function Workspace({
         {["overview", "folders", "rules"].includes(view) && (
           <ResourceNotice resource={rules} onRetry={reload} />
         )}
+        {localSetup && view === "overview" && !route.id && provider instanceof ApiProvider && provider.desktop &&
+          <DesktopOverview provider={provider} nodes={nodes} folders={folderItems} revision={revision}
+            onFailure={onFailure} />}
         {view === "overview" && !route.id && provider instanceof ApiProvider &&
           provider.localCenter && location.protocol === "http:" && location.hostname === "127.0.0.1" &&
           (session.user.role ?? "administrator") === "administrator" && (
@@ -481,7 +483,7 @@ function Workspace({
           )}
         {localSetup && view === "overview" && !route.id &&
           nodes.data && !nodes.error && nodes.data.length < 2 && (
-            <SetupNextStep />
+            <SetupNextStep desktop={provider instanceof ApiProvider && provider.desktop} />
           )}
         <div className="route-enter" key={route.path}>
           {checkingTarget ? (
