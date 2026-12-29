@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from app.contracts.errors import AppError
 from fastapi import HTTPException
 from starlette.datastructures import Headers
 
@@ -172,8 +173,18 @@ def test_failure_never_publishes_partial_data(lab, monkeypatch, failure):
         monkeypatch.setattr(storage.os, "fsync", fail)
     if failure == "full":
         monkeypatch.setattr(storage.shutil, "disk_usage", lambda _: SimpleNamespace(free=0))
-    with pytest.raises((OSError, ValueError, HTTPException)):
+    # open_target translates an I/O failure to storage_unavailable on POSIX.
+    errors = {
+        "cancel": ValueError,
+        "io": OSError if os.name == "nt" else AppError,
+        "conflict": HTTPException,
+        "full": HTTPException,
+        "changed_temp": (OSError, ValueError) if os.name == "nt" else ValueError,
+    }
+    with pytest.raises(errors[failure]) as caught:
         storage.publish(root, lab.target.name, b"first!", check)
+    if failure == "io" and os.name != "nt":
+        assert caught.value.code == "storage_unavailable"
     if failure == "conflict":
         assert lab.target.read_bytes() == b"other"
     else:
