@@ -199,7 +199,8 @@ def check(mounted, root):
     shutil.rmtree(initial)
     plist = center / "Library/LaunchAgents/local.scc.launcher.plist"
     expected = moved / PORTABLE / "launcher.py"
-    assert plistlib.loads(plist.read_bytes())["ProgramArguments"][4] == str(
+    original_entry = plist.read_bytes()
+    assert plistlib.loads(original_entry)["ProgramArguments"][4] == str(
         initial / PORTABLE / "launcher.py"
     )
     with socket.socket() as busy:
@@ -218,10 +219,16 @@ def check(mounted, root):
             identities,
         )
 
-    # Simulate refusal by declining a registration when an unrelated entry
-    # already owns this name. Manual launch and disable still remain separate.
+    # An interrupted XML write must not prevent Finder from launching the
+    # wizard. Do not repair or overwrite it without an explicit decision.
+    broken = original_entry[:-5]
+    with plist.open("xb") as file:
+        file.write(broken)
     with start_app(moved, center) as (app, proc, _):
         wait_for(lambda: app.stage("ready"), proc)
+        assert not json.loads(app.call())["startup"]
+        assert plist.read_bytes() == broken
+        # Refuse registration when an unrelated entry already owns this name.
         plist.write_bytes(b"other launch item")
         app.call("enable", body={}, expected=409)
         assert plist.read_bytes() == b"other launch item"

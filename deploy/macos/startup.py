@@ -3,6 +3,7 @@
 import plistlib
 import sys
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 PORTABLE = Path(__file__).resolve().with_name("Portable")
 
@@ -41,6 +42,7 @@ def relocate_login_item(file, payload, write_private):
         TypeError,
         IndexError,
         KeyError,
+        ExpatError,
         plistlib.InvalidFileException,
     ):
         # A denied or unrecognized entry must not keep the local wizard from opening.

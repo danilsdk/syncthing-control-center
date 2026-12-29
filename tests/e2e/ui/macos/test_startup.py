@@ -43,6 +43,20 @@ class RelocateLoginItem(unittest.TestCase):
         self.relocate()
         self.assertFalse(self.plist.exists())
 
+    def test_interrupted_xml_write_does_not_block_manual_launch(self):
+        broken = self.old[:-5]
+        self.plist.write_bytes(broken)
+        self.relocate()
+        self.assertEqual(self.plist.read_bytes(), broken)
+
+    def test_desktop_registration_is_not_downgraded_to_portable(self):
+        record = plistlib.loads(self.old)
+        record["ProgramArguments"].append("--desktop")
+        desktop = plistlib.dumps(record)
+        self.plist.write_bytes(desktop)
+        self.relocate()
+        self.assertEqual(self.plist.read_bytes(), desktop)
+
     def test_unrelated_entry_is_preserved(self):
         data = plistlib.loads(self.old)
         data["EnvironmentVariables"] = {"HOME": "other"}
