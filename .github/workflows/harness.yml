@@ -122,6 +122,95 @@ jobs:
       - name: Run owned native Syncthing and PostgreSQL checks
         run: .venv/bin/python scripts/check_platform.py native --pg-bin "$(brew --prefix postgresql@17)/bin"
 
+  desktop-native:
+    name: Native window (${{ matrix.engine }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2025, engine: WebView2, arch: x64}
+          - {runner: macos-26, engine: WKWebView, arch: arm64}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Only the B35 integration PR can exercise these pinned, unmerged dependencies.
+      # Main and other PRs run strictly from their own checkout.
+      - name: A42 lab runtime from PR 183
+        id: runtime
+        if: >-
+          github.head_ref == 'codex/b35-desktop-ci' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          hashFiles('deploy/installer/desktop/channel.py') == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: 2fe95cb973a2764ef82a67484adf8919d8bd7d2f
+          path: .scc-runtime
+      - name: B29 lab host from PR 187
+        id: mac
+        if: >-
+          matrix.engine == 'WKWebView' && github.head_ref == 'codex/b35-desktop-ci' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          hashFiles('deploy/macos/window/build.py') == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: a70071d1cf21383745ef70f4f633bc84d9022869
+          path: .scc-mac
+      - name: Identify available native sources
+        id: sources
+        env:
+          CORE: ${{ steps.runtime.outcome == 'success' && '.scc-runtime' || '.' }}
+          HOST: ${{ steps.mac.outcome == 'success' && '.scc-mac' || '.' }}
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          echo "core=$CORE" >> "$GITHUB_OUTPUT"
+          echo "host=$HOST" >> "$GITHUB_OUTPUT"
+          if [[ ! -f "$CORE/deploy/installer/desktop/channel.py" ]] ||
+             [[ "$ENGINE" == WKWebView && ! -f "$HOST/deploy/macos/window/build.py" ]]; then
+            echo "::warning::SKIPPED $ENGINE — desktop core or host is not in this checkout"
+            echo "SKIPPED $ENGINE — desktop core or host is not in this checkout" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "available=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        if: steps.sources.outputs.available == 'yes'
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.arch }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: steps.sources.outputs.available == 'yes'
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.arch }}
+          package-manager-cache: false
+      - name: Prepare native test dependencies
+        if: steps.sources.outputs.available == 'yes'
+        run: |
+          python -m pip install --only-binary=:all: uv==0.14.0 -r backend/requirements.txt
+          python -m pip install --only-binary=:all: --require-hashes -r deploy/installer/pairing-requirements.txt
+      - name: Build and verify the desktop application
+        if: steps.sources.outputs.available == 'yes'
+        id: lab
+        env:
+          CORE: ${{ steps.sources.outputs.core }}
+          HOST: ${{ steps.sources.outputs.host }}
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          python -I -X utf8 tests/e2e/ui/desktop/native/check_native.py \
+            --engine "$ENGINE" --runtime "$CORE" --host "$HOST"
+      - name: Confirm the native window evidence
+        if: steps.lab.outputs.window == 'passed'
+        run: echo "Native window evidence verified"
+
   validate:
     runs-on: ubuntu-24.04
     needs: [platforms, macos-native]

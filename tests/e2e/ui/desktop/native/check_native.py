@@ -1,0 +1,334 @@
+"""Build the native host and run its own isolated lab, never a browser substitute."""
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[5]
+ENGINES = {("Windows", "amd64"): "WebView2", ("Darwin", "arm64"): "WKWebView"}
+PG_VERSION = "17.11.0-beta.19"
+PG = {
+    "WebView2": (
+        "windows-x64",
+        "z1/SIyBulCYPWYsLWDkgniAYqSd2KBc48zwPOPpyu2YGYIoQ5kRCU6bEJ2q/lcsBuseAdWAn1lBg7KiI/pIg4Q==",
+    ),
+    "WKWebView": (
+        "darwin-arm64",
+        "t7SxepOERtwqrkt0lfqLWjeDdYoOvjYRuVFVke7vYJ7XSxMq1sRLRekG6zvcN/zm46XouzXkmrd/E5/RPhlAvw==",
+    ),
+}
+CORE = (
+    "Handshake, denial, owner, 10 launches and renderer replacement OK",
+    "New port, generation, same profile and account OK",
+    "Device without a database and recovery before API readiness OK",
+    "No browser request in foreground, background or repeated entry points",
+)
+WINDOWS = (
+    "window",
+    "device",
+    "invitation",
+    "window",
+    "center",
+    "recovery",
+    "window",
+    "center",
+    "managed",
+    "owner",
+    "panel",
+    "devices-active",
+    "private",
+    "theme-saved",
+    "maintenance-open",
+    "minimized",
+    *("activated",) * 10,
+    "window",
+    "login",
+    "window",
+    "renderer-exit",
+    "renderer-restored",
+    "new-port",
+    "window",
+    "reader-panel",
+    "observer-denied",
+)
+MAC = (
+    "window",
+    "device",
+    "invitation",
+    "window",
+    "center",
+    "recovery",
+    "window",
+    "center",
+    "managed",
+    "owner",
+    "panel",
+    "devices-active",
+    "reactivated",
+    "window",
+    "login",
+)
+
+
+class CheckFailed(RuntimeError):
+    """Only fixed diagnostic labels from this module are safe to print."""
+
+
+def report(line):
+    print(line, flush=True)
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with Path(path).open("a", encoding="utf-8") as out:
+            out.write(f"- {line}\n")
+
+
+def require_order(lines, expected):
+    remaining = iter(lines)
+    for label in expected:
+        if label not in remaining:
+            raise CheckFailed(f"Missing or out-of-order event: {label}")
+
+
+def check_events(engine, output):
+    events = []
+    for line in output.splitlines():
+        event = re.fullmatch(
+            r"(?:(?:device|broken|center|observer|reconnect) )?([\w-]+) \d+ms", line
+        )
+        if event:
+            if event[1].startswith("timeout") or event[1].endswith("Exception"):
+                raise CheckFailed("The native test recorded a failure")
+            events.append(event[1])
+    require_order(events, WINDOWS if engine == "WebView2" else MAC)
+
+
+def run(label, *command, timeout=600, runtime=None):
+    report(f"RUN {label}")
+    env = dict(os.environ)
+    for key in ("PYTHONOPTIMIZE", "PYTHONPATH", "GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT"):
+        env.pop(key, None)
+    if runtime:
+        env["PYTHONPATH"] = str(runtime)
+    try:
+        result = subprocess.run(
+            command,
+            env=env,
+            timeout=timeout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise CheckFailed(f"{label} failed ({type(error).__name__})") from None
+    if result.returncode:
+        raise CheckFailed(f"{label} exited with code {result.returncode}")
+    # Never print the child log. It can contain a profile path or a test session.
+    return result.stdout.decode("utf-8", errors="replace")
+
+
+def download(url, target, algorithm, expected):
+    checksum = hashlib.new(algorithm)
+    with urllib.request.urlopen(url, timeout=90) as response, target.open("xb") as out:
+        while chunk := response.read(1024 * 1024):
+            if out.tell() + len(chunk) > 160 * 1024 * 1024:
+                raise CheckFailed("Unexpected archive size")
+            checksum.update(chunk)
+            out.write(chunk)
+    if checksum.digest() != expected:
+        raise CheckFailed("Archive checksum mismatch")
+
+
+def build_kit(engine, work, source):
+    label, checksum = PG[engine]
+    archive = work / "pg.tgz"
+    report("RUN verify PostgreSQL and Syncthing archives")
+    download(
+        f"https://registry.npmjs.org/@embedded-postgres/{label}/-/{label}-{PG_VERSION}.tgz",
+        archive,
+        "sha512",
+        base64.b64decode(checksum),
+    )
+    with tarfile.open(archive, "r:gz") as pg:
+        for item in pg:
+            if item.isfile() and item.name.startswith("package/native/"):
+                pg.extract(item, work, filter="data")
+    postgres = work / "package/native"
+    if engine == "WKWebView":
+        for name in ("initdb", "postgres", "pg_ctl"):
+            (postgres / "bin" / name).chmod(0o755)
+    release = json.loads((source / "deploy/syncthing/release.json").read_bytes())
+    asset = release["assets"]["windows-amd64" if engine == "WebView2" else "macos-arm64"]
+    syncthing = work / "syncthing.zip"
+    download(asset["url"], syncthing, "sha256", bytes.fromhex(asset["sha256"]))
+    runtimes = work / "python"
+    run("portable CPython", "uv", "python", "install", "--no-bin", "-i", runtimes, "3.12.16")
+    (python,) = (p for p in runtimes.glob("cpython-3.12.16-*") if not p.is_symlink())
+    kit = work / "kit"
+    options = []
+    if engine == "WebView2":
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        # A fresh disposable publisher, never a project signing credential.
+        signing = Ed25519PrivateKey.generate()
+        (work / "lab.pub").write_bytes(signing.public_key().public_bytes_raw())
+        options = ["--publisher-key", work / "lab.pub"]
+    run(
+        "desktop core",
+        sys.executable,
+        source / "scripts/build_installer.py",
+        "--python-root",
+        python,
+        "--postgres-root",
+        postgres,
+        "--output",
+        kit,
+        *options,
+    )
+    run("offline bundle", sys.executable, source / "deploy/installer/bundle.py", kit, syncthing)
+    if engine == "WebView2":
+        private = work / "lab.key"
+        private.write_bytes(signing.private_bytes_raw())
+        try:
+            result = run(
+                "Windows default entry",
+                sys.executable,
+                source / "tests/integration/desktop/runtime/check_restart.py",
+                kit,
+                "--windows-default",
+                "--lab-key",
+                private,
+                timeout=800,
+            )
+        finally:
+            private.unlink(missing_ok=True)
+        require_order(
+            result.splitlines(),
+            (
+                "Default profile, startup registration and repeated desktop launch OK",
+                "rolled_back verified in new generation, same account, API and worker",
+                "updated verified in new generation, same account, API and worker",
+            ),
+        )
+        report("PASS Windows default entry, child-only profile, startup, rollback and update")
+    return kit
+
+
+def graphical(engine):
+    if engine == "WKWebView":
+        return os.getuid() != 0 and Path("/dev/console").stat().st_uid == os.getuid()
+    import ctypes
+
+    user = ctypes.windll.user32
+    user.OpenInputDesktop.restype = ctypes.c_void_p
+    handle = user.OpenInputDesktop(0, False, 1)
+    if not handle:
+        return False
+    user.CloseDesktop(ctypes.c_void_p(handle))
+    return True
+
+
+def compile_host(engine, work, source, sdk):
+    if engine == "WebView2":
+        build = source / "deploy/windows/build-app.ps1"
+        for name, flags in (("app", []), ("lab", ["-Lab"])):
+            run(
+                f"WebView2 {name}",
+                "pwsh.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                build,
+                "-Output",
+                work / name,
+                *flags,
+                *(["-WebViewPackage", sdk] if sdk else []),
+            )
+            if not (work / name / "SCC.exe").is_file():
+                raise CheckFailed("Missing WebView2 executable")
+    else:
+        build = source / "deploy/macos/window/build.py"
+        for name, flags in (("app", []), ("lab", ["--lab"])):
+            run(f"WKWebView {name}", sys.executable, build, "--compile-only", *flags)
+    report(f"PASS {engine} release and lab compilation")
+
+
+def exercise(engine, work, host, source, kit):
+    runtime = source / "tests/integration/desktop/runtime"
+    core = run("desktop runtime", sys.executable, runtime / "check_runtime.py", kit)
+    require_order(core.splitlines(), CORE)
+    report("PASS core: entry points, no browser, denial, recovery and new port")
+    if not graphical(engine):
+        report(f"SKIPPED {engine} window: no interactive desktop. Run on a test computer.")
+        return False
+    if engine == "WebView2":
+        script = host / "tests/integration/desktop/windows/window/check_window.py"
+        args = [work / "lab/SCC.exe", kit]
+    else:
+        app = work / "SCC-Lab.app"
+        run(
+            "WKWebView lab bundle",
+            sys.executable,
+            host / "deploy/macos/window/build.py",
+            "--kit",
+            kit,
+            "--output",
+            app,
+            "--lab",
+        )
+        script = host / "tests/e2e/ui/macos/window/check_window.py"
+        args = [app]
+    result = run(engine, sys.executable, script, *args, timeout=1000, runtime=runtime)
+    check_events(engine, result)
+    report(f"PASS {engine}: device, recovery, center, owner, panel, reactivation and login")
+    if engine == "WebView2":
+        report("PASS WebView2: theme, renderer restart, port change and observer denial")
+    else:
+        report("NOT TESTED in WKWebView: observer, renderer loss and port change")
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", choices=ENGINES.values(), required=True)
+    parser.add_argument("--kit", type=Path, help="Local full lab kit instead of a fresh CI build")
+    parser.add_argument("--runtime", type=Path, default=ROOT)
+    parser.add_argument("--host", type=Path, default=ROOT)
+    parser.add_argument("--sdk", type=Path, help="Local WebView2 SDK archive")
+    args = parser.parse_args()
+    engine = args.engine
+    if ENGINES.get((platform.system(), platform.machine().lower())) != engine or not __debug__:
+        raise CheckFailed("Unexpected host architecture or disabled assertions")
+    host, source = args.host.resolve(strict=True), args.runtime.resolve(strict=True)
+    if host != ROOT or source != ROOT:
+        report("INTEGRATION BUILD using separate source revisions, not a standalone release")
+    report("NOT TESTED automatically: system dialogs, OS permissions, keyboard, sleep and OS login")
+    with tempfile.TemporaryDirectory(prefix="scc-native-") as directory:
+        work = Path(directory).resolve()
+        compile_host(engine, work, host, args.sdk)
+        kit = args.kit.resolve(strict=True) if args.kit else build_kit(engine, work, source)
+        passed = exercise(engine, work, host, source, kit)
+        if output := os.environ.get("GITHUB_OUTPUT"):
+            with Path(output).open("a", encoding="utf-8") as stream:
+                stream.write(f"window={'passed' if passed else 'skipped'}\n")
+        elif not passed:
+            raise SystemExit(77)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        # Only exceptions with fixed text from this runner can be sent to a public job.
+        report(
+            f"FAIL {error}" if isinstance(error, CheckFailed) else f"FAIL {type(error).__name__}"
+        )
+        raise SystemExit(1) from None

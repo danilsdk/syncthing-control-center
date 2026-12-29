@@ -1,0 +1,93 @@
+"""The native jobs must prove the expected events, not just exit successfully."""
+
+import contextlib
+import importlib.util
+import io
+from pathlib import Path
+import subprocess
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location(
+    "native_checks", ROOT / "tests/e2e/ui/desktop/native/check_native.py"
+)
+native = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(native)
+
+
+def stream(events):
+    return "\n".join(f"{event} {index}ms" for index, event in enumerate(events))
+
+
+class NativeTests(unittest.TestCase):
+    def test_partial_or_wrong_engine_is_not_evidence(self):
+        for engine, expected in (("WebView2", native.WINDOWS), ("WKWebView", native.MAC)):
+            native.check_events(engine, stream(expected))
+            for output in ("", "Chromium passed", "SKIPPED", stream(expected[:-1]),
+                           stream(expected) + "\ntimeout-owner 90ms"):
+                with self.subTest(engine=engine), self.assertRaises(native.CheckFailed):
+                    native.check_events(engine, output)
+        with self.assertRaises(native.CheckFailed):
+            native.check_events("WebView2", stream(native.MAC))
+        with self.assertRaises(native.CheckFailed):
+            native.check_events("WKWebView", stream(native.WINDOWS))
+
+    def test_activation_count_and_order(self):
+        events = list(native.WINDOWS)
+        events.remove("activated")
+        with self.assertRaises(native.CheckFailed):
+            native.check_events("WebView2", stream(events))
+        with self.assertRaises(native.CheckFailed):
+            native.require_order(reversed(native.CORE), native.CORE)
+
+    def test_no_display_does_not_run_or_claim_a_window(self):
+        with (
+            patch.object(native, "run", return_value="\n".join(native.CORE)) as run,
+            patch.object(native, "graphical", return_value=False),
+            patch.object(native, "report") as report,
+        ):
+            result = native.exercise("WebView2", ROOT, ROOT, ROOT, ROOT)
+        self.assertFalse(result)
+        run.assert_called_once()
+        self.assertIn("SKIPPED WebView2", report.call_args.args[0])
+
+    def test_invalid_core_prevents_window(self):
+        with (
+            patch.object(native, "run", return_value="OK") as run,
+            patch.object(native, "graphical", return_value=True),
+            self.assertRaises(native.CheckFailed),
+        ):
+            native.exercise("WebView2", ROOT, ROOT, ROOT, ROOT)
+        run.assert_called_once()
+
+    def test_secret_and_path_do_not_reach_public_output(self):
+        secret = "demo/private-session"
+        result = subprocess.CompletedProcess(args=[], returncode=1, stdout=secret.encode())
+        output = io.StringIO()
+        with (
+            patch.object(native, "os", SimpleNamespace(environ={"PYTHONOPTIMIZE": "1"})),
+            patch.object(subprocess, "run", return_value=result) as process,
+            contextlib.redirect_stdout(output),
+            self.assertRaises(native.CheckFailed) as error,
+        ):
+            native.run("host", "sample", secret)
+        self.assertNotIn(secret, output.getvalue() + str(error.exception))
+        self.assertNotIn("PYTHONOPTIMIZE", process.call_args.kwargs["env"])
+
+    def test_native_jobs_are_additive_and_read_only(self):
+        workflow = (ROOT / ".github/workflows/harness.yml").read_text("utf-8")
+        section = workflow.split("\n  desktop-native:\n")[1].split("\n  validate:\n")[0]
+        self.assertIn("needs: [platforms, macos-native]", workflow)
+        self.assertIn("contents: read", section)
+        self.assertNotIn("write", section)
+        self.assertNotIn("secrets.", section)
+        self.assertNotIn("continue-on-error", section)
+        self.assertEqual(section.count("actions/checkout@"), section.count("persist-credentials: false"))
+        for engine in ("WebView2", "WKWebView"):
+            self.assertIn("engine: " + engine, section)
+        self.assertIn("steps.lab.outputs.window == 'passed'", section)
+        self.assertLess(section.index("Prepare native"), section.index("check_native.py"))
+        self.assertIn("SKIPPED", section)
