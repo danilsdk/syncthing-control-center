@@ -130,7 +130,7 @@ class Native:
         self.csrf = json.loads(self.call("/api/auth/login", account))["csrf_token"]
 
 
-def launch(kit, home, background=False):
+def launch(kit, home, background=False, *, windows_default=False):
     python = kit / ("python/pythonw.exe" if os.name == "nt" else "python/bin/python3.12")
     command = [
         python,
@@ -142,12 +142,20 @@ def launch(kit, home, background=False):
         home.parent,
         kit / "launcher.py",
         "--desktop",
-        "--isolated-profile",
-        home,
     ]
+    env = dict(os.environ, PATH=os.defpath)
+    if windows_default:
+        if os.name != "nt" or home.name != "SCC Local":
+            raise ValueError("Expected disposable Windows application data directory")
+        # Only the child sees these paths. Keep the Startup folder, legacy
+        # Syncthing profile and default SCC profile inside the same test root.
+        root = str(home.parent.resolve(strict=True))
+        env.update(LOCALAPPDATA=root, APPDATA=root, USERPROFILE=root, HOME=root)
+    else:
+        command.extend(["--isolated-profile", home])
     if background:
         command.append("--background")
-    return subprocess.Popen(command, cwd=home.parent, env=dict(os.environ, PATH=os.defpath))
+    return subprocess.Popen(command, cwd=home.parent, env=env)
 
 
 @contextmanager
