@@ -1,0 +1,186 @@
+{
+  "v": 1,
+  "allowed": [
+    [
+      "start",
+      "connect",
+      "trusted",
+      "choose",
+      "center",
+      "owner",
+      "panel",
+      "wizard",
+      "panel",
+      "login",
+      "panel",
+      "hide",
+      "focus",
+      "exit"
+    ],
+    [
+      "start",
+      "connect",
+      "trusted",
+      "choose",
+      "device",
+      "invitation",
+      "paired",
+      "offline",
+      "paired",
+      "exit"
+    ],
+    [
+      "start",
+      "connect",
+      "trusted",
+      "failed",
+      "recovering",
+      "connect",
+      "trusted",
+      "login",
+      "panel",
+      "transfer",
+      "retired",
+      "exit"
+    ],
+    [
+      "start",
+      "connect",
+      "incompatible",
+      "connect",
+      "lost",
+      "connect",
+      "trusted",
+      "login",
+      "panel",
+      "updating",
+      "connect",
+      "trusted",
+      "rollback",
+      "login",
+      "panel",
+      "lost",
+      "connect",
+      "trusted",
+      "login"
+    ],
+    [
+      "start",
+      "connect",
+      "trusted",
+      "device",
+      "invitation",
+      "paired",
+      "hide",
+      "focus",
+      "exit"
+    ],
+    [
+      "start",
+      "connect",
+      "trusted",
+      "login",
+      "panel",
+      "wizard",
+      "removing",
+      "result",
+      "exit"
+    ]
+  ],
+  "denied": [
+    [
+      "start",
+      "panel"
+    ],
+    [
+      "start",
+      "connect",
+      "login"
+    ],
+    [
+      "start",
+      "connect",
+      "incompatible",
+      "panel"
+    ],
+    [
+      "start",
+      "connect",
+      "trusted",
+      "device",
+      "panel"
+    ],
+    [
+      "start",
+      "connect",
+      "trusted",
+      "login",
+      "panel",
+      "lost",
+      "panel"
+    ],
+    [
+      "start",
+      "connect",
+      "trusted",
+      "login",
+      "panel",
+      "updating",
+      "panel"
+    ],
+    [
+      "start",
+      "connect",
+      "trusted",
+      "login",
+      "panel",
+      "transfer",
+      "retired",
+      "panel"
+    ],
+    [
+      "start",
+      "connect",
+      "trusted",
+      "login",
+      "panel",
+      "wizard",
+      "removing",
+      "panel"
+    ]
+  ],
+  "snapshots": [
+    {
+      "service": "ready",
+      "link": "offline",
+      "verification": "stale",
+      "checked": "2026-10-15T17:12:07Z"
+    },
+    {
+      "service": "ready",
+      "link": "online",
+      "verification": "unknown",
+      "checked": null
+    },
+    {
+      "service": "failed",
+      "link": "unknown",
+      "verification": "unknown",
+      "checked": null
+    },
+    {
+      "service": "ready",
+      "link": "online",
+      "verification": "verified",
+      "checked": "2026-10-15T17:12:07Z"
+    }
+  ],
+  "preferences": {
+    "theme": "system",
+    "folders": {
+      "f86e505b-8151-44db-b808-e9ecc339d2cb": {
+        "color": "blue"
+      }
+    }
+  }
+}
