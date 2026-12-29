@@ -158,6 +158,7 @@ type ManualRequest = {
 
 class ApiSession {
   localCenter = false;
+  desktop = false;
   user?: Session["user"];
   csrfToken: string | null = null;
   readonly resumeKeys = new Map<string, string>();
@@ -170,7 +171,15 @@ class ApiSession {
     this.manualListeners.forEach((listener) => listener());
   }
 
-  clearAuthentication() {
+  clearAuthentication(clearContext = true) {
+    if (clearContext) {
+      this.localCenter = this.desktop = false;
+      try {
+        if (sessionStorage.getItem("scc-setup") === "desktop-v1")
+          sessionStorage.removeItem("scc-setup");
+        sessionStorage.removeItem("scc-return-maintenance");
+      } catch { /* Session end always clears the in-memory state. */ }
+    }
     this.csrfToken = null;
     this.user = undefined;
     this.resumeKeys.clear();
@@ -214,8 +223,11 @@ export class ApiProvider implements Provider {
         headers,
         signal: controller.signal,
       });
-      if (path === "/api/auth/login" || path === "/api/auth/me")
-        this.session.localCenter = response.headers.get("X-SCC-Local-Center") === "1";
+      if (path === "/api/auth/login" || path === "/api/auth/me") {
+        this.session.localCenter = response.ok && response.headers.get("X-SCC-Local-Center") === "1";
+        this.session.desktop = this.session.localCenter && response.headers.get("X-SCC-Desktop") === "1" &&
+          typeof location !== "undefined" && location.protocol === "http:" && location.hostname === "127.0.0.1";
+      }
       if (expectAccepted && response.ok) {
         if (response.status === 202) return undefined as T;
         throw new ProviderError("Очередь не подтверждена.", "invalid_response");
@@ -266,7 +278,7 @@ export class ApiProvider implements Provider {
       method: "POST",
       body: JSON.stringify({ login, password }),
     });
-    this.session.clearAuthentication();
+    this.session.clearAuthentication(false);
     this.session.user = session.user;
     this.session.csrfToken = session.csrf_token;
     return session;
@@ -290,6 +302,18 @@ export class ApiProvider implements Provider {
       if (!page.items.length || offset + page.items.length >= page.total)
         return items;
     }
+  }
+  get desktop() {
+    return this.session.desktop && !!this.currentUser;
+  }
+  async desktopPreferences(signal: AbortSignal, value?: import("./identity").Settings) {
+    if (!this.desktop || !this.session.csrfToken)
+      throw new ProviderError("Войдите в приложение.", "setup_required");
+    return this.request<import("./identity").Settings>("/_desktop/preferences", {
+      method: value ? "PUT" : "GET",
+      body: value ? JSON.stringify(value) : undefined,
+      signal, mode: "same-origin", redirect: "error", cache: "no-store",
+    }, 5000);
   }
   get localCenter() {
     return this.session.localCenter;
@@ -485,6 +509,7 @@ export class ApiProvider implements Provider {
     );
   }
   private localHeaders() {
+    if (this.desktop && this.currentUser?.role !== "operator") return { "X-SCC-Setup": "desktop-v1" };
     // The setup key is scoped to the loopback wizard, never to the public API.
     const key = location.protocol === "http:" && location.hostname === "127.0.0.1"
       ? sessionStorage.getItem("scc-setup") : null;
@@ -492,6 +517,7 @@ export class ApiProvider implements Provider {
     return { "X-SCC-Setup": key };
   }
   hasLocalSetup() {
+    if (this.desktop) return this.currentUser?.role !== "operator";
     try {
       return location.protocol === "http:" && location.hostname === "127.0.0.1" &&
         !!sessionStorage.getItem("scc-setup");
@@ -521,8 +547,21 @@ export class ApiProvider implements Provider {
   }
   async changeShare(change: ShareAction) {
     const { action, ...fields } = change;
+    const headers = new Headers(this.localHeaders());
+    if (this.desktop && action === "start" && !change.folder) {
+      const account = this.currentUser;
+      const ticket = await this.request<{ v: number; action: string; purpose: string; id: string }>(
+        "/setup/share/picker", {
+          method: "POST", headers, redirect: "error", cache: "no-store", body: JSON.stringify(fields),
+        }, 5000);
+      if (!ticket || ticket.v !== 1 || ticket.action !== "pick" || ticket.purpose !== "folder" ||
+          typeof ticket.id !== "string" || !/^[a-f0-9]{32}$/.test(ticket.id) ||
+          !this.desktop || account !== this.currentUser)
+        throw new ProviderError("Повторите выбор папки в текущем окне SCC.", "invalid_response");
+      headers.set("X-SCC-Picker", ticket.id);
+    }
     return shareResponse(await this.request<unknown>("/setup/share/" + action, {
-      method: "POST", headers: this.localHeaders(), redirect: "error", cache: "no-store",
+      method: "POST", headers, redirect: "error", cache: "no-store",
       body: JSON.stringify(fields),
     }, action === "start" ? 210_000 : 60_000));
   }
