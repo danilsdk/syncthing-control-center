@@ -26,6 +26,7 @@ from sqlalchemy import text
 ROOT = Path(__file__).resolve().parent
 # Login items always point to the original, stable portable launcher.
 ENTRY = ROOT
+DESKTOP = False
 WIN = sys.platform == "win32"
 LOOPBACK = "127.0.0.1"
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -70,6 +71,8 @@ def autostart():
         directory = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup"
         file = directory / "Syncthing Control Center.cmd"
         args = f'"{ENTRY / "python/pythonw.exe"}" -I -B -S "{ENTRY / "launcher.py"}" --background'
+        if DESKTOP:
+            args += " --desktop"
         data = (
             '@echo off\r\nchcp 65001 >nul\r\nstart "" ' + args.replace("%", "%%") + "\r\n"
         ).encode()
@@ -85,6 +88,7 @@ def autostart():
                     "-S",
                     str(ENTRY / "launcher.py"),
                     "--background",
+                    *(["--desktop"] if DESKTOP else []),
                 ],
                 "RunAtLoad": True,
             }

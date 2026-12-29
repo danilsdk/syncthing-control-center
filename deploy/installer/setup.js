@@ -1,6 +1,7 @@
 'use strict'
 const byId = id => document.getElementById(id)
-const key = location.hash.slice(1) || sessionStorage.getItem('scc-setup')
+const desktop = !!document.querySelector('meta[name="scc-desktop"][content="1"]')
+const key = desktop ? 'desktop-v1' : location.hash.slice(1) || sessionStorage.getItem('scc-setup')
 history.replaceState(null, '', location.pathname)
 if (key) sessionStorage.setItem('scc-setup', key)
 const descriptions = {
@@ -47,7 +48,8 @@ async function request(action, body) {
   const response = await fetch(action, {
     method: action === 'state' ? 'GET' : 'POST',
     signal: action === 'state' ? AbortSignal.timeout(12000) : undefined,
-    headers: {'X-SCC-Setup': key || '', 'Content-Type': 'application/json'},
+    headers: {'X-SCC-Setup': key || '', 'Content-Type': 'application/json',
+      ...(desktop && action !== 'state' && csrf ? {'X-CSRF-Token': csrf} : {})},
     body: body && JSON.stringify(body),
   })
   if (!response.ok) {
@@ -186,6 +188,10 @@ async function removeKit(apply) {
       if (!Number.isInteger(result.port) || result.port < 1024 || result.port > 65535) throw TypeError()
       leaving = true
       sessionStorage.removeItem('scc-setup')
+      if (desktop) {
+        status.textContent = 'Завершаем удаление. Дождитесь подтверждения приложения.'
+        return
+      }
       location.replace('http://127.0.0.1:' + result.port + '/')
     } else if (byId('uninstall').open) {
       removalStamp = result.stamp
