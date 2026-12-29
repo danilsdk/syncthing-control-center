@@ -14,6 +14,17 @@ const statusLabels: Record<DeviceAgent["status"], string> = {
 };
 
 export function AgentSetup({ provider, onFailure }: { provider: ApiProvider; onFailure: OnFailure }) {
+  if (provider.desktop) return provider.hasLocalSetup() ? (
+    <section className="panel storage-panel">
+      <h2>Подключение компьютера</h2>
+      <p>Откройте SCC на втором компьютере в той же сети и сверьте коды.</p>
+      <a className="btn primary" href="/setup/">Открыть мастер подключения</a>
+    </section>
+  ) : null;
+  return <ServerAgentSetup provider={provider} onFailure={onFailure} />;
+}
+
+function ServerAgentSetup({ provider, onFailure }: { provider: ApiProvider; onFailure: OnFailure }) {
   const [creating, setCreating] = useState(false);
   const [invitation, setInvitation] = useState<AgentInvitation>();
   const [revision, setRevision] = useState(0);

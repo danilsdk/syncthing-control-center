@@ -92,7 +92,10 @@ export function MaintenancePanel({ provider, revision, onFailure, nodes, refresh
   const read = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (returning()) sessionStorage.removeItem(returnFlag);
+    if (returning()) {
+      sessionStorage.removeItem(returnFlag);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>("details.maintenance summary")?.focus());
+    }
     function restored(event: PageTransitionEvent) {
       if (!event.persisted) return;
       if (returning()) sessionStorage.removeItem(returnFlag);
