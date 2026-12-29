@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { hasLocalSetup, SetupNextStep } from "./setup/SetupNextStep";
+import { MaintenancePanel } from "./maintenance/MaintenancePanel";
+import { ShareDialog } from "./sharing/ShareDialog";
+import { folderPath } from "./identity";
+import { ObserverAccess } from "./access/ObserverAccess";
 import { OperatorWorkspace } from "./access/OperatorWorkspace";
 import { NotificationForm } from "./alerts/NotificationForm";
 import { Devices } from "./devices";
@@ -57,7 +62,7 @@ function Login({
             <PaperFront />
             <div className="folder-head">
               <Icon name="folder" />
-              Панель администратора
+              Панель управления
             </div>
             <div className="folder-body">
               <div className="login-wordmark">
@@ -119,7 +124,7 @@ function Login({
             <div className="login-foot">
               {mode === "mock"
                 ? "Демонстрационные данные · пароль не проверяется"
-                : "Вход администратора · Backend API"}
+                : "Войдите под своей учётной записью SCC"}
             </div>
           </section>
         </div>
@@ -244,13 +249,42 @@ function Workspace({
   const view = route.section;
   const [revision, setRevision] = useState(0);
   const [logoutError, setLogoutError] = useState("");
+  const [sharing, setSharing] = useState(false);
+  const [linked, setLinked] = useState<{ id: string; peer: string }>();
+  useEffect(() => {
+    setSharing(false);
+    setLinked(old => old && route.path === "/folders/" + old.id ? old : undefined);
+  }, [route.path]);
+  // The API omits the default administrator role in session responses.
+  const localSetup =
+    provider instanceof ApiProvider &&
+    (session.user.role ?? "administrator") === "administrator" &&
+    hasLocalSetup();
   const [loggingOut, setLoggingOut] = useState(false);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
+    const refreshVisible = () => { if (!document.hidden) reload(); };
     const timer = setInterval(reload, 30_000);
-    return () => clearInterval(timer);
+    window.addEventListener("online", reload);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", reload);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
   }, [reload]);
-  const loadNodes = useCallback(() => provider.listNodes(), [provider]);
+  const [unreachable, setUnreachable] = useState(false);
+  const loadNodes = useCallback(async (signal: AbortSignal) => {
+    try {
+      const result = await provider.listNodes();
+      if (!signal.aborted) setUnreachable(false);
+      return result;
+    } catch (error) {
+      if (!signal.aborted)
+        setUnreachable(isProviderError(error) && (error.code === "network_error" || error.status >= 500));
+      throw error;
+    }
+  }, [provider]);
   const loadRules = useCallback(() => provider.listRules(), [provider]);
   const nodes = useResource(loadNodes, revision, onFailure, true);
   const rules = useResource(loadRules, revision, onFailure, true);
@@ -381,9 +415,20 @@ function Workspace({
         <header className="title-a">
           <h1>{heading}</h1>
           <div className="right-meta">
-            <span className="source-label">
-              {mode === "mock" ? "Демонстрационные данные" : "Backend API"}
-            </span>
+            {localSetup && ["folders", "overview", "devices"].includes(view) && !route.sub &&
+              (view === "folders" || (nodes.data?.length ?? 0) > 1) && (
+                <button className="btn primary share-trigger" aria-haspopup="dialog"
+                  onClick={() => { setLinked(undefined); setSharing(true); }}>
+                  <Icon name="move"/> Поделиться папкой
+                </button>
+              )}
+            {localSetup ? (
+              <a className="text-link" href="/setup/">Настройка центра</a>
+            ) : (
+              <span className="source-label">
+                {mode === "mock" ? "Демонстрационные данные" : "Backend API"}
+              </span>
+            )}
             <button
               className="iconbtn"
               data-tip="Перечитать данные"
@@ -394,7 +439,28 @@ function Workspace({
             </button>
           </div>
         </header>
+        {sharing && localSetup && provider instanceof ApiProvider &&
+          <ShareDialog provider={provider} folders={folderItems} nodes={nodes.data ?? []}
+            current={view === "folders" ? route.id : undefined} onFailure={onFailure} refresh={reload}
+            close={() => setSharing(false)}
+            completed={(copy, peer) => {
+              setSharing(false);
+              setLinked({ id: copy.id, peer });
+              navigate(folderPath(copy));
+            }} />}
+        {linked && view === "folders" && linked.id === route.id &&
+          <div className="share-result" role="status">
+            <Icon name="check" />
+            <span>При настройке связь с «{linked.peer}» подтверждена. Доставку файлов проверьте отдельно.</span>
+            <button className="iconbtn" aria-label="Скрыть результат проверки" onClick={() => setLinked(undefined)}>
+              <Icon name="close" />
+            </button>
+          </div>}
         {logoutError && <ErrorNotice message={logoutError} />}
+        {unreachable && <p className="notice notice-error" role="status">
+          Нет связи с центром. Пока центр остановлен, управление по расписанию прерывается.
+          После подключения панель обновится автоматически.
+        </p>}
         <ResourceNotice resource={nodes} onRetry={reload} />
         {view !== "analytics" && (
           <>
@@ -407,6 +473,16 @@ function Workspace({
         {["overview", "folders", "rules"].includes(view) && (
           <ResourceNotice resource={rules} onRetry={reload} />
         )}
+        {view === "overview" && !route.id && provider instanceof ApiProvider &&
+          provider.localCenter && location.protocol === "http:" && location.hostname === "127.0.0.1" &&
+          (session.user.role ?? "administrator") === "administrator" && (
+            <MaintenancePanel provider={provider} revision={revision} onFailure={onFailure}
+              nodes={nodes} refresh={reload} />
+          )}
+        {localSetup && view === "overview" && !route.id &&
+          nodes.data && !nodes.error && nodes.data.length < 2 && (
+            <SetupNextStep />
+          )}
         <div className="route-enter" key={route.path}>
           {checkingTarget ? (
             <StateCard title="Проверяем папку…" loading />
@@ -499,6 +575,15 @@ function WorkspaceScreen({
             f={folder}
             n={data.nodes.find((n) => n.id === folder.node_id)}
           />
+          {data.provider instanceof ApiProvider && data.provider.localCenter && (
+            <ObserverAccess
+              key={folder.id}
+              folder={folder}
+              device={data.nodes.find((n) => n.id === folder.node_id)?.display_name}
+              provider={data.provider}
+              onFailure={data.onFailure}
+            />
+          )}
           {data.provider instanceof ApiProvider && folder.present && (
             <NotificationForm
               key={folder.id}

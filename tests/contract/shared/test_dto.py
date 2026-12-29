@@ -13,6 +13,7 @@ from app.agents.files_protocol import (
     TransferTicket,
     UploadRequest,
 )
+from app.agents.inventory_protocol import InventoryState, InventoryView
 from app.agents.protocol import (
     AgentFolderObservation,
     AgentFolderPolicy,
@@ -27,6 +28,7 @@ from app.agents.schemas import (
     AgentStatus,
     AgentStatusPage,
 )
+from app.analytics.alerts.service import Alert, FolderAlerts
 from app.api.files import FileChunk, GatewayCatalog, GatewayFile, UploadProgress
 from app.contracts import WIRE_TYPES
 from app.contracts.dto import (
@@ -37,8 +39,12 @@ from app.contracts.dto import (
     DeliveryContentCheck,
     DeliveryDevice,
     DeliveryHistory,
+    DeliveryOriginalResult,
     DeliveryPolicy,
+    DeliveryRevision,
+    DeliverySummary,
     DeliveryVersionView,
+    DirectControlRule,
     DisableRuleAndPause,
     FolderParticipant,
     FolderPermissions,
@@ -86,6 +92,8 @@ TYPES = {
         AgentStatusPage,
         AccessAuditEntry,
         AccessAuditPage,
+        Alert,
+        FolderAlerts,
         FolderPermissions,
         NotificationReceipt,
         NotificationSettings,
@@ -99,13 +107,19 @@ TYPES = {
         DeliveryContentCheck,
         DeliveryDevice,
         DirectMember,
+        InventoryState,
+        InventoryView,
         StorageChange,
         StorageView,
         TransferTicket,
         UploadRequest,
         DeliveryHistory,
+        DeliveryOriginalResult,
         DeliveryPolicy,
+        DeliveryRevision,
+        DeliverySummary,
         DeliveryVersionView,
+        DirectControlRule,
         FileChunk,
         GatewayCatalog,
         GatewayFile,
@@ -222,7 +236,11 @@ def test_access_and_notification_operations_match_the_protected_contract():
         for path, methods in paths.items()
         if path.startswith(("/api/access/", "/api/notifications/"))
     }
-    assert scoped
+    alerts = scoped["/api/notifications/{folder_id}/alerts"]
+    assert set(alerts) == {"get"}
+    assert alerts["get"]["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/FolderAlerts"
+    }
     for path, methods in scoped.items():
         assert methods == SPEC["paths"][path]
         for verb, operation in methods.items():

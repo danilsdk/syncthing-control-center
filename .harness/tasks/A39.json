@@ -1,0 +1,34 @@
+{
+  "id": "A39",
+  "role": "A",
+  "title": "Переносить центр с передачей управления без параллельного исполнения",
+  "branch": "codex/a39-center-transfer",
+  "depends_on": [
+    "A37"
+  ],
+  "baseline": "d8dc5e49355f4ed4932b05f1b3554c72e53766e1",
+  "allow": [
+    "deploy/installer/launcher.py",
+    "deploy/installer/panel.py",
+    "deploy/installer/setup.html",
+    "deploy/installer/setup.js",
+    "deploy/installer/setup.css",
+    "deploy/installer/local_stack.py",
+    "deploy/installer/maintenance.py",
+    "deploy/installer/transfer.py",
+    "deploy/installer/local_syncthing.py",
+    "deploy/installer/lan_center.py",
+    "tests/unit/maintenance/transfer/**",
+    "tests/integration/maintenance/transfer/**",
+    "docs/design/a/center-transfer.md",
+    "docs/agent-log/a/A39.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a39",
+  "acceptance": [
+    "Из локального мастера подготовить защищённый перенос и принять его в чистом профиле. До подтверждения показать состав и исключения. Не переносить пользовательские файлы, сеансы, права ОС или конфигурацию внешнего Syncthing как часть базы.",
+    "Подтвердить остановку исполнения на прежнем центре до активации нового. Исключить повторное применение передачи и одновременную работу двух исполнителей, в том числе после сбоя или перезагрузки старого профиля. При неопределённом состоянии блокировать активацию и объяснять восстановление.",
+    "Сохранить UUID, правила, права и историю. Отдельно запросить повторное доверие там, где оно необходимо. Недоступный прежний VPS не считать отсоединённым. Не расширять доступ к папкам.",
+    "Пройти через мастер между изолированными профилями на одном хосте с реальными БД, включая повреждение, прерывание и повтор. Подтвердить результат наблюдением. Физическую пару оставить для #87."
+  ]
+}

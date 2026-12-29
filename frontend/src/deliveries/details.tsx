@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { DeadlineHistory, DeadlineTime, evidenceLabels } from "./deadlines";
+import { localTime, zone } from "./localTime";
 import type { ApiProvider } from "../provider";
 import type { DeliveryPolicy, DeliveryRecipient, DeliveryVersion } from "../types";
 import { Badge, formatTime, type OnFailure } from "../ui";
@@ -11,15 +13,11 @@ const stateLabels: Record<DeliveryRecipient["state"], string> = {
   stale: "Нет свежего наблюдения",
 };
 
-const evidenceLabels: Record<DeliveryPolicy["required_evidence"], string> = {
-  syncthing: "Наблюдение Syncthing",
-  device_bytes: "Сверка байтов на устройстве",
-};
-
 type Props = {
   version: DeliveryVersion;
   sourceId?: string;
   direct?: boolean;
+  currentCopies?: Set<string>;
   deviceNames: Map<string, string>;
   configuredPeers?: string[];
   folderId: string;
@@ -31,7 +29,7 @@ type Props = {
 
 export function hasCurrentContentCheck(version: DeliveryVersion, recipient: DeliveryRecipient) {
   const check = recipient.content_check;
-  return !!check?.current && check.result === "match" && !version.ended_at &&
+  return check?.current === true && check.result === "match" && !version.ended_at &&
     recipient.state !== "offline" && recipient.state !== "stale";
 }
 
@@ -51,7 +49,7 @@ export function DeliveryDetails(props: Props) {
       <ul className="delivery-observations">
         {devices.map((recipient) => {
           const check = recipient.content_check;
-          const current = hasCurrentContentCheck(version, recipient);
+          const current = props.currentCopies?.has(recipient.device_id) ?? hasCurrentContentCheck(version, recipient);
           const indexCurrent = !version.ended_at && recipient.state === "available";
           const observedBySyncthing = recipient.evidence === "syncthing" && recipient.confirmed_at;
           return <li key={recipient.device_id}>
@@ -90,15 +88,15 @@ export function DeliveryDetails(props: Props) {
           <dd>{version.source === "web" ? "Из панели" : "С устройства"} · {formatTime(version.discovered_at, "medium")}</dd>
         </div>
         <div>
-          <dt>Срок</dt>
-          <dd>{version.deadline_at ? formatTime(version.deadline_at, "medium") : "Не задан"}</dd>
+          <dt>Текущий срок</dt>
+          <dd>{version.deadline_at ? <DeadlineTime iso={version.deadline_at} /> : "Не задан"}</dd>
         </div>
         <div>
           <dt>Требуемая проверка</dt>
           <dd>{evidenceLabels[version.required_evidence]}</dd>
         </div>
       </dl>
-      {version.deadline_missed && <p className="delivery-warning" role="status">Срок пропущен.</p>}
+      <DeadlineHistory version={version} names={deviceNames} user={props.provider.currentUser} />
       {!version.evidence_supported && <p className="delivery-warning">Требуемая проверка пока недоступна.</p>}
       {version.ended_at && <p>Архивная версия · последние наблюдения до {formatTime(version.ended_at)}</p>}
       {version.previous_id && (
@@ -229,6 +227,13 @@ function DeliveryPolicyForm({
         <input type="datetime-local" step="1" value={deadline} disabled={saving}
           onChange={(event) => setDeadline(event.target.value)} />
       </label>
+      {direct && <div className="storage-actions">
+        <button type="button" className="btn" disabled={saving}
+          onClick={() => setDeadline(new Date(Date.now() + 3600000).toISOString().slice(0, 19))}>Через час</button>
+        <button type="button" className="btn" disabled={saving}
+          onClick={() => setDeadline(new Date(Date.now() + 86400000).toISOString().slice(0, 19))}>Через сутки</button>
+        <span>{zone} · {deadline ? localTime(deadline + "Z") : "Без срока"}</span>
+      </div>}
       <label>
         Вид подтверждения
         <select value={evidence} disabled={saving}

@@ -227,6 +227,7 @@ def scenario(api, db, work, environment, install_service):
     poll()
     assert get(path)["observation_fresh"]
     assert len(get(path)["observation"]["folders"]) == 1
+    assert len(get(path)["observation"]["source_session_id"]) == 64
     queue(True, folder=bench.FOLDERS[1], expected=409)
     pause = queue(True)
     with background_agent(home, environment) if install_service else nullcontext():

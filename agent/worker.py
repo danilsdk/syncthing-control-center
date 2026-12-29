@@ -23,6 +23,7 @@ class Worker:
         adapter: HttpSyncthingAdapter,
         *,
         files=None,
+        pause_guard: Callable[[str, str | None], bool] | None = None,
         ticks: Callable[[], float] = monotonic,
         wall_time: Callable[[], float] = time,
     ):
@@ -30,6 +31,7 @@ class Worker:
         self.center = center
         self.adapter = adapter
         self.files = files
+        self.pause_guard = pause_guard
         self.ticks = ticks
         self.wall_time = wall_time
         self.pending_receipt: tuple[UUID, wire.AgentReceipt] | None = None
@@ -74,7 +76,9 @@ class Worker:
                 raise AdapterError("identity_mismatch")
             if before.source_session_id != after.source_session_id:
                 raise AdapterError("session_changed")
-            observation = wire.AgentObservation(folders=folders)
+            observation = wire.AgentObservation(
+                folders=folders, source_session_id=after.source_session_id
+            )
         except AdapterError as error:
             failure = error.code.value
         except ValidationError:
@@ -86,7 +90,9 @@ class Worker:
             error=failure,
         )
 
-    def _perform(self, command: wire.AgentCommand) -> wire.AgentReceipt:
+    def _perform(
+        self, command: wire.AgentCommand, expected_session: str | None = None
+    ) -> wire.AgentReceipt:
         identity = wire.AgentIdentity(device_id=self.profile.device_id)
         monotonic_start, wall_start = self.ticks(), self.wall_time()
         lease = self.center.start(command.command_id, identity)
@@ -95,7 +101,9 @@ class Worker:
             # Some monotonic clocks stop while the device is asleep. Check elapsed wall
             # time as well, without depending on the device clock agreeing with SCC.
             elapsed = max(self.ticks() - monotonic_start, self.wall_time() - wall_start)
-            return elapsed < lease.valid_seconds
+            return elapsed < lease.valid_seconds and (
+                self.pause_guard is None or self.pause_guard(command.folder_id, None)
+            )
 
         def verify(epoch: str) -> bool:
             observed = self.adapter.read_folder(command.folder_id)
@@ -116,6 +124,12 @@ class Worker:
                 system = self.adapter.read_system()
                 if system.device_id != identity.device_id:
                     raise AdapterError("identity_mismatch")
+                if expected_session is not None and system.source_session_id != expected_session:
+                    raise AdapterError("session_changed")
+                if self.pause_guard and not self.pause_guard(
+                    command.folder_id, system.source_session_id
+                ):
+                    raise AdapterError("write_not_allowed")
                 before = self.adapter.read_folder(command.folder_id)
                 if before.paused == command.paused:
                     if can_write() and verify(system.source_session_id):
@@ -136,7 +150,10 @@ class Worker:
         except AdapterError:
             status = "unknown" if may_have_sent else "rejected"
         return wire.AgentReceipt(
-            device_id=identity.device_id, status=status, observed_paused=observed_paused
+            device_id=identity.device_id,
+            status=status,
+            observed_paused=observed_paused,
+            source_session_id=system.source_session_id if observed_paused is not None else None,
         )
 
     def _send_receipt(self):
@@ -174,7 +191,7 @@ class Worker:
             )
         ):
             try:
-                receipt = self._perform(offer.command)
+                receipt = self._perform(offer.command, heartbeat.observation.source_session_id)
             except CenterError as error:
                 if error.status != 409:
                     raise
@@ -183,4 +200,11 @@ class Worker:
                 self._send_receipt()
         if file_permissions and heartbeat.observation is not None:
             self.files.poll()
+        if self.files and self.files.config.track:
+            allowed = (
+                {row.folder_id for row in heartbeat.observation.folders if row.can_verify_files}
+                if heartbeat.observation
+                else set()
+            )
+            self.files.scans.poll(self.files, allowed, self.adapter)
         return heartbeat.error or "ok"

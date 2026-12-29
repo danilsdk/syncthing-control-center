@@ -172,7 +172,7 @@ def connection(node):
     }
 
 
-def devices(api, headers, origins, keys, nodes, roots, stack):
+def devices(api, headers, origins, keys, nodes, roots, stack, *, track=False):
     result = []
     for node, root, endpoint in zip(nodes, roots, origins, strict=True):
         config = connection(node)
@@ -207,7 +207,10 @@ def devices(api, headers, origins, keys, nodes, roots, stack):
             profile,
             LocalFiles(
                 roots={SHARED: root},
-                browser={
+                track=(SHARED,) if track else (),
+                browser=None
+                if endpoint is None
+                else {
                     "origin": endpoint,
                     "certificate": keys[0],
                     "private_key": keys[1],

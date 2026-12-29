@@ -20,11 +20,43 @@ const states: Record<DeliveryAlert["state"], string> = {
   planned: "Плановая пауза",
   unknown: "Неопределённое состояние",
 };
+const actions: Record<DeliveryAlert["reason"], string> = {
+  offline: "Включите устройство получателя и проверьте сеть.",
+  source_offline: "Включите компьютер с исходной версией файла.",
+  paused: "Проверьте паузу в карточке папки.",
+  scheduled_pause: "Дождитесь следующего окна обмена по расписанию.",
+  waiting: "Оставьте оба компьютера включёнными до завершения сверки.",
+  unknown: "Проверьте связь со службой и дождитесь свежих данных.",
+  evidence_unavailable:
+    "Проверьте разрешение на контроль версий на устройстве.",
+};
+const details: Record<
+  NonNullable<DeliveryAlert["detail"]>,
+  [string, string]
+> = {
+  mismatch: [
+    "Байты копий не совпали",
+    "Сравните версии на устройствах. Сохраните обе до выяснения причины.",
+  ],
+  changing: [
+    "Файл ещё меняется",
+    "Завершите запись и дождитесь повторного обхода папки.",
+  ],
+  access: [
+    "Нет доступа к проверке версии",
+    "Проверьте разрешение на устройстве.",
+  ],
+  scan: ["Нет свежего обхода папки", "Проверьте доступ службы к папке."],
+  source_stale: [
+    "Нет свежих данных источника",
+    "Проверьте службу на исходном компьютере.",
+  ],
+};
 export const receiptStates: Record<NotificationReceipt["state"], string> = {
   pending: "В очереди",
   sent: "Принято каналом",
   cancelled: "Отменено",
-  failed: "Сбой доставки",
+  failed: "Отправка не подтверждена",
 };
 
 function duration(seconds: number | null) {
@@ -38,20 +70,25 @@ function duration(seconds: number | null) {
 
 export function DeliveryAlerts({
   folder,
+  scoped = false,
   provider,
   revision,
   onFailure,
   onRefresh,
 }: {
   folder: { id: string; label: string };
+  scoped?: boolean;
   provider: ApiProvider;
   revision: number;
   onFailure: OnFailure;
   onRefresh: () => void;
 }) {
   const load = useCallback(
-    (signal: AbortSignal) => provider.folderAlerts(folder.id, signal),
-    [folder.id, provider],
+    (signal: AbortSignal) =>
+      scoped
+        ? provider.notificationAlerts(folder.id, signal)
+        : provider.folderAlerts(folder.id, signal),
+    [folder.id, provider, scoped],
   );
   const resource = useResource(load, revision, onFailure, true);
   const items = resource.data?.items ?? [];
@@ -59,11 +96,11 @@ export function DeliveryAlerts({
   return (
     <details
       className="alert-folder"
-      open={!!(items.length || journal.length) || undefined}
+      open={scoped || !!(items.length || journal.length) || undefined}
     >
       <summary>
-        {folder.label}{" "}
-        <span>{items.length ? `${items.length} · наблюдения` : ""}</span>
+        {scoped ? "Задержки доставки" : folder.label}{" "}
+        {items.length > 0 && <span>Наблюдений · {items.length}</span>}
       </summary>
       <ResourceNotice resource={resource} onRetry={onRefresh} />
       {resource.data && !items.length && (
@@ -73,15 +110,34 @@ export function DeliveryAlerts({
         <ul className="alert-items">
           {items.map((item) => (
             <li key={item.id}>
-              <strong>{states[item.state]}</strong>
-              <p>{reasons[item.reason]}</p>
+              <strong>
+                {item.overdue ? "Срок пропущен" : states[item.state]}
+              </strong>
+              <p>
+                {(item.detail && details[item.detail]?.[0]) ||
+                  reasons[item.reason]}
+              </p>
+              {!scoped && (
+                <p className="alert-action">
+                  {(item.detail && details[item.detail]?.[1]) ||
+                    actions[item.reason]}
+                </p>
+              )}
+              {item.original_result?.status === "missed" && (
+                <p>
+                  Первоначальный срок пропущен ·{" "}
+                  {formatTime(item.original_result.deadline_at)} UTC
+                </p>
+              )}
               <dl className="alert-fields">
-                <div>
-                  <dt>Устройство</dt>
-                  <dd>
-                    {item.device_name ?? item.device_id ?? "Не определено"}
-                  </dd>
-                </div>
+                {!scoped && (
+                  <div>
+                    <dt>Устройство</dt>
+                    <dd>
+                      {item.device_name ?? item.device_id ?? "Не определено"}
+                    </dd>
+                  </div>
+                )}
                 <div>
                   <dt>С обнаружения версии</dt>
                   <dd>{duration(item.elapsed_seconds)}</dd>
@@ -95,19 +151,32 @@ export function DeliveryAlerts({
                   </dd>
                 </div>
               </dl>
+              {!scoped && item.version_id && (
+                <PageLink
+                  className="text-link"
+                  to={`/files/${encodeURIComponent(folder.id)}?version=${encodeURIComponent(item.version_id)}`}
+                >
+                  Проверить копии этой версии →
+                </PageLink>
+              )}
             </li>
           ))}
         </ul>
       )}
-      <PageLink
-        className="text-link"
-        to={`/folders/${encodeURIComponent(folder.id)}`}
-      >
-        Состояние папки и уведомления →
-      </PageLink>
-      {journal.length > 0 && (
-        <details className="alert-journal">
+      {!scoped && (
+        <PageLink
+          className="text-link"
+          to={`/folders/${encodeURIComponent(folder.id)}`}
+        >
+          Состояние папки и уведомления →
+        </PageLink>
+      )}
+      {resource.data && (scoped || journal.length > 0) && (
+        <details className="alert-journal" open={scoped || undefined}>
           <summary>Журнал уведомлений</summary>
+          {!journal.length && (
+            <p>Пока нет записей о задержках и восстановлении.</p>
+          )}
           <ul className="alert-items">
             {journal.map((entry) => (
               <li key={entry.id}>
@@ -116,7 +185,9 @@ export function DeliveryAlerts({
                   : "Обнаружена задержка"}
                 <p>
                   {formatTime(entry.created_at)} UTC ·{" "}
-                  {receiptStates[entry.state]}
+                  {entry.state === "pending" && resource.data?.desktop_enabled === false
+                    ? "Только в журнале"
+                    : receiptStates[entry.state]}
                 </p>
               </li>
             ))}

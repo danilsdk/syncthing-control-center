@@ -28,6 +28,7 @@ from app.contracts.interfaces import Clock
 from app.contracts.locks import AdvisoryLocks
 from app.contracts.types import ExecutionStatus, UtcDateTime
 from app.models import AppUser, CommandExecution, Folder, ManagedNode, SyncRule
+from app.reconciliation.agent_route import endpoint
 from app.reconciliation.service import execution_to_dto
 
 router = APIRouter(prefix="/executions", tags=["executions"])
@@ -159,7 +160,8 @@ def _queue_manual(
             if not node.enabled:
                 raise AppError(409, "node_disabled", "The node is disabled")
             connection = settings.connections.get(node.connection_ref)
-            if connection is None or not connection.allow_commands:
+            agent = endpoint(session, node, folder, clock) if node.connection_ref is None else None
+            if not agent and (connection is None or not connection.allow_commands):
                 raise AppError(403, "commands_disabled", "Commands are disabled for this node")
             pending = session.scalar(
                 select(CommandExecution.id).where(
@@ -172,6 +174,8 @@ def _queue_manual(
             now = clock.now_utc()
             _advance_manual_rule(session, data, now)
             row = CommandExecution.pending_manual(data, node_id=node.id, user_id=admin.id, now=now)
+            if agent:
+                row.source_session_id = agent.observation["source_session_id"]
             if legacy:
                 row.manual_mode = None
             session.add(row)

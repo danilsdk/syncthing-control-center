@@ -30,7 +30,8 @@ import {
   type Appearance,
 } from "./identity";
 import { Icon } from "./icons";
-import { ApiProvider } from "./provider";
+import { ApiProvider, canPauseFolder } from "./provider";
+import { NextWindows } from "./planner";
 import { FolderStorage } from "./storage/FolderStorage";
 import { desired, dayNames } from "./overview";
 import { FolderMap, copyHistory } from "./topology";
@@ -336,6 +337,71 @@ export function FolderAppearance({ f }: { f: Folder }) {
     </>
   );
 }
+function PauseConsent({ provider, folder, agent, permitted, refresh, revision }: {
+  provider: ApiProvider; folder: string; agent: string; permitted: boolean;
+  refresh: () => void; revision: number;
+}) {
+  const [permission, setPermission] = useState<Awaited<ReturnType<ApiProvider["pausePermission"]>>>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const state = permission?.status;
+  const waiting = state === "waiting" || state === "confirming";
+  const granted = state === "granted";
+  useEffect(() => {
+    if (busy) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        const status = await provider.pausePermission("status", folder, agent, undefined, controller.signal);
+        if (controller.signal.aborted) return;
+        setPermission(status);
+        setFailed(false);
+        if ((status.status === "granted") !== permitted && status.status !== state) refresh();
+        if (status.status === "waiting" || status.status === "confirming")
+          timer = setTimeout(read, 2500);
+      } catch {
+        if (!controller.signal.aborted && waiting) {
+          setFailed(true);
+          timer = setTimeout(read, 5000);
+        }
+      }
+    }
+    void read();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [provider, folder, agent, busy, revision, state, waiting, permitted, refresh]);
+  if (!permission || !state) return null;
+  async function change() {
+    setBusy(true);
+    try {
+      const updated = await provider.pausePermission(waiting || granted ? "stop" : "request",
+        folder, agent, permission?.operation ?? undefined);
+      setPermission(updated);
+      setFailed(false);
+      refresh();
+    } catch { setFailed(true); }
+    finally { setBusy(false); }
+  }
+  return (
+    <div>
+      <p className="hint" role="status">
+        {failed ? "Проверьте связь с устройством и повторите запрос." :
+          state === "waiting" ? "Откройте SCC на втором компьютере и разрешите управление паузой в течение пяти минут." :
+          state === "confirming" ? "Ожидаем подтверждение от службы устройства." :
+          granted ? "При отзыве состояние папки не изменится. Если обмен приостановлен, сначала возобновите его." :
+          state === "declined" ? "Устройство отклонило запрос. Наблюдение сохранено." :
+          state === "expired" ? "Время запроса истекло. Можно запросить разрешение снова." :
+          state === "revoked" ? "Право на паузу отозвано. Наблюдение сохранено." :
+          "Для расписаний требуется согласие на втором компьютере. Пауза затронет все связи этой папки."}
+      </p>
+      <button type="button" className="btn" disabled={busy} onClick={() => void change()}>
+        {state === "waiting" ? "Отменить запрос" : granted || state === "confirming"
+          ? "Отозвать право на паузу" : "Запросить управление паузой"}
+      </button>
+    </div>
+  );
+}
+
 export function FolderDetail({
   f,
   fileFolderId,
@@ -383,13 +449,14 @@ export function FolderDetail({
       }
     : f;
   const fresh = isFresh(observed, n);
+  const permitted = canPauseFolder(f, n);
   const canControl =
-    ready && !!rules && fresh && n?.allow_commands === true &&
-    !topology.loading && isFresh(f, n) && anchor?.present === true;
+    ready && !!rules && fresh && permitted && isFresh(f, n) &&
+    (n?.via_agent || (!topology.loading && anchor?.present === true));
   const canResume =
       canControl &&
-      anchor?.actual_paused === true &&
-      anchor.allowed_actions?.includes("resume") &&
+      observed.actual_paused === true &&
+      (n?.via_agent || anchor?.allowed_actions?.includes("resume")) &&
       !r &&
       !f.active_rule_id &&
       f.actual_paused === true;
@@ -421,7 +488,7 @@ export function FolderDetail({
       live = false;
       clearTimeout(timer);
     };
-  }, [attempt, provider, onFailure, onRefresh, poll, node_id, id]);
+  }, [attempt, provider, onFailure, onRefresh, poll, node_id, id, revision]);
   async function runManual(
     action: () => Promise<Execution> | Promise<Rule>,
     retrying = false,
@@ -542,6 +609,14 @@ export function FolderDetail({
               </div>
             ))}
           </dl>
+          {n?.via_agent && permitted && (
+            <p className="hint">Команду выполнит локальная служба. Пауза затрагивает всю папку на этом компьютере.</p>
+          )}
+          {n?.via_agent && f.agent_access?.agent_id && provider instanceof ApiProvider &&
+            provider.hasLocalSetup() && (
+              <PauseConsent key={id + f.agent_access.agent_id} provider={provider} folder={id}
+                agent={f.agent_access.agent_id} permitted={permitted} refresh={onRefresh} revision={revision} />
+            )}
           {canResume ? (
             <button
               className="btn primary"
@@ -562,7 +637,7 @@ export function FolderDetail({
             <p className="hint">
               {!fresh
                 ? "Для команды нужно свежее наблюдение."
-                : !n?.allow_commands
+                : !permitted
                   ? "Для этого узла доступно только наблюдение."
                   : r
                     ? "Действующее расписание показано в соседней панели."
@@ -593,7 +668,12 @@ export function FolderDetail({
                   : "Расписание выключено"}
               </p>
               <OverrideStatus rule={related} />
-              {n?.enabled && n.allow_commands && r?.id === f.active_rule_id && r && (
+              {n?.via_agent && related.enabled && <>
+                <h3>Ближайшие окна обмена</h3>
+                <NextWindows rule={related} />
+                <p className="hint">Вне окна вся папка будет на паузе, если не действует временное исключение.</p>
+              </>}
+              {permitted && r?.id === f.active_rule_id && r && (
                 <ManualScheduleActions
                   key={r.id}
                   rule={r}
@@ -606,7 +686,7 @@ export function FolderDetail({
                 Открыть правило <Icon name="diagonal" />
               </PageLink>
             </>
-          ) : rules && observed.present && n?.enabled && n.allow_commands ? (
+          ) : rules && observed.present && permitted ? (
             <PageLink className="btn" to={"/rules/new?folder=" + f.id}>
               Создать правило
             </PageLink>

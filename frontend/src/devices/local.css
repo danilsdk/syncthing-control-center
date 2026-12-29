@@ -1,0 +1,75 @@
+.objects .local-invite,
+.objects .local-service {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.objects .local-code {
+  display: block;
+  padding: 14px;
+  max-width: 100%;
+  border-radius: 12px;
+  text-align: center;
+  font: 600 clamp(14px, 2.1cqw, 22px) monospace;
+  color: var(--ink);
+  background: var(--raised);
+  overflow-wrap: anywhere;
+}
+.objects .local-service {
+  border-block: 1px solid var(--hair);
+  padding-block: 12px;
+}
+.objects .local-service > button {
+  justify-self: start;
+}
+.objects .local-service select {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 10px;
+  background: var(--raised);
+  color: var(--ink);
+  border-radius: 8px;
+}
+.objects .local-service :is(label, dd, dt),
+.objects .local-invite h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.local-invite .installer-platforms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 10px;
+}
+.local-invite .installer-platforms .btn {
+  width: 100%;
+  justify-content: space-between;
+  padding: 14px;
+  background: var(--raised);
+  text-align: left;
+}
+.local-invite .installer-platforms .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.local-invite .installer-result {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  font-size: 14px;
+}
+.local-invite .installer-result .text-link {
+  color: var(--accent);
+}
+.local-invite .device-toolbar {
+  border-top: 1px solid var(--hair);
+  padding-top: 16px;
+  margin-top: 4px;
+}
+.local-invite .device-toolbar > div {
+  flex: 1 1 230px;
+}
+.local-invite h3 + p,
+.local-invite h2 + p {
+  margin-top: 6px;
+}

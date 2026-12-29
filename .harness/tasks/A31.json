@@ -1,0 +1,39 @@
+{
+  "id": "A31",
+  "role": "A",
+  "title": "Выбирать папку и подтверждать обмен на втором компьютере через локальную службу",
+  "branch": "codex/a31-local-folder-consent",
+  "depends_on": [
+    "A23",
+    "A27",
+    "A28"
+  ],
+  "allow": [
+    "deploy/installer/lan_center.py",
+    "deploy/installer/lan_device.py",
+    "deploy/installer/lan_transport.py",
+    "deploy/installer/panel.py",
+    "deploy/installer/local_stack.py",
+    "deploy/installer/local_syncthing.py",
+    "deploy/installer/launcher.py",
+    "deploy/installer/setup.html",
+    "deploy/installer/setup.js",
+    "deploy/installer/setup.css",
+    "deploy/installer/folder_choice.py",
+    "deploy/installer/folder_exchange.py",
+    "backend/app/provisioning/remote.py",
+    "backend/app/provisioning/consent.py",
+    "tests/contract/agent/folder_consent/**",
+    "tests/integration/folder_consent/**",
+    "docs/design/a/local-folder-consent.md",
+    "docs/agent-log/a/A31.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a31",
+  "acceptance": [
+    "Владелец начинает обмен в панели центра. Второй компьютер показывает запрос в локальном интерфейсе SCC, открывает системный выбор каталога и возвращает идентификатор выбора. Ввод пути, ключа, адреса или Device ID вручную не нужен. Сеть не может передать произвольный путь для чтения или записи.",
+    "Служба работает через действующее исходящее соединение A28 с проверкой доверия. Каждый запрос и ответ связаны с конкретной регистрацией, операцией, устройствами, папкой, выбором каталога и сроком. Наблюдение не даёт разрешения изменять Syncthing. Отказ, истечение, отзыв и смена участника останавливают запись.",
+    "Передать координатору A29 наблюдение и результат шага через Endpoint. Применение требует согласия владельца и локальных разрешений. Потеря ответа и повторное подключение требуют сверки с журналом. Не дублировать команды. После подтверждения реестр показывает новую папку без повторного приглашения, без выдачи доступа к другим папкам.",
+    "На двух изолированных профилях с реальными PostgreSQL и Syncthing проверить разрешение, отказ, потерю ответа, замену каталога, отключение, возобновление и отзыв. Подтвердить контрольные файлы в обе стороны, сохранение исключений и отсутствие секретов в логах. Отдельно пройти физическую пару Windows x64 и macOS arm64 без VPS."
+  ]
+}

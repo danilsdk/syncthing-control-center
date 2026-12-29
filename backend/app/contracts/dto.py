@@ -580,6 +580,21 @@ class DeliveryPolicy(DTO):
         return self
 
 
+class DirectControlRule(DTO):
+    revision: Annotated[int, Field(strict=True, ge=0)]
+    storage_revision: Annotated[int, Field(strict=True, ge=1)]
+    required_device_ids: Annotated[tuple[DeviceId, ...], Field(max_length=20)]
+    minutes: Annotated[int, Field(strict=True, ge=1, le=43200)] | None
+
+    @model_validator(mode="after")
+    def consistent(self) -> Self:
+        if len(set(self.required_device_ids)) != len(self.required_device_ids):
+            raise ValueError("Select each device once")
+        if not self.required_device_ids and self.minutes is not None:
+            raise ValueError("A deadline needs a required copy")
+        return self
+
+
 class DeliveryContentCheck(DTO):
     verified_at: UtcDateTime | None
     checked_at: UtcDateTime
@@ -597,6 +612,28 @@ class DeliveryDevice(DTO):
     content_check: DeliveryContentCheck | None = None
 
 
+class DeliveryRevision(DeliveryPolicy):
+    revision: Positive
+    origin: Literal["rule", "manual", "legacy"]
+    author_id: UUID | None
+    recorded_at: UtcDateTime | None
+    rule_revision: Positive | None
+
+
+class DeliveryOriginalResult(DTO):
+    revision: Positive
+    deadline_at: UtcDateTime
+    status: Literal["pending", "met", "missed", "unknown"]
+
+
+class DeliverySummary(DTO):
+    due: NonNegative
+    met: NonNegative
+    missed: NonNegative
+    unknown: NonNegative
+    on_time_ratio: Ratio | None
+
+
 class DeliveryVersionView(DTO):
     id: UUID
     previous_id: UUID | None
@@ -611,9 +648,13 @@ class DeliveryVersionView(DTO):
     required_evidence: DeliveryEvidence
     evidence_supported: StrictBool
     recipients: tuple[DeliveryDevice, ...]
+    history_complete: StrictBool
+    policy_revisions: tuple[DeliveryRevision, ...]
+    original_result: DeliveryOriginalResult | None
 
 
 class DeliveryHistory(DTO):
+    summary: DeliverySummary
     items: tuple[DeliveryVersionView, ...]
     limit: Positive
     offset: NonNegative

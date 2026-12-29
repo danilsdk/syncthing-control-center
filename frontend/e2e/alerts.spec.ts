@@ -19,6 +19,9 @@ test("обзор показывает причину, а после восста
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   let recovered = false;
+  let mismatch = false;
+  let desktop = false;
+  let subscribed = false;
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     const items = (value: object[]) => ({
@@ -60,6 +63,27 @@ test("обзор показывает причину, а после восста
         ]),
       });
     if (path === `/api/delivery-alerts/${folderId}`) {
+      if (mismatch)
+        return route.fulfill({
+          json: {
+            folder_id: folderId,
+            items: [
+              {
+                ...alert,
+                version_id: "version-id",
+                reason: "waiting",
+                detail: "mismatch",
+                overdue: true,
+                original_result: {
+                  status: "missed",
+                  revision: 1,
+                  deadline_at: when,
+                },
+              },
+            ],
+            journal: [],
+          },
+        });
       const journal: NotificationReceipt[] = recovered
         ? [
             {
@@ -75,6 +99,20 @@ test("обзор показывает причину, а после восста
       return route.fulfill({
         json: { folder_id: folderId, items: recovered ? [] : [alert], journal },
       });
+    }
+    if (path === `/api/notifications/${folderId}/settings`) {
+      if (route.request().method() === "PUT")
+        subscribed = route.request().postDataJSON().enabled;
+      return route.fulfill({
+        json: { enabled: subscribed, delay_seconds: 900 },
+      });
+    }
+    if (path === `/api/delivery-alerts/${folderId}/desktop`) {
+      if (route.request().method() === "PUT") {
+        expect(route.request().headers()["x-csrf-token"]).toBe("fixture");
+        desktop = route.request().postDataJSON().enabled;
+      }
+      return route.fulfill({ json: { enabled: desktop, available: true } });
     }
     if (path === "/api/demo-files/target")
       return route.fulfill({ status: 404, json: {} });
@@ -97,4 +135,33 @@ test("обзор показывает причину, а после восста
   await page.getByText("Журнал уведомлений").click();
   await expect(page.getByText("Доставка восстановлена")).toBeVisible();
   await expect(page.getByText(/В очереди/)).toBeVisible();
+  mismatch = true;
+  await page.getByRole("button", { name: "Обновить", exact: true }).click();
+  await expect(page.getByText("Байты копий не совпали")).toBeVisible();
+  await expect(page.getByText(/Сравните версии/)).toBeVisible();
+  await expect(page.getByText(/Первоначальный срок пропущен/)).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Проверить копии этой версии" }),
+  ).toHaveAttribute("href", `#/files/${folderId}?version=version-id`);
+  await page
+    .getByRole("link", { name: "Состояние папки и уведомления" })
+    .click();
+  await page.getByText("Уведомления о доставке", { exact: true }).click();
+  const form = page.locator("form.alert-settings");
+  const subscription = form.getByLabel("Подписаться на уведомления");
+  const local = form.getByLabel(/Показывать на этом компьютере/);
+  await expect(local).toBeDisabled();
+  await subscription.check();
+  await expect(local).not.toBeChecked();
+  await local.check();
+  await form.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await expect(form.getByText("Настройки сохранены.")).toBeVisible();
+  expect(desktop).toBe(true);
+  await page.reload();
+  await page.getByText("Уведомления о доставке", { exact: true }).click();
+  await expect(local).toBeChecked();
+  await subscription.uncheck();
+  await form.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await expect(form.getByText("Настройки сохранены.")).toBeVisible();
+  expect(desktop).toBe(false);
 });

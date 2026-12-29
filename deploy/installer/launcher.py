@@ -36,7 +36,7 @@ from local_stack import (  # noqa: E402
     private_home,
     write_private,
 )
-from local_syncthing import LocalSyncthing, SetupIssue  # noqa: E402
+from local_syncthing import REF, LocalSyncthing, SetupIssue  # noqa: E402
 from panel import serve  # noqa: E402
 
 
@@ -68,19 +68,25 @@ class Installation:
         self.home = home
         self.isolated = isolated
         self.origin = origin
+        self.operation = None
+        self.removal = None
+        self.restart = None
+        self.trial = None
+        self.write = write_private
         self.token = secrets.token_urlsafe(32)
         self.cluster = Cluster(home)
         self.source = LocalSyncthing(home, isolated)
         self.hub = self.device = self.target = self.link_error = None
         self.lan = (ROOT / "tls").is_dir() and (ROOT / "syncthing").is_dir()
         self.worker = None
+        self.alerts = None
         self.db = None
         self.api = None
         self.agent = None
         self.task = None
         self.role_file = home / "role"
         self.role = self.role_file.read_text("ascii") if self.role_file.exists() else None
-        if self.role not in (None, "center", "device"):
+        if self.role not in (None, "center", "device", "receiving", "retired"):
             raise ValueError("Invalid SCC profile")
         self.stage = "choose"
         self.failure = None
@@ -95,8 +101,14 @@ class Installation:
         if self.agent and self.agent.poll() is None:
             self.agent.terminate()
             self.agent.wait(timeout=15)
+        if self.alerts:
+            self.alerts.close()
+            self.alerts = None
         if self.worker:
             self.worker.close()
+        # The mounted API does not run its own FastAPI lifespan.
+        if self.api and self.api.state.adapters is not None:
+            self.api.state.adapters.close()
         if self.db:
             self.db.close()
         self.api = self.db = self.agent = self.worker = None
@@ -161,11 +173,18 @@ class Installation:
             return False
         return True
 
-    def start_center(self, choice):
+    def start_center(self, choice, *, restoring=False):
+        from app.api.access import local_observers, prepare_local_observers
         from app.main import create_app
         from app.registry.admin import AdminStore
         from fastapi.staticfiles import StaticFiles
+        from local_alerts import LocalAlerts
+        from maintenance import Maintenance
 
+        self.stage = "checkpoint"
+        self.maintenance = Maintenance(self.home, ROOT / "manifest.json", write_private)
+        if not restoring:
+            self.maintenance.before_start()
         if not self.prepare_source(choice):
             return
         self.stage = "database"
@@ -173,9 +192,14 @@ class Installation:
         self.stage = "migrations"
         self.db = migrate(settings)
         self.stage = "registering"
-        api = create_app(settings, self.db)
+        # create_app constructs the read adapter factory only for known connections.
+        # Registration alone would leave the registry unable to refresh expired data.
+        if self.source.settings is not None:
+            settings.connections[REF] = self.source.settings
+        self.api = create_app(settings, self.db, routers=(local_observers,))
+        prepare_local_observers(self.api.state)
         try:
-            self.source.register(api.state.registry)
+            self.source.register(self.api.state.registry)
         except Exception as exc:
             self.source.problem = str(exc) if isinstance(exc, SetupIssue) else "registration"
             self.close()
@@ -184,12 +208,20 @@ class Installation:
         self.stage = "worker"
         self.worker = LocalWorker()
         self.worker.start(settings)
+        self.alerts = LocalAlerts(self.api.state, self.home)
         self.stage = "api"
-        api.mount("/", StaticFiles(directory=ROOT / "ui", html=True))
-        self.api = api
+        self.api.mount("/", StaticFiles(directory=ROOT / "ui", html=True))
         if self.lan:
             self.hub = Hub(self)
-        self.stage = "owner" if AdminStore(self.db).administrator() is None else "ready"
+        stage = "owner" if AdminStore(self.db).administrator() is None else "ready"
+        # LocalWorker.start already waits for the singleton and checks its thread.
+        # LocalAlerts starts asynchronously and needs its own readiness check.
+        if not self.alerts.thread.is_alive():
+            raise RuntimeError("Notification service unavailable")
+        self.stage = "checkpoint"
+        if not restoring:
+            self.maintenance.ready()
+        self.stage = stage
 
     def prepare(self, choice):
         try:
@@ -202,7 +234,10 @@ class Installation:
                 raise ValueError("Invalid role")
         except Exception:
             self.failure = self.stage
-            self.stage = "failed"
+            try:
+                self.close()
+            finally:
+                self.stage = "failed"
 
     def start(self, role, choice=None):
         if self.task and not self.task.done():
@@ -218,22 +253,67 @@ class Installation:
         self.task = asyncio.create_task(asyncio.to_thread(self.prepare, choice))
 
     def observe(self):
-        if self.stage in {"owner", "ready"} and not self.worker.thread.is_alive():
+        if self.stage in {"owner", "ready"} and not (
+            self.worker.thread.is_alive() and self.alerts.thread.is_alive()
+        ):
             self.stage, self.failure = "failed", "worker"
         if self.stage == "device" and self.agent.poll() is not None:
             self.stage, self.failure = "failed", "agent"
 
+    def restore(self, selection=None):
+        from recovery import recover
+
+        self.stage, self.operation, self.failure = "recovering", "recovering", None
+        self.task = asyncio.create_task(asyncio.to_thread(recover, self, selection))
+
     def resume(self):
+        from maintenance import present
+        from transfer import resume
+
+        if resume(self):
+            return
+        if self.role == "center" and present(self.home / "recovery.json"):
+            self.restore()
+            return
+        self.operation = None
         choice = self.source.center_startup_choice() if self.role == "center" else None
         self.start(self.role, choice)
 
     @asynccontextmanager
     async def lifespan(self, app):
-        if self.role:
+        from update import finish, read
+
+        async def watch():
+            await self.task
+            if self.stage != "ready":
+                self.operation = None
+                if self.trial:
+                    self.exit_server()
+                return
+            try:
+                await asyncio.to_thread(finish, self, self.trial)
+            except Exception:
+                if self.trial:
+                    self.exit_server()
+                else:
+                    self.operation = None
+                    self.stage, self.failure = "failed", "api"
+
+        watcher = None
+        if self.trial:
+            self.operation = "updating"
+            self.start("center", self.source.center_startup_choice())
+            watcher = asyncio.create_task(watch())
+        elif self.role or (self.home / "incoming.sccmove").exists():
             self.resume()
+            if self.role == "center" and read(self.home).get("result") and not self.operation:
+                self.operation = "updating"
+                watcher = asyncio.create_task(watch())
         try:
             yield
         finally:
+            if watcher:
+                await watcher
             if self.task:
                 await self.task
             self.close()
@@ -245,6 +325,8 @@ def main():
     parser.add_argument("--background", action="store_true")
     parser.add_argument("--isolated-profile", type=Path)
     parser.add_argument("--agent", type=Path)
+    parser.add_argument("--trial")
+    parser.add_argument("--entry", type=Path, default=ROOT)
     args = parser.parse_args()
     if args.check:
         check()
@@ -257,6 +339,23 @@ def main():
 
     home = (args.isolated_profile or private_home()).resolve()
     home.mkdir(mode=0o777 if os.name == "nt" else 0o700, parents=True, exist_ok=True)
+    import local_stack
+    from update import supervise
+
+    local_stack.ENTRY = args.entry.resolve(strict=True)
+
+    while restart := run_profile(home, args):
+        kit, trial = restart
+        if kit and supervise(kit, home, args, trial):
+            return
+        args.trial = None
+        if not args.isolated_profile:
+            args.background = False
+
+
+def run_profile(home, args):
+    from update import route
+
     session = home / "session"
     with exclusive(home) as acquired:
         if not acquired:
@@ -265,15 +364,36 @@ def main():
                 if re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/setup/#[\w-]{43}", url):
                     webbrowser.open(url)
             return
+        selected = route(home, ROOT, args.trial)
+        if selected:
+            return selected, None
         with local_socket() as sock:
             origin = f"http://{LOOPBACK}:{sock.getsockname()[1]}"
+            import local_stack
+            from maintenance import digest
+            from removal import clean_cache, close_session, handoff
+
+            try:
+                clean_cache(home)
+            except (OSError, ValueError):
+                # An in-use or changed temporary kit must be left alone.
+                pass
             state = Installation(home, origin, args.isolated_profile is not None)
+            try:
+                state.entry_build = digest(getattr(local_stack, "ENTRY", ROOT) / "manifest.json")
+            except (OSError, ValueError):
+                state.entry_build = None
+            state.removal_pending = (home / "removal-pending.json").exists()
+            state.trial = args.trial
             url = origin + "/setup/#" + state.token
             write_private(session, url.encode("ascii"))
             try:
                 serve(state, sock, None if args.background else url)
             finally:
-                session.unlink(missing_ok=True)
+                close_session(session, url)
+            if state.removal:
+                handoff(state)
+            return state.restart
 
 
 if __name__ == "__main__":

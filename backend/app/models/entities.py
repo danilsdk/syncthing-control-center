@@ -35,6 +35,36 @@ if TYPE_CHECKING:
     from app.contracts.dto import DisableRuleAndPause, ManualPauseRequest, TemporaryPause
 
 
+class ProvisioningAttempt(IdentityMixin, Base):
+    """Committed before a remote write. Immutable target and preview, separate result."""
+
+    __tablename__ = "provisioning_attempts"
+    __table_args__ = (
+        UniqueConstraint("operation_id", "sequence"),
+        CheckConstraint("sequence > 0 AND position BETWEEN 0 AND 3", name="step_range"),
+        CheckConstraint("action IN ('add_device', 'create_folder', 'add_member')", name="action"),
+        CheckConstraint(
+            "status IN ('started', 'verified', 'unknown', 'rejected', 'changed')", name="status"
+        ),
+        CheckConstraint("(status = 'verified') = (verified_digest IS NOT NULL)", name="evidence"),
+        CheckConstraint("(status = 'started') = (checked_at IS NULL)", name="checked"),
+    )
+
+    operation_id: Mapped[UUID] = mapped_column()
+    sequence: Mapped[int] = mapped_column()
+    owner_id: Mapped[UUID] = mapped_column()
+    node_id: Mapped[UUID] = mapped_column()
+    folder_id: Mapped[str] = mapped_column(String(255))
+    position: Mapped[int] = mapped_column()
+    action: Mapped[str] = mapped_column(String(16))
+    plan_digest: Mapped[str] = mapped_column(CHAR(64))
+    before_json: Mapped[str] = mapped_column(Text())
+    status: Mapped[str] = mapped_column(String(12))
+    verified_digest: Mapped[str | None] = mapped_column(CHAR(64))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class FileUpload(Base):
     __tablename__ = "file_uploads"
     __table_args__ = (
@@ -100,8 +130,48 @@ class DeliveryVersion(IdentityMixin, Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    goal_revision: Mapped[int | None] = mapped_column(Integer)
     required_evidence: Mapped[str] = mapped_column(Text, server_default=text("'syncthing'"))
     device_only: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+
+
+class DeliveryGoalRevision(Base):
+    """Append-only assignment for a specific file version, independent of the live policy."""
+
+    __tablename__ = "delivery_goal_revisions"
+    __table_args__ = (
+        CheckConstraint("revision > 0", name="revision"),
+        CheckConstraint("required_evidence IN ('syncthing', 'device_bytes')", name="evidence"),
+        CheckConstraint(
+            "(origin = 'legacy' AND revision = 1 AND author_id IS NULL AND recorded_at IS NULL)"
+            " OR (origin IN ('manual', 'rule') AND author_id IS NOT NULL"
+            " AND recorded_at IS NOT NULL)",
+            name="origin",
+        ),
+        CheckConstraint("(origin = 'rule') = (rule_revision IS NOT NULL)", name="rule_link"),
+        CheckConstraint(
+            "NOT original OR (deadline_at IS NOT NULL AND cardinality(required_device_ids) > 0)",
+            name="timed_assignment",
+        ),
+        Index(
+            "uq_delivery_goal_original",
+            "version_id",
+            unique=True,
+            postgresql_where=text("original"),
+        ),
+    )
+    version_id: Mapped[UUID] = mapped_column(
+        ForeignKey("delivery_versions.id", ondelete="CASCADE"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    origin: Mapped[str] = mapped_column(Text)
+    author_id: Mapped[UUID | None]
+    recorded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rule_revision: Mapped[int | None] = mapped_column(Integer)
+    required_device_ids: Mapped[list[str]] = mapped_column(ARRAY(String(63)))
+    required_evidence: Mapped[str] = mapped_column(Text)
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    original: Mapped[bool] = mapped_column(Boolean)
 
 
 class DeliveryRecipient(Base):
@@ -150,6 +220,44 @@ class DirectFolder(Base):
         ForeignKey("device_agents.id", ondelete="RESTRICT")
     )
     members: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+
+
+class DirectGoalRule(Base):
+    """Immutable defaults for future versions of a specific direct storage group."""
+
+    __tablename__ = "direct_goal_rules"
+    __table_args__ = (
+        CheckConstraint("revision > 0 AND storage_revision > 0", name="revisions"),
+        CheckConstraint("minutes BETWEEN 1 AND 43200", name="minutes"),
+    )
+    folder_id: Mapped[UUID] = mapped_column(
+        ForeignKey("direct_folders.folder_id", ondelete="CASCADE"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    storage_revision: Mapped[int] = mapped_column(Integer)
+    required_device_ids: Mapped[list[str]] = mapped_column(ARRAY(String(63)))
+    minutes: Mapped[int | None] = mapped_column(Integer)
+    author_id: Mapped[UUID]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DeviceInventory(Base):
+    """Last bounded directory report and outstanding grant for one registration."""
+
+    __tablename__ = "device_inventories"
+
+    folder_id: Mapped[UUID] = mapped_column(
+        ForeignKey("direct_folders.folder_id", ondelete="CASCADE"), primary_key=True
+    )
+    agent_id: Mapped[UUID] = mapped_column(
+        ForeignKey("device_agents.id", ondelete="CASCADE"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(Integer)
+    request_id: Mapped[UUID | None]
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16))
+    files: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 
 class DirectTransfer(Base):

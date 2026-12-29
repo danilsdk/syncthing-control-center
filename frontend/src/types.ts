@@ -27,6 +27,22 @@ export interface FolderPermissions {
   manage_folder: boolean;
 }
 
+export interface ObserverAccount {
+  id: string;
+  login: string;
+  is_active: boolean;
+}
+
+export interface ObserverReview {
+  account: ObserverAccount;
+  assignments: {
+    folder_id: string;
+    label: string;
+    device: string;
+    permissions: FolderPermissions;
+  }[];
+}
+
 export interface ScopedFolder {
   id: string;
   node_id: string;
@@ -55,6 +71,10 @@ export interface NotificationReceipt {
 
 export interface DeliveryAlert {
   id: string;
+  version_id?: string | null;
+  original_result?: DeliveryVersion["original_result"];
+  detail?: "mismatch" | "changing" | "access" | "scan" | "source_stale" | null;
+  overdue?: boolean;
   device_id: string | null;
   device_name: string | null;
   state: "delayed" | "at_risk" | "planned" | "unknown";
@@ -64,6 +84,7 @@ export interface DeliveryAlert {
 }
 
 export interface FolderAlerts {
+  desktop_enabled?: boolean | null;
   folder_id: string;
   items: DeliveryAlert[];
   journal: NotificationReceipt[];
@@ -78,6 +99,7 @@ export interface Connection {
 export type NodeChange = { display_name: string } | { enabled: boolean };
 
 export interface Node {
+  via_agent?: boolean;
   allow_commands?: boolean;
   id: string;
   display_name: string;
@@ -92,6 +114,12 @@ export interface Node {
 }
 
 export interface Folder {
+  agent_access?: {
+    agent_id: string;
+    can_pause: boolean;
+    can_verify_files: boolean;
+    can_transfer_files: boolean;
+  } | null;
   id: string;
   node_id: string;
   syncthing_folder_id: string;
@@ -162,7 +190,17 @@ export interface AgentInvitation {
   expires_at: string;
 }
 
+export interface LocalInvitation {
+  codes: string[];
+  expires: number;
+  proof: string | null;
+  approved: boolean;
+  unavailable: boolean;
+}
+
 export interface DeviceAgent extends AgentInvitationRequest {
+  node_id?: string | null;
+  requires_node_selection?: boolean;
   agent_id: string;
   status: "invited" | "pending" | "expired" | "offline" | "online" | "revoked";
   fingerprint: string | null;
@@ -218,6 +256,23 @@ export interface ContentCheck {
 
 export type DeliveryEvidence = "syncthing" | "device_bytes";
 
+export interface DirectControlRule {
+  revision: number;
+  storage_revision: number;
+  required_device_ids: string[];
+  minutes: number | null;
+}
+
+export interface InventoryView {
+  devices: {
+    agent_id: string;
+    status: "initial" | "complete" | "settling" | "unavailable" | "limit" | "unknown";
+    observed_at: string | null;
+    pending: string[];
+  }[];
+  conflicts: string[];
+}
+
 export interface DeliveryPolicy {
   required_device_ids: string[];
   deadline_at: string | null;
@@ -234,7 +289,30 @@ export interface DeliveryRecipient {
   content_check?: ContentCheck | null;
 }
 
+export interface DeliveryRevision extends DeliveryPolicy {
+  revision: number;
+  origin: "manual" | "rule" | "legacy";
+  author_id: string | null;
+  recorded_at: string | null;
+  rule_revision: number | null;
+}
+
+export interface DeliverySummary {
+  due: number;
+  met: number;
+  missed: number;
+  unknown: number;
+  on_time_ratio: number | null;
+}
+
 export interface DeliveryVersion {
+  history_complete?: boolean;
+  policy_revisions?: DeliveryRevision[];
+  original_result?: {
+    revision: number;
+    deadline_at: string;
+    status: "pending" | "met" | "missed" | "unknown";
+  } | null;
   id: string;
   previous_id: string | null;
   filename: string;

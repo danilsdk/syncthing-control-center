@@ -8,15 +8,21 @@ from uuid import UUID
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, aliased, load_only
 
-from app.contracts.dto import NotificationReceipt, NotificationSettings, RuleFields
+from app.contracts.dto import (
+    DeliveryOriginalResult,
+    NotificationReceipt,
+    NotificationSettings,
+    RuleFields,
+)
 from app.contracts.types import DTO, UtcDateTime, mask_to_days, time_to_hhmm
-from app.delivery import store
+from app.delivery import revisions, store
 from app.file_gateway.service import _binding
 from app.models import (
     AppUser,
     CommandExecution,
     DeliveryRecipient,
     DeliveryVersion,
+    DirectFolder,
     Folder,
     ManagedNode,
     NotificationDelivery,
@@ -27,6 +33,7 @@ from app.notifications.queue import enqueue, lock_preference
 from app.registry.permissions import account_for_access, has_access
 from app.scheduling.engine import calculate_desired_paused
 
+from . import devices
 from .diagnosis import Diagnosis, Reason, State, diagnose, event_id
 
 
@@ -46,6 +53,18 @@ class FolderAlerts(DTO):
     journal: tuple[NotificationReceipt, ...]
 
 
+class OwnerAlert(Alert):
+    detail: devices.Detail | None
+    version_id: UUID | None
+    original_result: DeliveryOriginalResult | None
+    overdue: bool
+
+
+class OwnerAlerts(FolderAlerts):
+    items: tuple[OwnerAlert, ...]
+    desktop_enabled: bool | None = None
+
+
 @dataclass(frozen=True)
 class Observation:
     id: UUID
@@ -54,10 +73,16 @@ class Observation:
     discovered_at: datetime
     deadline_at: datetime | None
     reason: Reason | None
+    version: DeliveryVersion | None = None
+    detail: devices.Detail | None = None
+    overdue: bool = False
 
     def assess(self, now: datetime, delay_seconds: int) -> Diagnosis | None:
         if self.reason is None:
             return None
+        if self.overdue:
+            elapsed = max(0, int((now - self.discovered_at).total_seconds()))
+            return Diagnosis(self.reason, "delayed", elapsed)
         return diagnose(
             reason=self.reason,
             discovered_at=self.discovered_at,
@@ -234,6 +259,27 @@ def _diagnoses(db, folder_id, target, now, max_age):
             )
 
 
+def _direct(db, mode, now):
+    for version, recipient, agent, evidence in devices.observations(
+        db, mode, now, _scheduled_pauses
+    ):
+        deadline = version.deadline_at
+        first = recipient.bytes_first_verified_at
+        if deadline and first and first <= deadline and first <= now:
+            deadline = None
+        yield Observation(
+            id=event_id(version.id, recipient.device_id),
+            device_id=recipient.device_id,
+            device_name=agent.display_name if agent else None,
+            discovered_at=version.discovered_at,
+            deadline_at=deadline,
+            reason=evidence.reason,
+            version=version,
+            detail=evidence.detail,
+            overdue=deadline is not None and deadline <= now,
+        )
+
+
 def _age(settings):
     return timedelta(
         seconds=max(settings.stale_after_seconds, 4 * settings.observation_interval_seconds)
@@ -253,39 +299,42 @@ def _journal(db, user_id, folder_id):
     ).all()
 
 
-def read_folder(db, settings, folder_id, user_id, now) -> FolderAlerts:
+def read_folder(db, settings, folder_id, user_id, now, *, include_devices=True) -> FolderAlerts:
     preference = db.get(NotificationPreference, (user_id, folder_id))
     threshold = preference.delay_seconds if preference else NotificationSettings().delay_seconds
     target = settings.file_targets.get(folder_id)
-    items = []
-    if target is not None and store.target_node(db, folder_id, target) is not None:
-        for observation in _diagnoses(db, folder_id, target, now, _age(settings)):
-            item = observation.assess(now, threshold)
-            if item is not None:
-                items.append(
-                    Alert(
-                        id=observation.id,
-                        device_id=observation.device_id,
-                        device_name=observation.device_name,
-                        state=item.state,
-                        reason=item.reason,
-                        elapsed_seconds=item.elapsed_seconds,
-                        deadline_at=observation.deadline_at,
-                    )
-                )
+    mode = db.get(DirectFolder, folder_id)
+    if mode and mode.device_only:
+        observations = _direct(db, mode, now)
+    elif target is not None and store.target_node(db, folder_id, target) is not None:
+        observations = _diagnoses(db, folder_id, target, now, _age(settings))
     else:
-        items.append(
-            Alert(
-                id=folder_id,
-                device_id=None,
-                device_name=None,
-                state="unknown",
-                reason="unknown",
-                elapsed_seconds=None,
-                deadline_at=None,
-            )
+        observations = [Observation(folder_id, "", None, now, None, "unknown")]
+    active = [(o, d) for o in observations if (d := o.assess(now, threshold))]
+    versions = {o.version.id: o.version for o, _ in active if o.version and include_devices}
+    histories = revisions.histories(db, list(versions.values()), now) if versions else {}
+    items = []
+    for observation, item in active:
+        fields = dict(
+            id=observation.id,
+            device_id=(observation.device_id or None) if include_devices else None,
+            device_name=observation.device_name if include_devices else None,
+            state=item.state,
+            reason=item.reason,
+            elapsed_seconds=item.elapsed_seconds if observation.device_id else None,
+            deadline_at=observation.deadline_at,
         )
-    return FolderAlerts(
+        if include_devices:
+            version_id = observation.version.id if observation.version else None
+            fields.update(
+                version_id=version_id,
+                detail=observation.detail,
+                original_result=histories.get(version_id, {}).get("original_result"),
+                overdue=observation.overdue,
+            )
+        items.append(OwnerAlert(**fields) if include_devices else Alert(**fields))
+    response = OwnerAlerts if include_devices else FolderAlerts
+    return response(
         folder_id=folder_id,
         items=tuple(items),
         journal=tuple(
@@ -295,7 +344,7 @@ def read_folder(db, settings, folder_id, user_id, now) -> FolderAlerts:
     )
 
 
-def _recoverable_delays(db, folder_id, target, users, now):
+def _recoverable_delays(db, folder_id, target, users, now, current_matches=None):
     recovery = aliased(NotificationDelivery)
     delays = db.scalars(
         select(NotificationDelivery).where(
@@ -317,6 +366,12 @@ def _recoverable_delays(db, folder_id, target, users, now):
     ).all()
     result = defaultdict(list)
     if not delays:
+        return result
+
+    if current_matches is not None:
+        for delay in delays:
+            if delay.event_id in current_matches:
+                result[delay.user_id].append(delay)
         return result
 
     delay_event_ids = {delay.event_id for delay in delays}
@@ -350,7 +405,9 @@ def _recoverable_delays(db, folder_id, target, users, now):
 
 def reconcile_folder(db, settings, folder_id, target, now, *, operators_enabled):
     """Run under the existing folder lock. A version/recipient has at most one lifecycle."""
-    if store.target_node(db, folder_id, target) is None:
+    mode = db.get(DirectFolder, folder_id)
+    direct = mode and mode.device_only
+    if not direct and (target is None or store.target_node(db, folder_id, target) is None):
         return
     users = db.scalars(
         select(NotificationPreference.user_id)
@@ -359,8 +416,13 @@ def reconcile_folder(db, settings, folder_id, target, now, *, operators_enabled)
     ).all()
     if not users:
         return
-    observations = list(_diagnoses(db, folder_id, target, now, _age(settings)))
-    recoveries = _recoverable_delays(db, folder_id, target, users, now)
+    if direct:
+        observations = list(_direct(db, mode, now))
+        matches = {o.id for o in observations if o.reason is None}
+    else:
+        observations = list(_diagnoses(db, folder_id, target, now, _age(settings)))
+        matches = None
+    recoveries = _recoverable_delays(db, folder_id, target, users, now, matches)
     if not observations and not recoveries:
         return
     for user_id in users:

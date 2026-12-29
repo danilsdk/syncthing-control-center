@@ -20,7 +20,8 @@ import {
   attemptPath,
 } from "./identity";
 import { Icon } from "./icons";
-import { ApiProvider } from "./provider";
+import { ApiProvider, canPauseFolder } from "./provider";
+import { ReadinessOverview } from "./deliveries/readiness";
 import { DeliveryAlerts } from "./alerts/DeliveryAlerts";
 import { eventName } from "./event-history";
 
@@ -246,7 +247,7 @@ export function Overview({
             ) : (
               <>
                 <h2>{rules ? "Без правила" : "Правила недоступны"}</h2>
-                {f && rules && (
+                {f && rules && (!n?.via_agent || canPauseFolder(f, n)) && (
                   <PageLink
                     className="text-link"
                     to={"/rules/new?folder=" + f.id}
@@ -260,13 +261,17 @@ export function Overview({
         </aside>
       </div>
       {provider instanceof ApiProvider && folders.some((folder) => folder.present) && (
-        <section className="panel alert-panel">
-          <h2>Задержки доставки</h2>
-          {folders.filter((folder) => folder.present).map((folder) => (
-            <DeliveryAlerts key={folder.id} folder={folder} provider={provider}
-              revision={revision} onFailure={onFailure} onRefresh={onRefresh} />
-          ))}
-        </section>
+        <>
+          <ReadinessOverview folders={folders.filter((folder) => folder.present)} preferred={f?.id}
+            nodes={nodes} provider={provider} revision={revision} onFailure={onFailure} />
+          <section className="panel alert-panel">
+            <h2>Задержки доставки</h2>
+            {folders.filter((folder) => folder.present).map((folder) => (
+              <DeliveryAlerts key={folder.id} folder={folder} provider={provider}
+                revision={revision} onFailure={onFailure} onRefresh={onRefresh} />
+            ))}
+          </section>
+        </>
       )}
       <section className="log-a">
         <div className="log-head">

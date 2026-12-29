@@ -417,12 +417,16 @@ def prompt(root: Path, task: dict) -> str:
              "Ты не один в проекте. Сохраняй чужие изменения. Разрешённые пути:",
              *[f"- {p}" for p in task["allow"]],
              "Зависимости: " + (", ".join(task["depends_on"]) or "нет"),
+             *([f"Доступная основа: {task['baseline']}. Начни с актуальной main.",
+                "См. docs/agent-tasks.md#parallel и docs/harness.md#parallel."]
+               if task.get("baseline") else []),
              "Критерии готовности:", *[f"- {item}" for item in task["acceptance"]],
              f"Запусти python3 scripts/harness.py validate --task {task['id']}.",
              f"Запиши результаты в docs/agent-log/{task['role'].lower()}/{task['id']}.md.",
              "Проверки, пропущенные из-за среды, укажи явно. Выполни локальный commit",
              "только файлов задачи после успешных проверок. Для push/PR используй",
-             "прямое поручение участника; свой PR оставь агенту напарника.",
+             "прямое поручение участника. По умолчанию передай PR напарнику.",
+             "При поручении самостоятельного слияния следуй AGENTS.md и защите GitHub.",
              "Готовые PR напарника проверь по постоянному поручению AGENTS.md:",
              "используй $scc-review; после review и успешного CI разрешены approval и merge."]
     return "\n".join(lines)

@@ -1,15 +1,19 @@
-"""The LAN listener offers enrollment and observation only. The admin API stays local."""
+"""The LAN listener handles enrollment, observation and consent. The admin API stays local."""
 
 import threading
 from contextlib import contextmanager
+from uuid import UUID
 
 from app.agents import protocol as wire
 from app.agents.service import AgentService
 from app.contracts.errors import AppError
 from app.contracts.interfaces import SystemClock
 from app.contracts.types import DisplayName
+from file_control import CenterControl
+from folder_exchange import Sharing
 from invitation import Invitation
 from lan_transport import Listener, addresses, code
+from pause_consent import Requests
 from pydantic import TypeAdapter
 
 
@@ -19,6 +23,9 @@ class Hub:
         self.db = state.db
         self.isolated = state.isolated
         self.invite = Invitation()
+        self.sharing = Sharing(state)
+        self.control = CenterControl(state, self)
+        self.pauses = Requests(state, self)
         self.lock = threading.RLock()
         self.listener = None
         self.enabled = self.home / "lan-enabled"
@@ -43,8 +50,11 @@ class Hub:
                 listener.close()
                 raise
             self.listener = listener
+            self.control.start()
 
     def close(self):
+        self.sharing.close()
+        self.control.close()
         if self.listener:
             self.listener.close()
             self.listener = None
@@ -117,6 +127,29 @@ class Hub:
             credential = message["credential"]
             if not isinstance(credential, str) or not wire.TOKEN_PATTERN.fullmatch(credential):
                 raise ValueError
+            if op == "metadata":
+                result = self.control.dispatch(credential, message["kind"], message["payload"])
+                return dict(status="ok", data=result)
+            if op in ("share", "session"):
+                with self.service() as service:
+                    if op == "session":
+                        pauses = self.pauses.sync(service, credential, message.get("pause", {}))
+                    session = service.session(credential)
+                # Release the session row lock before rechecking owner and registry.
+                if op == "session":
+                    return dict(
+                        status="ok",
+                        data=session.model_dump(mode="json"),
+                        pauses=pauses,
+                        sharing=self.sharing.available(session.agent_id),
+                        controls=self.control.approved(
+                            session.agent_id, message.get("stopped", [])
+                        ),
+                    )
+                try:
+                    return self.sharing.poll(session, message)
+                except Exception:
+                    return {"status": "denied"}
             with self.service() as service:
                 if op == "register":
                     with self.lock:
@@ -127,10 +160,20 @@ class Hub:
                         service.register_lan_observer(session, credential, name)
                         self.invite.cancel()
                         return {"status": "ok"}
-                if op == "session":
-                    result = service.session(credential)
-                elif op == "heartbeat":
+                if op == "pause-start":
+                    identity = wire.AgentIdentity.model_validate(message["identity"])
+                    lease = service.start(credential, UUID(message["command"]), identity.device_id)
+                    return {"status": "ok", "lease": lease.model_dump(mode="json")}
+                if op == "pause-receipt":
+                    payload = wire.AgentReceipt.model_validate(message["receipt"])
+                    service.receipt(credential, UUID(message["command"]), payload)
+                    return {"status": "ok"}
+                if op == "heartbeat":
                     heartbeat = wire.AgentHeartbeat.model_validate(message["heartbeat"])
+                    if heartbeat.observation and any(
+                        f.can_transfer_files for f in heartbeat.observation.folders
+                    ):
+                        raise ValueError
                     result = service.heartbeat(credential, heartbeat)
                 else:
                     raise ValueError

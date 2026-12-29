@@ -6,6 +6,7 @@ if (key) sessionStorage.setItem('scc-setup', key)
 const descriptions = {
   choose: ['Как использовать этот компьютер?', 'Выберите роль. Центр нужен только на одном компьютере.'],
   starting: ['Подготавливаем установку'],
+  checkpoint: ['Проверяем сборку и контрольную копию', 'При смене сборки сохраняем настройки и историю до открытия базы.'],
   source: ['Подключите Syncthing', 'Центр добавит этот компьютер и его папки для наблюдения. Доступ к файлам и настройкам останется без изменений.'],
   connecting: ['Проверяем Syncthing'],
   registering: ['Добавляем этот компьютер и его папки'],
@@ -20,10 +21,16 @@ const descriptions = {
   verify: ['Проверьте код', 'Убедитесь, что на экране центра показан тот же код. Подтвердите совпадение на обоих компьютерах.'],
   paired: ['Связь с центром', 'Центр может наблюдать за Syncthing. Передача файлов через браузер отключена, пока нет разрешённого источника.'],
   device: ['Служба запущена', 'Связь с центром и время последнего обмена можно проверить на основном компьютере.'],
+  updating: ['Обновляем центр', 'Проверяем запуск и службы. Мастер откроется в новой вкладке. После прерывания запустите SCC ещё раз.'],
+  recovering: ['Восстанавливаем центр', 'Проверяем копию, пароль владельца, запуск базы и служб. Дождитесь результата.'],
   failed: ['Запуск приостановлен'],
+  removing: ['Удаляем SCC', 'Дождитесь проверки результата.'],
+  transferring: ['Проверяем передачу управления', 'При обрыве откройте мастер ещё раз. Не создавайте другой центр.'],
+  retired: ['Управление передано', 'Службы этого центра остановлены. Сохраните файл, перенесите его на компьютер, выдавший код, и подтвердите приём в его мастере. Другие компьютеры его не примут.'],
   stopped: ['SCC завершает работу', 'Закройте вкладку. При следующем запуске ваши настройки сохранятся.'],
 }
 const advice = {
+  checkpoint: 'Проверьте свободное место и доступ к профилю. Завершите предыдущий запуск SCC. Используйте совместимую сборку и сохраните имеющиеся копии.',
   starting: 'Проверьте доступ к папке SCC и завершите предыдущий запуск.',
   connecting: 'Проверьте доступность выбранного профиля Syncthing.',
   registering: 'Не удалось добавить компьютер. Убедитесь, что выбранный Syncthing работает.',
@@ -44,6 +51,10 @@ async function request(action, body) {
     body: body && JSON.stringify(body),
   })
   if (!response.ok) {
+    if (response.headers.get('X-SCC-Observer') === '1') {
+      location.replace('/#/overview')
+      throw new InvalidSession('Открываем доступные папки.')
+    }
     if (response.status === 403) throw new InvalidSession('Откройте SCC заново с этого компьютера.')
     if (action === 'enable' || action === 'disable') {
       throw Error('Автозапуск не изменён. Проверьте разрешение на фоновый запуск и повторите выбор.')
@@ -75,9 +86,9 @@ function renderSource(stage, sync) {
   const status = byId('sync-status')
   status.hidden = !['ready', 'owner'].includes(stage) || !sync?.source
   status.toggleAttribute('data-warn', Boolean(problem))
-  status.textContent = problem ? reason : 'Syncthing подключён · Только наблюдение'
+  status.textContent = problem ? reason : 'Syncthing подключён · Наблюдение'
 }
-function render({stage, actions, failure, progress, startup, syncthing, lan, link, proof, link_error, role}) {
+function render({stage, actions, recovery, operation, failure, progress, startup, syncthing, lan, link, proof, link_error, role, removal_pending}) {
   const [title, detail] = descriptions[stage]
   const entering = currentStage !== stage || !byId('connection').hidden
   byId('wizard').hidden = byId('footer').hidden = false
@@ -95,6 +106,23 @@ function render({stage, actions, failure, progress, startup, syncthing, lan, lin
   if (stage === 'invitation' && !lan) byId('detail').textContent = 'Для подключения нужен готовый профиль службы или полная сборка SCC.'
   if (stage === 'source' && role === 'device' && !syncthing.problem) byId('detail').textContent = 'После подтверждения центр увидит имя компьютера и состояние текущих папок. Управление и доступ к файлам останутся выключены.'
   renderSource(stage, syncthing)
+  removalView(role, stage)
+  byId('removal-pending').hidden = !removal_pending
+  transferView(stage, operation, lan)
+  byId('recovery').hidden = !recovery
+  if (!recovery) byId('recovery').open = false
+  const result = byId('recovery-result')
+  result.textContent = {
+    updated: 'Установленная сборка проверена. Центр и службы работают.',
+    rolled_back: 'Обновление прервано. Возвращены прежняя сборка и профиль. Центр проверен.',
+    restored: 'Центр восстановлен. База, панель и службы проверены. Войдите заново.',
+    denied: 'Проверьте пароль владельца копии и права доступа к диску.',
+    space: 'Недостаточно места. Освободите место для второй базы и повторите.',
+    restore: 'Не удалось восстановить центр. Проверьте копию, версию и подключение Syncthing.',
+    interrupted: 'Не удалось завершить переключение. Проверьте доступ к диску и повторите запуск.',
+  }[operation] || ''
+  result.hidden = !result.textContent
+  canShare = syncthing?.source && !syncthing.problem
   renderLan(stage, lan, link, proof, link_error)
   byId('choices').hidden = stage !== 'choose'
   byId('owner').hidden = stage !== 'owner'
@@ -107,12 +135,138 @@ function render({stage, actions, failure, progress, startup, syncthing, lan, lin
     button.hidden = !actions.includes(button.dataset.action) || (stage === 'invitation' && lan && button.dataset.action === 'retry')
   })
   byId('progress').value = progress
-  const working = ['starting', 'connecting', 'database', 'migrations', 'registering', 'worker', 'api', 'agent'].includes(stage)
+  const working = ['transferring', 'updating', 'recovering', 'starting', 'checkpoint', 'connecting', 'database', 'migrations', 'registering', 'worker', 'api', 'agent'].includes(stage)
   byId('progress').hidden = !working
   clearTimeout(timer)
   if (working || ['device', 'ready', 'paired'].includes(stage)) {
     timer = setTimeout(refresh, working ? 550 : lan ? 2000 : 5000)
   }
+}
+let removalStamp, removalRole
+function resetRemoval() {
+  removalStamp = null
+  byId('removal-form').hidden = true
+  byId('removal-consent').checked = false
+  byId('review-removal').hidden = false
+  byId('removal-status').textContent = ''
+}
+function removalView(role, stage) {
+  const active = role === 'center' ? stage === 'ready' :
+    role === 'device' && ['device', 'paired', 'invitation'].includes(stage)
+  byId('uninstall').hidden = !active
+  if (role !== removalRole || !active) resetRemoval()
+  removalRole = role
+  byId('removal-role').textContent = role === 'center' ?
+    'Этот компьютер — центр. Расписания и уведомления перестанут работать. Для удаления войдите как владелец.' :
+    'Этот компьютер — служба. Центр перестанет получать сведения об этом устройстве.'
+}
+byId('keep-program').onclick = () => {
+  resetRemoval()
+  byId('uninstall').open = false
+}
+byId('uninstall').ontoggle = () => { if (!byId('uninstall').open) resetRemoval() }
+async function removeKit(apply) {
+  if (busy) return
+  busy = true
+  cancelRead()
+  const status = byId('removal-status')
+  status.textContent = apply ? 'Ещё раз проверяем файлы…' : 'Проверяем состав установки…'
+  byId('keep-program').disabled = apply
+  let leaving = false
+  try {
+    const response = await fetch('removal/' + (apply ? 'apply' : 'check'), {
+      method: 'POST', headers: {'X-SCC-Setup': key, 'X-CSRF-Token': csrf || '', 'Content-Type': 'application/json'},
+      body: JSON.stringify({role: removalRole, stamp: removalStamp, confirm: apply}),
+    })
+    if (!response.ok) throw Error([401, 403].includes(response.status) ?
+      'Войдите как владелец и повторите проверку.' :
+      'Не удалось подтвердить состав установки или автозапуск. Проверьте права, посторонние файлы и ссылки. Повторите проверку.')
+    const result = await response.json()
+    if (apply) {
+      if (!Number.isInteger(result.port) || result.port < 1024 || result.port > 65535) throw TypeError()
+      leaving = true
+      sessionStorage.removeItem('scc-setup')
+      location.replace('http://127.0.0.1:' + result.port + '/')
+    } else if (byId('uninstall').open) {
+      removalStamp = result.stamp
+      status.textContent = 'Проверено файлов программы — ' + result.files + (result.startup ?
+        '. Подтверждён автозапуск SCC.' : '. Автозапуск выключен.')
+      byId('review-removal').hidden = true
+      byId('removal-form').hidden = false
+    }
+  } catch (error) {
+    resetRemoval()
+    status.textContent = error instanceof TypeError ?
+      'Результат не получен. Откройте SCC повторно и проверьте состояние установки.' : error.message
+  } finally {
+    busy = false
+    byId('keep-program').disabled = false
+    if (!leaving) await refresh()
+  }
+}
+byId('review-removal').onclick = () => removeKit(false)
+byId('removal-form').onsubmit = event => {
+  event.preventDefault()
+  if (removalStamp && byId('removal-consent').checked) removeKit(true)
+}
+function transferView(stage, result, lan) {
+  byId('send-center').hidden = !lan || stage !== 'ready'
+  byId('receive-center').hidden = !lan || stage !== 'choose'
+  byId('download-center').hidden = stage !== 'retired'
+  if (stage !== 'choose') {
+    byId('transfer-code').textContent = ''
+    byId('transfer-code').hidden = byId('receive-form').hidden = true
+    byId('transfer-file').value = ''
+  }
+  if (stage !== 'ready') {
+    byId('send-code').value = ''
+    byId('send-consent').checked = false
+  }
+  const note = byId('transfer-status')
+  note.textContent = {
+    received: 'Перенос проверен. Войдите заново. Подключите местный Syncthing как новый экземпляр без прежних разрешений. Подтвердите доверие к устройствам через новые приглашения. Прежний VPS не отсоединён.',
+    invalid_transfer: 'Файл повреждён или предназначен для другого компьютера. Сохраните его ещё раз на исходном центре и повторите.',
+    send_failed: 'Остановка и передача не подтверждены. Проверьте диск и повторите запуск здесь. Не запускайте другой центр.',
+    receive_failed: 'Активация не подтверждена. Проверьте место и версию SCC. Повторите запуск на этом компьютере.',
+  }[result] || ''
+  note.hidden = !note.textContent
+}
+async function handover(action, data) {
+  if (busy) return
+  busy = true
+  cancelRead()
+  byId('notice').textContent = ''
+  try {
+    const headers = {'X-SCC-Setup': key, 'X-CSRF-Token': csrf || ''}
+    if (action === 'receive') headers['X-SCC-Receive'] = 'confirm'
+    const response = await fetch('transfer/' + action, {method: 'POST', headers, body: data})
+    if (!response.ok) throw Error('Проверьте код, вход владельца и состояние профиля. Для приёма нужен новый профиль.')
+    if (action === 'code') {
+      byId('transfer-code').textContent = (await response.json()).code.match(/.{4}/g).join(' ')
+      byId('transfer-code').hidden = byId('receive-form').hidden = false
+    } else if (action === 'download') {
+      const file = document.createElement('a')
+      file.href = URL.createObjectURL(await response.blob())
+      file.download = 'SCC.sccmove'
+      file.click()
+      setTimeout(() => URL.revokeObjectURL(file.href), 60000)
+    }
+  } catch (error) {
+    warn(error)
+  } finally {
+    busy = false
+    await refresh()
+  }
+}
+byId('recipient').onclick = () => handover('code')
+byId('download-center').onclick = () => handover('download')
+byId('send-form').onsubmit = event => {
+  event.preventDefault()
+  handover('send', JSON.stringify({code: byId('send-code').value, retire: true}))
+}
+byId('receive-form').onsubmit = event => {
+  event.preventDefault()
+  handover('receive', byId('transfer-file').files[0])
 }
 function warn(error) {
   byId('notice').textContent = error instanceof TypeError ?
@@ -207,6 +361,169 @@ let currentStage, currentProof, csrf
 const lanButtons = names => document.querySelectorAll('[data-lan]').forEach(button => {
   button.hidden = !names.includes(button.dataset.lan)
 })
+let shareVersion = 0, sharing = false, shareState, canShare
+const phaseText = {
+  idle: 'Выберите компьютер и папку на этом устройстве. Затем подтвердите запрос на втором компьютере.',
+  waiting: 'Откройте SCC на втором компьютере. Выберите там папку и разрешите обмен.',
+  offered: 'Центр предлагает обмен папкой. Выберите, где будут храниться файлы на этом компьютере.',
+  selected: 'Проверьте выбранную папку. После вашего разрешения владелец сможет запустить обмен.',
+  allowed: 'Разрешение получено. Завершите настройку в центре.',
+  review: 'Оба компьютера готовы. Проверьте изменения перед запуском.',
+  applying: 'Проверяем настройки на обоих компьютерах…',
+  pending: 'Нет подтверждения всех шагов. Восстановите связь. Перед продолжением SCC проверит, что уже выполнено.',
+  verified: 'Настройки подтверждены на обоих компьютерах. Ход синхронизации появится в панели после обновления данных.',
+  declined: 'Второй компьютер отклонил запрос.',
+  cancelled: 'Запрос остановлен.',
+  expired: 'Время подтверждения истекло.',
+  changed: 'Настройки или папка изменились. Проверьте их и создайте новый запрос.'
+}
+const actions = {add_device:'связать устройства', create_folder:'подключить папку', add_member:'добавить участника'}
+function peers(agents) {
+  const box = byId('share-agent')
+  const rows = agents.filter(a => a.node_id && a.agent_id !== shareState?.self_agent && a.status === 'online' && a.observation_fresh &&
+    (!a.folders.some(f => f.allow_files || f.allow_pause) || shareState?.control_agents?.includes(a.agent_id)))
+  const options = rows.map(a => new Option(a.display_name + ' · ' + a.device_id.slice(0,7), a.agent_id))
+  const selected = box.value
+  if (options.map(o => o.value + o.text).join() !== Array.from(box.options, o => o.value + o.text).join()) {
+    box.replaceChildren(...options)
+    if (selected) box.value = selected
+  }
+}
+function drawPause(items) {
+  const box = byId('pause-folders')
+  const signature = JSON.stringify(items)
+  byId('pause-consent').hidden = !items.length
+  if (box.dataset.entries === signature) return
+  box.dataset.entries = signature
+  box.replaceChildren(...items.map(item => {
+    const row = document.createElement('div')
+    const label = document.createElement('strong')
+    label.textContent = item.path
+    row.append(label)
+    const button = (text, action) => {
+      const control = document.createElement('button')
+      control.textContent = text
+      control.onclick = async () => {
+        if (sharing) return
+        sharing = true
+        control.disabled = true
+        try { await shareRequest(action, {operation:item.operation}) }
+        catch (error) { warn(error) }
+        finally { sharing = false; control.disabled = false }
+      }
+      row.append(control)
+    }
+    if (item.status === 'waiting') {
+      button('Разрешить управление паузой', 'pause-allow')
+      button('Только наблюдение', 'pause-deny')
+    } else {
+      row.append('При отзыве состояние папки не изменится. Если обмен приостановлен, сначала возобновите его в центре.')
+      button('Отозвать право на паузу', 'pause-deny')
+    }
+    return row
+  }))
+}
+function drawShare(data) {
+  const {phase, peer, path, mode, label, target, others = []} = data
+  const center = currentStage === 'ready'
+  const idle = phase === 'idle'
+  const available = canShare && byId('share-agent').options.length
+  document.querySelector('[data-share=start]').disabled = !byId('share-agent').value
+  const done = ['verified','declined','expired','cancelled','changed'].includes(phase)
+  if (data.operation !== shareState?.operation || phase !== shareState?.phase)
+    byId('control-files').checked = false
+  byId('control-option').hidden = !(center ? idle : phase === 'selected' && data.control_requested)
+  drawPause(data.pauses || [])
+  const controls = data.controls || []
+  byId('file-controls').hidden = !controls.length
+  const rows = byId('controlled-folders')
+  const signature = JSON.stringify(controls)
+  if (rows.dataset.controls !== signature) {
+    rows.dataset.controls = signature
+    rows.replaceChildren(...controls.map(item => {
+      const row = document.createElement('div')
+      const stop = document.createElement('button')
+      stop.className = 'link'
+      stop.textContent = 'Отключить контроль · ' + item.label
+      stop.onclick = () => shareRequest('stop-control', {operation:item.operation}).catch(warn)
+      row.append(stop)
+      if (!item.active) row.append(' Ожидаем привязку копии')
+      return row
+    }))
+  }
+  shareState = data
+  byId('sharing').hidden = idle && (!center || !available)
+  byId('share-heading').textContent = idle ? 'Обмен папкой' : label + ' · ' + peer + ' · ' + data.peer_id
+  byId('share-select').hidden = !idle
+  byId('share-info').textContent = !center && phase === 'declined' ? 'Вы отклонили запрос.' : phaseText[phase]
+  const notes = []
+  if (path) notes.push('Здесь — ' + path)
+  if (center && data.control_requested && (data.confirmation || phase === 'verified')) {
+    notes.push(data.control_agreed ? 'Согласована проверка версий файлов на обоих компьютерах.' : 'Разрешён только обмен. Новая проверка версий не включится.')
+  }
+  if (data.suggestion) notes.push('Свободное место для новой папки — ' + data.suggestion + '. Можно выбрать другой каталог.')
+  if (!idle && !done) {
+    notes.push(mode === 'sendonly' ? 'Центр только отправляет файлы.' : 'Изменения и удаления передаются в обе стороны.')
+    if (target === 'nonempty') notes.push((center ? 'На втором компьютере' : 'Здесь') + ' уже есть файлы. Содержимое папок объединится. Возможны конфликты.')
+    if (others.length) notes.push('В обмене уже участвуют другие устройства. Им будут доступны файлы папки. ' + others.join(', '))
+    if (center && data.confirmation) {
+      notes.push('Здесь нужно ' + (data.steps.length ? data.steps.map(s => actions[s]).join(', ') : 'проверить настройки') + '.')
+      notes.push('На втором компьютере нужно ' + (data.peer_steps.length ? data.peer_steps.map(s => actions[s]).join(', ') : 'проверить настройки') + '.')
+    }
+    notes.push('До истечения запроса ' + data.expires + ' с.')
+  }
+  if (['cancelled','expired','declined','changed'].includes(phase)) notes.push('Уже применённые изменения сохраняются.')
+  byId('share-notes').textContent = notes.join('\n')
+  const buttons = center ? idle ? ['start'] : done ? ['cancel'] : data.confirmation ? ['apply','cancel'] : ['cancel']
+    : done || idle ? [] : ['offered','selected'].includes(phase) ? [phase === 'offered' ? 'choose' : 'allow','decline'] : ['decline']
+  if (!center && phase === 'offered' && data.suggestion) buttons.unshift('create')
+  byId('share-apply').textContent = phase === 'pending' ? 'Проверить и продолжить' : 'Подтвердить обмен'
+  byId('share-cancel').textContent = done ? 'Готово' : 'Отменить запрос'
+  document.querySelectorAll('[data-share]').forEach(button => { button.hidden = !buttons.includes(button.dataset.share) })
+}
+async function shareRequest(action, data) {
+  const version = ++shareVersion
+  const response = await fetch('share/' + action, {
+    method: data ? 'POST' : 'GET', redirect:'error',
+    headers:{'X-SCC-Setup': key || '', 'X-CSRF-Token': csrf || '', 'Content-Type':'application/json'},
+    body: data ? JSON.stringify(data) : undefined
+  })
+  if (!response.ok) throw Error('Запрос не выполнен. Проверьте связь и выберите доступную папку вне системных каталогов и других папок Syncthing.')
+  const result = await response.json()
+  if (version === shareVersion) drawShare(result)
+}
+async function loadShare() {
+  if (!sharing) await shareRequest('status')
+}
+async function shareAction(action) {
+  if (busy || !shareState || (sharing && action !== 'cancel')) return
+  const {operation, choice, confirmation} = shareState
+  const data = action === 'start' ? {agent:byId('share-agent').value} : {operation}
+  if (action === 'allow') data.choice = choice
+  if (['start','allow'].includes(action) && !byId('control-option').hidden && byId('control-files').checked) data.control = true
+  if (action === 'apply') data.confirmation = confirmation
+  sharing = true
+  byId('notice').textContent = ''
+  if (action === 'apply') drawShare({...shareState, phase:'applying', confirmation:null})
+  byId('share-buttons').disabled = action !== 'apply'
+  byId('share-info').textContent = ['start','choose'].includes(action) ? 'Выберите папку в системном окне…' : 'Проверяем состояние…'
+  try {
+    await shareRequest(action, data)
+  } catch (error) {
+    warn(error)
+  } finally {
+    byId('share-buttons').disabled = sharing = false
+    await refresh()
+  }
+}
+byId('share-agent').onchange = () => {
+  byId('control-files').checked = false
+  document.querySelector('[data-share=start]').disabled = !byId('share-agent').value
+}
+document.querySelectorAll('[data-share]').forEach(button => {
+  button.onclick = () => shareAction(button.dataset.share)
+})
+
 function lanText(title, detail, code = '') {
   byId('lan-heading').textContent = title
   byId('lan-detail').textContent = detail
@@ -228,34 +545,209 @@ async function showObservers() {
   const response = await fetch('/api/agents')
   if (!response.ok || currentStage !== 'ready') { box.hidden = true; return }
   const agents = (await response.json()).items.filter(row => ['online','offline'].includes(row.status))
+  await loadShare()
+  peers(agents)
+  if (shareState) drawShare(shareState)
   const rows = agents.map(agent => {
     const row = document.createElement('div')
     const status = agent.status !== 'online' ? 'Нет связи' : agent.observation_fresh ? 'На связи' : 'Нет свежих данных'
     const source = agent.folders.some(folder => folder.allow_files)
-    const transfer = source ? 'Доступ к файлам проверяется в панели' : 'Передача файлов отключена'
+    const transfer = source ? 'Доступ к файлам проверяется в панели' : 'Веб-доступ к файлам отключён'
     row.textContent = agent.display_name + ' · ' + status + ' · ' + transfer
     return row
   })
   box.replaceChildren(...rows)
   box.hidden = !rows.length
 }
-async function ownerPanel() {
+let copyRevision = 0
+function clearCopies(message = '') {
+  copyRevision++
+  byId('updates').hidden = true
+  byId('build-info').textContent = ''
+  byId('copy-list').textContent = ''
+  byId('copy-status').textContent = message
+  byId('backup').hidden = true
+}
+byId('recovery').ontoggle = async () => {
+  byId('restore-password').value = ''
+  byId('restore').hidden = true
+  if (!byId('recovery').open) return
+  const info = byId('recovery-info')
+  info.textContent = 'Проверяем копии…'
+  try {
+    const response = await fetch('recovery/list', {headers: {'X-SCC-Setup': key}})
+    if (!response.ok) throw Error()
+    const {copies, postgres} = await response.json()
+    const menu = byId('restore-copy')
+    menu.replaceChildren()
+    const notes = []
+    for (const copy of copies) {
+      const label = new Date(copy.created).toLocaleString('ru-RU') +
+        (copy.kind === 'manual' ? ' · по запросу' : ' · до обновления')
+      if (copy.compatible) menu.add(new Option(label, JSON.stringify(copy)))
+      else notes.push(label + ' — повреждена или несовместима.')
+    }
+    info.textContent = [menu.length ? 'Совместимые копии для PostgreSQL ' + postgres :
+      'Нет доступных совместимых копий.', ...notes].join(' ')
+    byId('restore').hidden = !menu.length
+  } catch {
+    info.textContent = 'Не удалось получить копии. Для работающего центра войдите как владелец.'
+  }
+}
+byId('cancel-restore').onclick = () => { byId('recovery').open = false }
+byId('restore').onsubmit = async event => {
+  event.preventDefault()
+  if (busy) return
+  busy = true
+  cancelRead()
+  const {kind, sha256} = JSON.parse(byId('restore-copy').value)
+  const password = byId('restore-password').value
+  byId('recovery').open = false
+  try {
+    const response = await fetch('recovery/apply', {
+      method: 'POST', signal: AbortSignal.timeout(10000),
+      headers: {'Content-Type': 'application/json', 'X-SCC-Setup': key, 'X-CSRF-Token': csrf || ''},
+      body: JSON.stringify({kind, sha256, password, confirm: true})
+    })
+    if (!response.ok) throw Error('Запрос отклонён. Откройте список копий заново.')
+  } catch (error) {
+    warn(error)
+  } finally {
+    busy = false
+    await refresh()
+  }
+}
+async function readCopies() {
+  if (currentStage !== 'ready' || !byId('maintenance').open || busy) return
+  const id = ++copyRevision
+  if (!csrf) {
+    clearCopies('Войдите в панель как владелец, затем вернитесь к мастеру.')
+    return
+  }
+  try {
+    const response = await fetch('maintenance', {
+      headers: {'X-SCC-Setup': key || ''}, signal: AbortSignal.timeout(10000)
+    })
+    if (!response.ok) throw Error()
+    const info = await response.json()
+    if (id !== copyRevision || currentStage !== 'ready') return
+    if (!info.database_ready || !info.worker_alive || !info.alerts_alive) throw Error()
+    byId('build-info').textContent = 'SCC ' + info.version + ' · сборка ' + info.build.slice(0, 12) +
+      '\nPostgreSQL ' + info.postgres + ' доступна. Службы расписаний и уведомлений запущены.' +
+      (info.bundled_syncthing ? '\nВ комплект входит Syncthing ' + info.bundled_syncthing + '.' : '')
+    const labels = {update: 'До обновления', manual: 'По запросу'}
+    byId('copy-list').textContent = Object.entries(info.copies).map(([kind, date]) =>
+      labels[kind] + ' · ' + (date ? new Date(date).toLocaleString('ru-RU') : 'копия недоступна')
+    ).join('\n') || 'На этом компьютере пока нет копий.'
+    byId('copy-status').textContent = info.queued ?
+      'Копия запланирована. SCC создаст её при следующем запуске центра до открытия базы.' : ''
+    byId('backup').hidden = info.queued
+    byId('updates').hidden = false
+  } catch {
+    if (id === copyRevision) clearCopies('Состояние не подтверждено. Повторяем проверку.')
+  }
+}
+byId('maintenance').ontoggle = () => {
+  clearCopies()
+  if (byId('maintenance').open && currentStage === 'ready') {
+    if (csrf) readCopies()
+    else if (!busy) refresh()
+  }
+}
+let checkedUpdate
+async function sendUpdate(apply) {
+  const input = byId('update-file')
+  const file = input.files[0]
+  if (!file || busy || !csrf || (apply && checkedUpdate?.file !== file)) return
+  const headers = {'X-SCC-Setup': key, 'X-CSRF-Token': csrf}
+  if (apply) headers['X-SCC-Build'] = checkedUpdate.build
+  checkedUpdate = null
+  const info = byId('update-info')
+  byId('update-confirm').hidden = true
+  input.disabled = busy = true
+  cancelRead()
+  info.textContent = apply ? 'Готовим обновление…' : 'Проверяем подпись, совместимость и файлы…'
+  try {
+    const response = await fetch('update/' + (apply ? 'apply' : 'check'), {
+      method: 'POST', headers, body: file, signal: AbortSignal.timeout(240000)
+    })
+    if (response.status === 507) throw Error('Недостаточно места для второй сборки и копии базы.')
+    if (!response.ok) throw Error('Обновление отклонено. Нужен целый совместимый пакет доверенного издателя и вход владельца.')
+    if (apply) {
+      input.value = ''
+      info.textContent = 'Дождитесь открытия мастера. Если связь оборвалась, запустите SCC повторно.'
+    } else {
+      const result = await response.json()
+      checkedUpdate = {file, build: result.build}
+      info.textContent = 'Подпись и совместимость проверены. ' + result.platform + ' ' + result.arch +
+        ' · ' + result.postgres + '\nСейчас №' + result.previous + ' · ' + result.current.slice(0, 12) +
+        '\nПосле обновления SCC ' + result.version + ' №' + result.sequence + ' · ' + result.build.slice(0, 12)
+      byId('update-confirm').hidden = false
+    }
+  } catch (error) {
+    input.value = ''
+    info.textContent = error instanceof TypeError ? 'Связь прервана. Откройте SCC для проверки.' : error.message
+  } finally {
+    input.disabled = busy = false
+    await refresh()
+  }
+}
+byId('update-file').onchange = () => sendUpdate(false)
+byId('install-update').onclick = () => sendUpdate(true)
+byId('cancel-update').onclick = () => {
+  checkedUpdate = null
+  byId('update-file').value = byId('update-info').textContent = ''
+  byId('update-confirm').hidden = true
+}
+byId('backup').onclick = async () => {
+  if (!csrf || busy || currentStage !== 'ready') return
+  busy = true
+  cancelRead()
+  clearCopies('Проверяем запрос…')
+  try {
+    const response = await fetch('maintenance/backup', {
+      method: 'POST', signal: AbortSignal.timeout(10000),
+      headers: {'X-SCC-Setup': key || '', 'X-CSRF-Token': csrf}
+    })
+    if (!response.ok) throw Error()
+  } catch {
+    warn(Error('Ответ на запрос копии не подтверждён. Сверьте состояние в мастере.'))
+  } finally {
+    busy = false
+    await refresh()
+  }
+}
+async function ownerPanel(enabled) {
   const session = await fetch('/api/auth/me')
   if (currentStage !== 'ready') return
   if (!session.ok) {
     csrf = null
+    clearCopies('Войдите в панель как владелец, затем вернитесь к мастеру.')
+    if (!enabled) return
+    shareVersion++
+    byId('sharing').hidden = true
+    byId('file-controls').hidden = true
     currentProof = null
     byId('observers').hidden = true
-    lanButtons(['invite'])
+    lanButtons(['invite', 'login'])
     lanText('Другие компьютеры', 'Для приглашения потребуется войти в центр.')
     return
   }
-  csrf = (await session.json()).csrf_token
+  const identity = await session.json()
+  if (identity.user?.role === 'operator') {
+    location.replace('/#/overview')
+    return
+  }
+  if (currentStage !== 'ready') return
+  csrf = identity.csrf_token
+  readCopies()
+  if (!enabled) return
   const info = await lanRequest('status')
   if (currentStage !== 'ready') return
   byId('auth').hidden = true
   currentProof = info.proof
   byId('observers').hidden = true
+  if (info.expires) byId("sharing").hidden = true
   if (!info.expires) {
     showObservers().catch(warn)
     lanText('Другие компьютеры', info.unavailable ? 'Сетевой порт недоступен. Повторите запуск.' : 'Разрешите устройству в локальной сети передавать сведения о синхронизации.')
@@ -273,7 +765,14 @@ async function ownerPanel() {
 function renderLan(stage, enabled, link, proof, error) {
   const entering = stage !== currentStage
   currentStage = stage
+  byId('maintenance').hidden = stage !== 'ready'
+  if (stage !== 'ready') clearCopies()
+  if (stage === 'ready' && !enabled && byId('maintenance').open) ownerPanel(false).catch(warn)
   byId('pairing').hidden = !enabled || !['ready','invitation','verify','paired'].includes(stage)
+  if (entering || byId('pairing').hidden) {
+    shareVersion++
+    byId('sharing').hidden = true
+  }
   if (byId('pairing').hidden) return
   if (entering) {
     lanButtons([])
@@ -281,7 +780,7 @@ function renderLan(stage, enabled, link, proof, error) {
     byId('join').hidden = stage !== 'invitation'
   }
   if (stage === 'ready') {
-    ownerPanel().catch(warn)
+    ownerPanel(true).catch(warn)
   } else if (stage === 'invitation') {
     lanText('Поиск центра', error ? pairingError : 'Можно выбрать найденный центр или ввести код вручную.')
     lanButtons(['find'])
@@ -291,6 +790,9 @@ function renderLan(stage, enabled, link, proof, error) {
     lanText('Код проверки', 'После подтверждения центр увидит имя этого компьютера и состояние его папок.', proof)
     lanButtons(['confirm','decline'])
   } else if (stage === 'paired') {
+    loadShare().then(() => {
+      if (link !== 'online') byId('sharing').hidden = true
+    }).catch(warn)
     const statuses = {
       waiting: 'Ожидаем подтверждения владельца',
       connecting: 'Устанавливаем соединение',
@@ -319,7 +821,9 @@ async function findCenters() {
 }
 async function linkAction(action, data = {}) {
   if (busy) return
-  if (action === 'invite' && !csrf) {
+  if (action === 'login' || (action === 'invite' && !csrf)) {
+    byId('auth-submit').textContent = action === 'login' ? 'Войти' : 'Войти и пригласить'
+    byId('auth-submit').dataset.next = action
     byId('auth').hidden = false
     byId('auth-password').focus()
     return
@@ -353,10 +857,16 @@ byId('auth').onsubmit = async event => {
       method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({login:byId('auth-login').value.trim().toLowerCase(), password})
     })
-    if (!response.ok) throw Error('Не удалось войти. Проверьте имя и пароль владельца.')
-    csrf = (await response.json()).csrf_token
+    if (!response.ok) throw Error('Не удалось войти. Проверьте имя и пароль.')
+    const identity = await response.json()
+    if (identity.user?.role === 'operator') {
+      location.replace('/#/overview')
+      return
+    }
+    csrf = identity.csrf_token
     byId('auth').hidden = true
-    await linkAction('invite')
+    if (byId('auth-submit').dataset.next === 'login') await refresh()
+    else await linkAction('invite')
   } catch (error) { warn(error) }
 }
 refresh()

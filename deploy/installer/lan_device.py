@@ -1,9 +1,10 @@
-"""Outbound, read-only A18 worker for an enrolled portable device."""
+"""Outbound worker and local consent handler for an enrolled portable device."""
 
 import json
 import secrets
 import socket
 import threading
+from time import monotonic
 from typing import Annotated
 from uuid import uuid4
 
@@ -11,11 +12,15 @@ from app.agents import protocol as wire
 from app.contracts.types import DisplayName
 from app.registry.resolver import configured_connection
 from app.syncthing_adapter import HttpSyncthingAdapter
+from file_control import DeviceChoices, FileClient
+from folder_exchange import Receiver
 from invitation import comparison
 from lan_transport import code, decode, discover, exchange
 from local_stack import write_private
+from pause_consent import LocalChoices
 from pydantic import Field, TypeAdapter
 
+from agent.center import CenterError
 from agent.profile import Profile
 from agent.worker import Worker
 
@@ -29,12 +34,17 @@ class Rejected(Exception):
     pass
 
 
-class Device:
+class Device(FileClient):
     def __init__(self, state):
+        self.receiver = Receiver(state, self)
+        self.controls = DeviceChoices(state)
+        self.share_pending = False
         self.path = state.home / "lan-device.json"
         self.isolated = state.isolated
         self.source = state.source
         self.stop = threading.Event()
+        self.wake = threading.Event()
+        self.pauses = LocalChoices(state, self)
         self.thread = None
         self.adapter = None
         self.record = None
@@ -47,7 +57,7 @@ class Device:
             raise ValueError
         if self.path.is_file():
             self.record = json.loads(self.path.read_bytes())
-            self.start()
+            self.launch()
             return
         endpoint, tag = decode(locator, self.isolated)
         credential = secrets.token_urlsafe(32)
@@ -84,7 +94,7 @@ class Device:
         self.profile()
         self.source.remember()
         self.save()
-        self.start()
+        self.launch()
 
     def save(self):
         write_private(self.path, json.dumps(self.record).encode())
@@ -103,14 +113,15 @@ class Device:
             syncthing_url=settings.base_url.get_secret_value(),
             syncthing_key=settings.api_key,
             watch=tuple(data["watch"]),
+            allow_pause=tuple(self.pauses.active),
         )
 
-    def start(self):
+    def launch(self):
         profile = self.profile()
         self.adapter = HttpSyncthingAdapter(
             profile.connection(), expected_device_id=profile.device_id
         )
-        self.worker = Worker(profile, self, self.adapter)
+        self.worker = Worker(profile, self, self.adapter, pause_guard=self.pauses.allowed)
         _, tag = decode(self.record["locator"], self.isolated)
         self.proof = comparison(
             self.record["pin"], tag, wire.token_digest(self.record["credential"])
@@ -121,6 +132,8 @@ class Device:
 
     def close(self):
         self.stop.set()
+        self.wake.set()
+        self.receiver.close()
         if self.adapter:
             self.adapter.close()
         if self.thread:
@@ -137,10 +150,35 @@ class Device:
         _, reply = exchange(endpoint, payload, data["pin"])
         return reply
 
+    def files_call(self, kind, payload):
+        answer = self.request("metadata", kind=kind, payload=payload)
+        if answer.get("status") != "ok":
+            raise CenterError(404)
+        return answer["data"]
+
+    def start(self, command_id, identity):
+        response = self.request(
+            "pause-start", command=str(command_id), identity=identity.model_dump(mode="json")
+        )
+        if response["status"] != "ok":
+            raise CenterError(409)
+        return wire.AgentLease.model_validate(response["lease"])
+
+    def receipt(self, command_id, receipt):
+        response = self.request(
+            "pause-receipt", command=str(command_id), receipt=receipt.model_dump(mode="json")
+        )
+        if response["status"] != "ok":
+            raise CenterError(409)
+        self.wake.set()
+
     def session(self):
+        decisions = self.pauses.decisions()
         response = {"status": "denied"}
         if not self.record["pending"] or self.record.get("submitted"):
-            response = self.request("session")
+            response = self.request(
+                "session", stopped=self.controls.stopped(self.record["agent_id"]), pause=decisions
+            )
         if response["status"] == "denied" and self.record["pending"]:
             # Always check the saved credential first. A lost registration reply is recoverable.
             profile = self.worker.profile
@@ -167,17 +205,33 @@ class Device:
             )
             if result["status"] != "ok":
                 raise Rejected("duplicate" if result["status"] == "duplicate" else "denied")
-            response = self.request("session")
+            response = self.request(
+                "session", stopped=self.controls.stopped(self.record["agent_id"]), pause=decisions
+            )
         if response["status"] != "ok":
             raise Rejected("denied")
         session = wire.AgentSession.model_validate(response["data"])
         if self.record["pending"]:
             self.record["pending"] = False
             self.save()
+        self.pauses.sync(session, response.get("pauses", []), decisions)
+        updated = self.profile()
+        if bool(self.worker.profile.allow_pause) != bool(updated.allow_pause):
+            replacement = HttpSyncthingAdapter(
+                updated.connection(), expected_device_id=updated.device_id
+            )
+            self.adapter.close()
+            self.adapter = self.worker.adapter = replacement
+        self.worker.profile = updated
+        self.controls.sync(self.worker, response.get("controls", {}))
+        self.share_pending = response.get("sharing") is True
         return session
 
     def heartbeat(self, heartbeat):
         response = self.request("heartbeat", heartbeat=heartbeat.model_dump(mode="json"))
+        if response["status"] == "duplicate":
+            # The center can revoke a folder between session lookup and heartbeat.
+            raise ConnectionError
         if response["status"] != "ok":
             raise Rejected("denied")
         return wire.AgentOffer.model_validate(response["data"])
@@ -199,12 +253,25 @@ class Device:
 
     def run(self):
         while not self.stop.is_set():
+            self.wake.clear()
             delay = 10
             try:
                 self.status = "online" if self.worker.poll() == "ok" else "source_error"
+                if self.status == "online" and (
+                    self.share_pending
+                    or self.receiver.phase in ("offered", "selected", "allowed")
+                    or self.receiver.decline_pending
+                ):
+                    until = monotonic() + delay
+                    while not self.stop.is_set() and monotonic() < until:
+                        if not self.receiver.tick():
+                            break
+                        self.stop.wait(0.2 if self.receiver.phase == "allowed" else 0.8)
+                    delay = 0
             except Rejected as exc:
                 self.status = str(exc)
                 if self.status != "waiting":
+                    self.receiver.close()
                     return
                 delay = 2
             except Exception:
@@ -215,4 +282,4 @@ class Device:
                     except (OSError, ValueError):
                         pass
                 delay = 4
-            self.stop.wait(delay)
+            self.wake.wait(delay)

@@ -33,7 +33,7 @@ export function NotificationForm({
         onToggle={(event) => setOpen(event.currentTarget.open)}
       >
         <summary>Уведомления о доставке</summary>
-        {open && <LoadSettings {...props} />}
+        {open && <LoadSettings {...props} desktop />}
       </details>
     );
   return (
@@ -44,11 +44,22 @@ export function NotificationForm({
   );
 }
 
-function LoadSettings({ folderId, provider, onFailure }: NotificationProps) {
+function LoadSettings({
+  folderId,
+  provider,
+  onFailure,
+  desktop,
+}: NotificationProps & { desktop?: boolean }) {
   const [revision, setRevision] = useState(0);
   const load = useCallback(
-    (signal: AbortSignal) => provider.notificationSettings(folderId, signal),
-    [folderId, provider],
+    async (signal: AbortSignal) => {
+      const settings = await provider.notificationSettings(folderId, signal);
+      const local = desktop
+        ? await provider.desktopAlerts(folderId, signal)
+        : undefined;
+      return { settings, local };
+    },
+    [desktop, folderId, provider],
   );
   const resource = useResource(load, revision, onFailure);
   return (
@@ -59,7 +70,8 @@ function LoadSettings({ folderId, provider, onFailure }: NotificationProps) {
       />
       {resource.data && (
         <SettingsFields
-          initial={resource.data}
+          initial={resource.data.settings}
+          desktop={resource.data.local}
           folderId={folderId}
           provider={provider}
           onFailure={onFailure}
@@ -71,17 +83,21 @@ function LoadSettings({ folderId, provider, onFailure }: NotificationProps) {
 
 function SettingsFields({
   initial,
+  desktop,
   folderId,
   provider,
   onFailure,
 }: {
   initial: NotificationSettings;
+  desktop?: { available: boolean; enabled: boolean };
   folderId: string;
   provider: ApiProvider;
   onFailure: OnFailure;
 }) {
   const [saved, setSaved] = useState(initial);
   const [enabled, setEnabled] = useState(initial.enabled);
+  const [local, setLocal] = useState(initial.enabled && desktop?.enabled === true);
+  const [savedLocal, setSavedLocal] = useState(desktop?.enabled === true);
   const [seconds, setSeconds] = useState(String(initial.delay_seconds));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -89,7 +105,10 @@ function SettingsFields({
   const [receipt, setReceipt] = useState<NotificationReceipt>();
   const testId = useRef<string>(undefined);
   const value = Number(seconds);
-  const edited = enabled !== saved.enabled || value !== saved.delay_seconds;
+  const edited =
+    enabled !== saved.enabled ||
+    value !== saved.delay_seconds ||
+    local !== savedLocal;
 
   useEffect(() => {
     if (receipt?.state !== "pending") return;
@@ -125,6 +144,16 @@ function SettingsFields({
         delay_seconds: value,
       });
       setSaved(current);
+      if (desktop?.available && savedLocal !== local) {
+        setMessage("Подписка сохранена. Проверяем настройки этого компьютера…");
+        const answer = await provider.saveDesktopAlerts(folderId, local).catch((reason) => {
+          setMessage("Подписка сохранена. Изменение системных оповещений не подтверждено.");
+          throw reason;
+        });
+        if (answer.enabled !== local)
+          throw new Error("Проверьте разрешение на оповещения в системе.");
+        setSavedLocal(answer.enabled);
+      }
       setMessage("Настройки сохранены.");
     } catch (reason) {
       onFailure(reason);
@@ -164,11 +193,29 @@ function SettingsFields({
         <input
           type="checkbox"
           checked={enabled}
-          onChange={(event) => setEnabled(event.target.checked)}
+          onChange={(event) => {
+            setEnabled(event.target.checked);
+            if (!event.target.checked) setLocal(false);
+          }}
           disabled={busy}
         />
         Подписаться на уведомления
       </label>
+      {desktop?.available && (
+        <label className="alert-toggle">
+          <input
+            type="checkbox"
+            checked={enabled && local}
+            disabled={busy || !enabled}
+            onChange={(event) => setLocal(event.target.checked)}
+          />
+          Показывать на этом компьютере при закрытой вкладке
+        </label>
+      )}
+      <p>
+        Записи о задержках и восстановлении доступны на обзоре в журнале этой
+        папки.
+      </p>
       <label>
         Порог задержки, секунды
         <input
@@ -186,16 +233,18 @@ function SettingsFields({
         <button className="btn primary" disabled={busy || !edited}>
           Сохранить
         </button>
-        <button
-          className="btn"
-          type="button"
-          disabled={
-            busy || edited || !saved.enabled || receipt?.state === "pending"
-          }
-          onClick={() => void sendTest()}
-        >
-          Поставить тест в очередь
-        </button>
+        {(!desktop?.available || local) && (
+          <button
+            className="btn"
+            type="button"
+            disabled={
+              busy || edited || !saved.enabled || receipt?.state === "pending"
+            }
+            onClick={() => void sendTest()}
+          >
+            Поставить тест в очередь
+          </button>
+        )}
       </div>
       {message && <p role="status">{message}</p>}
       {receipt && (

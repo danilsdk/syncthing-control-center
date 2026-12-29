@@ -1,0 +1,35 @@
+.objects .setup-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px 28px;
+  margin-bottom: 20px;
+  padding: clamp(16px, 2.2cqw, 28px);
+  border: 1px solid var(--hair);
+  border-radius: 16px;
+  background: var(--panel);
+}
+.objects .setup-next > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.objects .setup-next h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  line-height: 1.24;
+  letter-spacing: -0.02em;
+}
+.objects .setup-next p {
+  margin: 0;
+  max-width: 68ch;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--mute);
+}
+.objects .setup-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}

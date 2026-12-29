@@ -2,7 +2,10 @@ import type {
   AnalyticsSummary,
   AgentInvitation,
   AgentInvitationRequest,
+  LocalInvitation,
   DeviceAgent,
+  DirectControlRule,
+  InventoryView,
   StorageChange,
   StorageSettings,
   TransferTicket,
@@ -12,9 +15,12 @@ import type {
   NotificationReceipt,
   NotificationSettings,
   ScopedFolder,
+  ObserverAccount,
+  ObserverReview,
   AnalyticsQuery,
   EventQuery,
   DeliveryPolicy,
+  DeliverySummary,
   DeliveryVersion,
   Execution,
   ExecutionQuery,
@@ -32,6 +38,15 @@ import type {
   SyncEvent,
 } from "./types";
 import { ProviderError } from "./types";
+import { shareResponse, type ShareAction } from "./sharing/contract";
+import { parseMaintenance } from "./maintenance/contract";
+
+export function canPauseFolder(folder: Folder, node?: Node) {
+  if (!node?.enabled || node.id !== folder.node_id) return false;
+  if (!node.via_agent) return node.allow_commands === true;
+  return node.api_status === "ok" && !node.is_stale && folder.present && !folder.is_stale &&
+    !!folder.agent_access?.agent_id && folder.agent_access.can_pause === true;
+}
 
 export type StoredFile = {
   id: string;
@@ -78,6 +93,8 @@ export type SyncStatus = {
 };
 
 const messages: Record<string, string> = {
+  desktop_unavailable: "Не удалось включить системные оповещения. Проверьте разрешение на этом компьютере.",
+  notification_disabled: "Сначала включите подписку на уведомления для этой папки.",
   agent_conflict: "Проверьте отпечаток и состояние регистрации. Для нового приглашения отзовите прежнюю заявку.",
   invitation_expired: "Срок приглашения истёк. Отзовите его и создайте новое.",
   storage_confirmation_required: "Настройки хранения изменились. Проверьте текущий режим и состав обмена.",
@@ -140,6 +157,8 @@ type ManualRequest = {
 };
 
 class ApiSession {
+  localCenter = false;
+  user?: Session["user"];
   csrfToken: string | null = null;
   readonly resumeKeys = new Map<string, string>();
   readonly manualRequests = new Map<string, ManualRequest>();
@@ -153,6 +172,7 @@ class ApiSession {
 
   clearAuthentication() {
     this.csrfToken = null;
+    this.user = undefined;
     this.resumeKeys.clear();
     this.manualRequests.clear();
     this.manualListeners.forEach((listener) => listener());
@@ -175,7 +195,8 @@ export class ApiProvider implements Provider {
 
   private async request<T>(
     path: string,
-    options: RequestInit = {},
+    { expectAccepted, ...options }: RequestInit & { expectAccepted?: boolean } = {},
+    timeoutMs = 20_000,
   ): Promise<T> {
     const headers = new Headers(options.headers);
     if (options.body) headers.set("Content-Type", "application/json");
@@ -185,7 +206,7 @@ export class ApiProvider implements Provider {
     const abort = () => controller.abort();
     if (options.signal?.aborted) abort();
     else options.signal?.addEventListener("abort", abort, { once: true });
-    const timeout = setTimeout(() => controller.abort(), 20_000);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(path, {
         ...options,
@@ -193,6 +214,12 @@ export class ApiProvider implements Provider {
         headers,
         signal: controller.signal,
       });
+      if (path === "/api/auth/login" || path === "/api/auth/me")
+        this.session.localCenter = response.headers.get("X-SCC-Local-Center") === "1";
+      if (expectAccepted && response.ok) {
+        if (response.status === 202) return undefined as T;
+        throw new ProviderError("Очередь не подтверждена.", "invalid_response");
+      }
       if (response.status === 204) return undefined as T;
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
@@ -225,8 +252,12 @@ export class ApiProvider implements Provider {
       options.signal?.removeEventListener("abort", abort);
     }
   }
+  get currentUser() {
+    return this.session.user;
+  }
   async currentSession() {
     const session = await this.request<Session>("/api/auth/me");
+    this.session.user = session.user;
     this.session.csrfToken = session.csrf_token;
     return session;
   }
@@ -236,6 +267,7 @@ export class ApiProvider implements Provider {
       body: JSON.stringify({ login, password }),
     });
     this.session.clearAuthentication();
+    this.session.user = session.user;
     this.session.csrfToken = session.csrf_token;
     return session;
   }
@@ -259,17 +291,108 @@ export class ApiProvider implements Provider {
         return items;
     }
   }
-  listAccessibleFolders() {
-    return this.all<ScopedFolder>("/api/access/folders");
+  get localCenter() {
+    return this.session.localCenter;
+  }
+  private maintenanceOptions() {
+    if (!this.localCenter || !this.currentUser || this.currentUser.role === "operator" ||
+        !this.session.csrfToken)
+      throw new ProviderError("Нужен вход владельца на компьютере центра.", "setup_required");
+    return { headers: this.localHeaders(), redirect: "error", cache: "no-store", mode: "same-origin" } as const;
+  }
+  async maintenance(signal: AbortSignal) {
+    return parseMaintenance(await this.request<unknown>("/setup/maintenance", {
+      ...this.maintenanceOptions(), signal,
+    }));
+  }
+  async queueBackup() {
+    await this.request<void>("/setup/maintenance/backup", {
+      ...this.maintenanceOptions(), method: "POST", expectAccepted: true,
+    });
+  }
+  listObservers(signal?: AbortSignal) {
+    return this.all<ObserverAccount>("/api/access/operators", signal);
+  }
+  createObserver(login: string, password: string) {
+    return this.request<ObserverAccount>("/api/access/operators", {
+      method: "POST",
+      body: JSON.stringify({ login, password }),
+    });
+  }
+  async observerReview(id: string, signal?: AbortSignal) {
+    const review = await this.request<ObserverReview>(
+      `/api/access/operators/${encodeURIComponent(id)}/review`,
+      { signal },
+    );
+    if (
+      review.account?.id !== id ||
+      typeof review.account.login !== "string" ||
+      typeof review.account.is_active !== "boolean" ||
+      !Array.isArray(review.assignments) ||
+      review.assignments.some((a) =>
+        typeof a?.folder_id !== "string" || !a.label || !a.device ||
+        typeof a.permissions?.view_status !== "boolean" ||
+        typeof a.permissions.read_files !== "boolean" ||
+        typeof a.permissions.upload_files !== "boolean" ||
+        typeof a.permissions.manage_folder !== "boolean"
+      )
+    ) throw new ProviderError("Не удалось проверить права наблюдателя.", "invalid_response");
+    return review;
+  }
+  changeObserver(folder: string, expected: ObserverReview, action: "allow" | "revoke" | "disable") {
+    const account = `/api/access/operators/${encodeURIComponent(expected.account.id)}`;
+    if (action === "disable")
+      return this.request<ObserverAccount>(account, {
+        method: "PATCH",
+        body: JSON.stringify({ is_active: false }),
+      });
+    return this.request<void>(
+      `${account}/folders/${encodeURIComponent(folder)}/observation`,
+      { method: "PUT", body: JSON.stringify({ action, expected }) },
+    );
+  }
+  listAccessibleFolders(signal?: AbortSignal) {
+    return this.all<ScopedFolder>("/api/access/folders", signal);
   }
   folderAlerts(folderId: string, signal?: AbortSignal) {
     return this.request<FolderAlerts>(
       `/api/delivery-alerts/${encodeURIComponent(folderId)}`, { signal },
     );
   }
+  async notificationAlerts(folderId: string, signal?: AbortSignal) {
+    try {
+      const alerts = await this.request<FolderAlerts>(
+        `/api/notifications/${encodeURIComponent(folderId)}/alerts`,
+        { signal, cache: "no-store" },
+      );
+      if (
+        alerts.folder_id !== folderId ||
+        !Array.isArray(alerts.items) ||
+        !Array.isArray(alerts.journal)
+      )
+        throw new ProviderError("Не удалось проверить данные этой копии.", "invalid_response");
+      return alerts;
+    } catch (error) {
+      if (isProviderError(error) && error.status === 404)
+        throw new ProviderError("Нет доступа к диагностике этой копии.", error.code, 404);
+      throw error;
+    }
+  }
   notificationSettings(folderId: string, signal?: AbortSignal) {
     return this.request<NotificationSettings>(
       `/api/notifications/${encodeURIComponent(folderId)}/settings`, { signal },
+    );
+  }
+  desktopAlerts(folderId: string, signal?: AbortSignal) {
+    return this.request<{ available: boolean; enabled: boolean }>(
+      `/api/delivery-alerts/${encodeURIComponent(folderId)}/desktop`,
+      { signal },
+    );
+  }
+  saveDesktopAlerts(folderId: string, enabled: boolean) {
+    return this.request<{ available: boolean; enabled: boolean }>(
+      `/api/delivery-alerts/${encodeURIComponent(folderId)}/desktop`,
+      { method: "PUT", body: JSON.stringify({ enabled }) },
     );
   }
   saveNotificationSettings(folderId: string, settings: NotificationSettings) {
@@ -361,6 +484,66 @@ export class ApiProvider implements Provider {
       { method: "DELETE", signal },
     );
   }
+  private localHeaders() {
+    // The setup key is scoped to the loopback wizard, never to the public API.
+    const key = location.protocol === "http:" && location.hostname === "127.0.0.1"
+      ? sessionStorage.getItem("scc-setup") : null;
+    if (!key) throw new ProviderError("Откройте SCC на компьютере с центром.", "setup_required");
+    return { "X-SCC-Setup": key };
+  }
+  hasLocalSetup() {
+    try {
+      return location.protocol === "http:" && location.hostname === "127.0.0.1" &&
+        !!sessionStorage.getItem("scc-setup");
+    } catch {
+      return false;
+    }
+  }
+  async pausePermission(
+    action: "status" | "request" | "stop", copy: string, agent: string, operation?: string,
+    signal?: AbortSignal,
+  ) {
+    const data = await this.request<{copy: string; agent: string; operation: string | null; status: string}>(
+      "/setup/share/pause-" + action, {
+        method: "POST", headers: this.localHeaders(), signal, redirect: "error", cache: "no-store",
+        body: JSON.stringify({copy, agent, operation}),
+      });
+    if (data.copy !== copy || data.agent !== agent ||
+        !["idle", "waiting", "confirming", "granted", "declined", "expired", "revoked"].includes(data.status) ||
+        (data.status !== "idle" && typeof data.operation !== "string"))
+      throw new ProviderError("Не удалось проверить разрешение.", "invalid_response");
+    return data;
+  }
+  async shareStatus(signal: AbortSignal) {
+    return shareResponse(await this.request<unknown>("/setup/share/status", {
+      signal, headers: this.localHeaders(), redirect: "error", cache: "no-store",
+    }));
+  }
+  async changeShare(change: ShareAction) {
+    const { action, ...fields } = change;
+    return shareResponse(await this.request<unknown>("/setup/share/" + action, {
+      method: "POST", headers: this.localHeaders(), redirect: "error", cache: "no-store",
+      body: JSON.stringify(fields),
+    }, action === "start" ? 210_000 : 60_000));
+  }
+  async localInvitation(signal: AbortSignal) {
+    const data = await this.request<LocalInvitation>("/setup/lan/status", {
+      signal, headers: this.localHeaders(), redirect: "error", cache: "no-store",
+    });
+    if (!Number.isInteger(data.expires) || data.expires < 0 ||
+        !Array.isArray(data.codes) || data.codes.some(code => typeof code !== "string") ||
+        (data.proof !== null && !/^[0-9A-F]{4}( [0-9A-F]{4}){3}$/.test(data.proof)) ||
+        typeof data.approved !== "boolean" || typeof data.unavailable !== "boolean") {
+      throw new ProviderError("Не удалось проверить приглашение.", "invalid_response");
+    }
+    return data;
+  }
+  changeLocalInvitation(action: "invite" | "approve" | "cancel", proof?: string) {
+    return this.request<void>("/setup/lan/" + action, {
+      method: "POST", headers: this.localHeaders(), redirect: "error",
+      body: JSON.stringify(action === "approve" ? { proof } : {}),
+    });
+  }
   listAgents(signal?: AbortSignal) {
     return this.all<DeviceAgent>("/api/agents", signal);
   }
@@ -369,9 +552,9 @@ export class ApiProvider implements Provider {
       method: "POST", body: JSON.stringify(input),
     });
   }
-  confirmAgent(id: string, fingerprint: string) {
+  confirmAgent(id: string, fingerprint: string, nodeId?: string) {
     return this.request<DeviceAgent>(`/api/agents/${encodeURIComponent(id)}/confirm`, {
-      method: "POST", body: JSON.stringify({ fingerprint }),
+      method: "POST", body: JSON.stringify({ fingerprint, node_id: nodeId }),
     });
   }
   revokeAgent(id: string) {
@@ -400,9 +583,35 @@ export class ApiProvider implements Provider {
       { method: "POST", signal },
     );
   }
+  async inventory(folderId: string, signal: AbortSignal) {
+    const data = await this.request<InventoryView>(directPath(folderId) + "/inventory", { signal });
+    const names = (values: unknown) => Array.isArray(values) && values.every((name) => typeof name === "string");
+    if (!Array.isArray(data?.devices) || !names(data.conflicts) ||
+        new Set(data.devices.map((item) => item?.agent_id)).size !== data.devices.length ||
+        !data.devices.every((item) => typeof item?.agent_id === "string" && names(item.pending) &&
+          ["initial", "complete", "settling", "unavailable", "limit", "unknown"].includes(item.status) &&
+          (item.observed_at === null || typeof item.observed_at === "string")))
+      throw new ProviderError("Нет свежих сведений о папке.", "invalid_response");
+    return data;
+  }
+
+  async controlRule(folderId: string, signal: AbortSignal, rule?: DirectControlRule) {
+    const data = await this.request<DirectControlRule>(directPath(folderId) + "/control", {
+      signal, ...(rule && { method: "PUT", body: JSON.stringify(rule) }),
+    });
+    if (!Number.isSafeInteger(data?.revision) || data.revision < 0 ||
+        !Number.isSafeInteger(data.storage_revision) || data.storage_revision < 1 ||
+        !Array.isArray(data.required_device_ids) || !data.required_device_ids.every((id) => typeof id === "string") ||
+        (data.minutes !== null && (!Number.isInteger(data.minutes) || data.minutes < 1 || data.minutes > 43200)))
+      throw new ProviderError("Не удалось прочитать правило папки.", "invalid_response");
+    return data;
+  }
+
   async deliveryHistory(folderId: string, offset: number, signal: AbortSignal, direct = false) {
     const path = direct ? `${directPath(folderId)}/history` : `/api/deliveries/${encodeURIComponent(folderId)}`;
-    const page = await this.request<Page<DeliveryVersion>>(`${path}?limit=100&offset=${offset}`, { signal });
+    const page = await this.request<Page<DeliveryVersion> & { summary?: DeliverySummary }>(
+      `${path}?limit=100&offset=${offset}`, { signal },
+    );
     if (!Array.isArray(page.items) || !Number.isInteger(page.total) || page.offset !== offset)
       throw new ProviderError("История доставки не получена.", "invalid_response");
     return page;
@@ -416,8 +625,8 @@ export class ApiProvider implements Provider {
   listNodes() {
     return this.all<Node>("/api/nodes");
   }
-  listFolders(nodeId: string) {
-    return this.all<Folder>(`/api/nodes/${encodeURIComponent(nodeId)}/folders`);
+  listFolders(nodeId: string, signal?: AbortSignal) {
+    return this.all<Folder>(`/api/nodes/${encodeURIComponent(nodeId)}/folders`, signal);
   }
   listConnections() {
     return this.all<Connection>("/api/connections");

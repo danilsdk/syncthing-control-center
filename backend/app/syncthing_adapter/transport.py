@@ -67,12 +67,15 @@ class HttpTransport:
         timeout: float = 5,
         can_write: Callable[[], bool] | None = None,
     ) -> Response:
-        write = method == "PATCH"
+        create = method == "POST" and path in {"/rest/config/devices", "/rest/config/folders"}
+        if create and can_write is None:
+            raise ValueError("Provisioning requires a live write guard")
+        write = method == "PATCH" or create
         operation = "write" if write else "read"
-        if method not in {"GET", "PATCH"} or not path.startswith("/rest/"):
+        if (method != "GET" and not write) or not path.startswith("/rest/"):
             raise ValueError("Unsupported Syncthing transport operation")
         if can_write is not None and not write:
-            raise ValueError("A write guard requires a PATCH")
+            raise ValueError("A write guard requires a write operation")
         if not 0 < timeout <= 20:
             raise ValueError("Invalid Syncthing HTTP timeout")
         if self._origin.scheme == "https":
@@ -166,7 +169,7 @@ class HttpTransport:
                 if response.status not in ({200, 204} if write else {200}):
                     raise AdapterError("invalid_response", operation=operation)
                 if write:
-                    # An acknowledgement is not evidence that paused has taken effect.
+                    # An acknowledgement is not evidence of the resulting configuration.
                     return Response(b"", "", response.getheader("X-Syncthing-ID"))
                 if response.getheader("Content-Encoding", "identity").lower() != "identity":
                     raise AdapterError("invalid_response")

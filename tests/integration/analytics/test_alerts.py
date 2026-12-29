@@ -10,10 +10,13 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
+from app.agents.direct_files import direct_binding
+from app.analytics.alerts.observer import observe_once
 from app.analytics.alerts.service import reconcile_folder
 from app.config import Settings
 from app.contracts.locks import AdvisoryLocks
 from app.db import Database
+from app.delivery import revisions
 from app.delivery.tracker import DeliveryTracker
 from app.file_gateway.service import _binding
 from app.main import create_app
@@ -22,6 +25,9 @@ from app.models import (
     AppUser,
     DeliveryRecipient,
     DeliveryVersion,
+    DeviceAgent,
+    DeviceInventory,
+    DirectFolder,
     Folder,
     ManagedNode,
     NotificationDelivery,
@@ -66,6 +72,7 @@ def bench(tmp_path, monkeypatch):
     )
     assert url.port and url.port != 5432
     monkeypatch.setenv("SCC_FOLDER_OPERATORS_ENABLED", "1")
+    monkeypatch.delenv("SCC_NOTIFICATION_WEBHOOK_URL", raising=False)
     area = tmp_path / "demo"
     area.mkdir()
     folder_id, other_id, version_id = uuid4(), uuid4(), uuid4()
@@ -211,6 +218,7 @@ def bench(tmp_path, monkeypatch):
             db.execute(delete(AccessAudit).where(AccessAudit.actor_id.in_(fixture_users)))
             db.execute(delete(SyncRule).where(SyncRule.id == rule_id))
             db.execute(delete(Folder).where(Folder.id.in_((folder_id, other_id))))
+            db.execute(delete(DeviceAgent).where(DeviceAgent.node_id.in_(node_ids)))
             db.execute(delete(ManagedNode).where(ManagedNode.id.in_(node_ids)))
             db.execute(delete(AppUser).where(AppUser.id.in_(fixture_users)))
             db.commit()
@@ -233,13 +241,13 @@ def run_pass(bench):
         db.commit()
 
 
-def set_grant(bench, enabled):
+def set_grant(bench, enabled, *, read_files=False):
     result = bench.admin.put(
         f"/api/access/operators/{bench.user}/folders/{bench.folder}",
         headers=bench.admin_headers,
         json={
             "view_status": enabled,
-            "read_files": False,
+            "read_files": read_files,
             "upload_files": False,
             "manage_folder": False,
         },
@@ -264,6 +272,105 @@ def confirm_delivery(bench):
         peer.state = "available"
         peer.observed_at = peer.confirmed_at = bench.clock.now
         db.commit()
+
+
+def test_operator_sees_only_personal_alerts_without_webhook(bench):
+    url = f"/api/notifications/{bench.folder}/alerts"
+    other = f"/api/notifications/{bench.other}/alerts"
+    settings = f"/api/notifications/{bench.folder}/settings"
+    observer = bench.operator
+    anonymous = TestClient(bench.app, base_url=ORIGIN)
+    try:
+        assert anonymous.get(url).status_code == 401
+    finally:
+        anonymous.close()
+    assert observer.get(url).status_code == 404
+    set_grant(bench, True)
+    with bench.database.session() as db:
+        # A previous grant left a receipt for the same user on the other copy.
+        db.add(
+            NotificationDelivery(
+                user_id=UUID(bench.user),
+                folder_id=bench.other,
+                event_id=uuid4(),
+                kind="delivery_delayed",
+                state="cancelled",
+                attempts=0,
+                created_at=NOW,
+                next_attempt_at=NOW,
+                finished_at=NOW,
+            )
+        )
+        db.commit()
+    assert observer.get(other).status_code == 404
+    assert observer.get(url).json()["journal"] == []
+    for client, headers, delay in (
+        (bench.admin, bench.admin_headers, 61),
+        (observer, bench.operator_headers, 60),
+    ):
+        response = client.put(
+            settings, headers=headers, json={"enabled": True, "delay_seconds": delay}
+        )
+        assert response.status_code == 200
+    observe_offline(bench)
+    bench.clock.now += timedelta(seconds=1)
+    run_pass(bench)
+    assert bench.admin.get(url).json()["items"] == []
+    first = observer.get(url).json()
+    assert first["folder_id"] == str(bench.folder)
+    assert [(row["state"], row["reason"]) for row in first["items"]] == [("delayed", "offline")]
+    assert [(row["kind"], row["state"]) for row in first["journal"]] == [
+        ("delivery_delayed", "pending")
+    ]
+    bench.clock.now += timedelta(seconds=1)
+    run_pass(bench)
+    admin_entry = bench.admin.get(url).json()["journal"][0]
+    bench.clock.now += timedelta(seconds=1)
+    confirm_delivery(bench)
+    run_pass(bench)
+    recovered = observer.get(url).json()
+    assert recovered["items"] == []
+    assert [(row["kind"], row["state"]) for row in recovered["journal"]] == [
+        ("delivery_recovered", "pending"),
+        ("delivery_delayed", "cancelled"),
+    ]
+    assert first["journal"][0]["id"] == recovered["journal"][1]["id"]
+    for hidden in (
+        "private-fixture",
+        SOURCE,
+        PEER,
+        "Fixture laptop",
+        str(bench.other),
+        str(bench.version),
+        admin_entry["id"],
+        "allow_commands",
+        "manage_folder",
+    ):
+        assert hidden not in json.dumps([first, recovered])
+    with bench.database.session() as db:
+        own = db.scalars(
+            select(NotificationDelivery.id).where(
+                NotificationDelivery.user_id == UUID(bench.user),
+                NotificationDelivery.folder_id == bench.folder,
+            )
+        )
+        assert {str(key) for key in own} == {entry["id"] for entry in recovered["journal"]}
+
+    # Keep the same authenticated session and even retain a different permission.
+    set_grant(bench, False, read_files=True)
+    assert observer.get(url).status_code == 404
+    set_grant(bench, False)
+    assert observer.get(url).status_code == 404
+    with bench.database.session() as db:
+        assert set(
+            db.scalars(
+                select(AccessAudit.result).where(
+                    AccessAudit.actor_id == UUID(bench.user),
+                    AccessAudit.action == "notification_alerts",
+                    AccessAudit.object_id == bench.folder,
+                )
+            )
+        ) == {"succeeded", "denied"}
 
 
 def test_delay_restarts_recovers_and_uses_current_access(bench, monkeypatch):
@@ -482,3 +589,168 @@ def test_recovery_uses_proof_for_the_replaced_version(bench, confirmed):
             .order_by(NotificationDelivery.created_at)
         )
         assert [(row.kind, row.state, row.event_id) for row in entries] == expected
+
+
+def direct_group(bench):
+    with bench.database.session() as db:
+        db.get(SyncRule, bench.rule).enabled = False
+        agents = []
+        for copy, device in ((bench.folder, SOURCE), (bench.other, PEER)):
+            agent = DeviceAgent(
+                node_id=db.get(Folder, copy).node_id,
+                device_id=device,
+                display_name="Center" if device == SOURCE else "Notebook",
+                folders=[{"folder_id": "shared", "allow_files": True}],
+                invitation_digest=device[0].lower() * 64,
+                credential_digest=device[0].lower() * 64,
+                created_at=NOW,
+                expires_at=NOW,
+                confirmed_at=NOW,
+                last_contact_at=NOW if device == SOURCE else NOW - timedelta(seconds=50),
+                last_observed_at=NOW,
+                observation={
+                    "folders": [{"folder_id": "shared", "can_verify_files": True, "paused": False}]
+                },
+            )
+            agents.append(agent)
+            db.add(agent)
+        db.flush()
+        mode = DirectFolder(
+            folder_id=bench.folder,
+            revision=1,
+            device_only=True,
+            source_agent_id=agents[0].id,
+            members=[{"agent_id": str(agent.id)} for agent in agents],
+        )
+        db.add(mode)
+        db.flush()
+        version = db.get(DeliveryVersion, bench.version)
+        version.device_only = True
+        version.required_evidence = "device_bytes"
+        version.deadline_at = NOW
+        version.binding = direct_binding(mode)
+        admin_id = db.scalar(select(AppUser.id).where(AppUser.login == "admin"))
+        revisions.assign(db, version, [PEER], admin_id, NOW - timedelta(seconds=59))
+        for agent in agents:
+            db.add(
+                DeviceInventory(
+                    folder_id=bench.folder,
+                    agent_id=agent.id,
+                    revision=1,
+                    requested_at=NOW,
+                    observed_at=NOW,
+                    status="complete",
+                    files={version.filename: [64, version.sha256]},
+                )
+            )
+        db.commit()
+        return agents[1].id
+
+
+def wait_kind(bench, kind, expected):
+    until = monotonic() + 10
+    while monotonic() < until:
+        with bench.database.session() as db:
+            rows = db.scalars(
+                select(NotificationDelivery.id).where(
+                    NotificationDelivery.folder_id == bench.folder,
+                    NotificationDelivery.kind == kind,
+                )
+            ).all()
+            if len(rows) == expected:
+                return
+        Event().wait(0.1)
+    pytest.fail(f"{kind}: expected {expected}, saw {len(rows)}")
+
+
+def test_direct_observer_without_server_or_webhook(bench):
+    peer_id = direct_group(bench)
+    settings = bench.settings.model_copy(update={"file_targets": {}, "connections": {}})
+    path = f"/api/notifications/{bench.folder}"
+    report = f"/api/delivery-alerts/{bench.folder}"
+    desktop = report + "/desktop"
+    set_grant(bench, True)
+    for client, headers in (
+        (bench.admin, bench.admin_headers),
+        (bench.operator, bench.operator_headers),
+    ):
+        assert (
+            client.put(
+                path + "/settings", headers=headers, json={"enabled": True, "delay_seconds": 900}
+            ).status_code
+            == 200
+        )
+    assert bench.operator.get(desktop).status_code == 403
+    assert bench.admin.get(desktop).json() == {"available": False, "enabled": False}
+    assert (
+        bench.admin.put(desktop, headers=bench.admin_headers, json={"enabled": True}).status_code
+        == 409
+    )
+    choices = set()
+
+    def configure(owner, folder_id, enabled, now):
+        assert now == NOW
+        (choices.add if enabled else choices.discard)((owner, folder_id))
+
+    bench.app.state.desktop_alerts = SimpleNamespace(
+        enabled=lambda owner, folder: (owner, folder) in choices,
+        configure=configure,
+    )
+    assert bench.admin.put(desktop, json={"enabled": True}).status_code == 403
+    assert (
+        bench.operator.put(
+            desktop, headers=bench.operator_headers, json={"enabled": True}
+        ).status_code
+        == 403
+    )
+    assert not choices
+    for enabled in (True, False):
+        assert bench.admin.put(
+            desktop, headers=bench.admin_headers, json={"enabled": enabled}
+        ).json() == {"available": True, "enabled": enabled}
+        assert bench.admin.get(report).json()["desktop_enabled"] is enabled
+    with TestClient(create_app(settings, Database(settings), clock=bench.clock), base_url=ORIGIN):
+        wait_kind(bench, "delivery_delayed", 2)
+    entry = bench.admin.get(report).json()["items"][0]
+    assert entry["reason"] == "offline" and entry["overdue"]
+    assert entry["original_result"]["status"] == "missed"
+    assert entry["device_name"] == "Notebook" and entry["version_id"] == str(bench.version)
+    public = bench.operator.get(path + "/alerts").json()
+    assert public["items"][0]["device_id"] is None
+    assert all(
+        x not in json.dumps(public) for x in ("Notebook", "private-fixture", str(bench.version))
+    )
+    set_grant(bench, False)
+
+    bench.clock.now += timedelta(seconds=2)
+    with bench.database.session() as db:
+        db.get(DeviceAgent, peer_id).last_contact_at = bench.clock.now
+        recipient = db.get(DeliveryRecipient, (bench.version, PEER))
+        recipient.bytes_agent_id = peer_id
+        recipient.bytes_result = "mismatch"
+        recipient.bytes_checked_at = bench.clock.now
+        db.commit()
+    assert bench.admin.get(report).json()["items"][0]["detail"] == "mismatch"
+    observe_once(bench.app.state, Event())
+    with bench.database.session() as db:
+        recipient = db.get(DeliveryRecipient, (bench.version, PEER))
+        recipient.bytes_result = "match"
+        recipient.bytes_first_verified_at = recipient.bytes_verified_at = bench.clock.now
+        db.get(DeviceInventory, (bench.folder, peer_id)).revision = 0
+        db.commit()
+    observe_once(bench.app.state, Event())
+    assert [r["kind"] for r in bench.admin.get(report).json()["journal"]] == ["delivery_delayed"]
+    with bench.database.session() as db:
+        db.get(DeviceInventory, (bench.folder, peer_id)).revision = 1
+        db.commit()
+    # No HTTP request triggers detection. A new process must pick up the subscription.
+    with TestClient(create_app(settings, Database(settings), clock=bench.clock), base_url=ORIGIN):
+        wait_kind(bench, "delivery_recovered", 1)
+    observe_once(bench.app.state, Event())
+    assert bench.operator.get(path + "/alerts").status_code == 404
+    after = bench.admin.get(report).json()
+    assert after["items"] == []
+    assert [(r["kind"], r["state"]) for r in after["journal"]] == [
+        ("delivery_recovered", "pending"),
+        ("delivery_delayed", "cancelled"),
+    ]

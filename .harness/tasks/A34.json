@@ -1,0 +1,35 @@
+{
+  "id": "A34",
+  "role": "A",
+  "title": "Сохранить исходный результат и историю правок задания для конкретной версии",
+  "branch": "codex/a34-delivery-revisions",
+  "depends_on": [
+    "A25"
+  ],
+  "allow": [
+    "backend/app/models/entities.py",
+    "backend/app/models/__init__.py",
+    "docs/design/a/data-model.md",
+    "backend/app/contracts/dto.py",
+    "docs/contracts.md",
+    "docs/design/a/openapi.json",
+    "tests/contract/shared/test_dto.py",
+    "backend/app/delivery/**",
+    "backend/app/agents/direct_files.py",
+    "backend/app/api/deliveries.py",
+    "backend/migrations/versions/a340_delivery_revisions.py",
+    "tests/integration/delivery/**",
+    "tests/unit/delivery/**",
+    "tests/integration/direct_files/**",
+    "docs/design/a/delivery-revisions.md",
+    "docs/agent-log/a/A34.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#a34",
+  "acceptance": [
+    "Сохранять исходные условия задания конкретной версии и каждое последующее изменение срока, обязательных получателей и способа подтверждения с автором и временем. Для автоматического задания указывать его источник. Сохранить обработку обычных файлов и загрузок из панели.",
+    "Отдельно возвращать исходный результат на срок и текущие наблюдения. Поздняя сверка, перенос срока, замена файла и перезапуск не меняют исходный пропуск. Для старых записей без доказательств показать неполную историю. Неизвестный результат не считать успехом.",
+    "Вернуть сводку по наступившим заданиям с обязательными получателями. Каждое задание учитывать один раз независимо от числа ревизий. Для пустого набора показать отсутствие данных. Сохранить ограничения доступа.",
+    "Проверить новую миграцию PostgreSQL и откат с имеющимися данными после a250_delivery_goals. На управляемых часах проверить опоздание, редактирование и повторный запуск. Актуализировать контракты и OpenAPI."
+  ]
+}

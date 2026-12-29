@@ -24,6 +24,7 @@ from app.syncthing_adapter import WriteAborted
 from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
+from . import agent_route
 from .decisions import Confirmation, classify_confirmation
 
 
@@ -128,9 +129,11 @@ class ReconciliationService:
 
     def run_once(self) -> int:
         processed = 0
-        for execution_id, source in self._pending_ids():
+        for execution_id, source, folder_id, agent_id in self._pending_ids():
             self.ensure_active()
-            if source == "manual":
+            if agent_id is not None:
+                processed += int(agent_route.settle(self, execution_id, folder_id, agent_id))
+            elif source == "manual":
                 processed += int(self._process_manual(execution_id))
             else:
                 processed += int(self._recover_rule_pending(execution_id))
@@ -139,15 +142,21 @@ class ReconciliationService:
             processed += int(self._process_rule(folder_id, rule_id))
         return processed
 
-    def _pending_ids(self) -> list[tuple[UUID, str]]:
+    def _pending_ids(self) -> list[tuple[UUID, str, UUID, UUID | None]]:
         with self.database.session() as session:
-            return list(
-                session.execute(
-                    select(CommandExecution.id, CommandExecution.source)
+            return [
+                (
+                    row.id,
+                    row.source,
+                    row.folder_id,
+                    agent_route.bound_agent(session, row) if row.sent_at is not None else None,
+                )
+                for row in session.scalars(
+                    select(CommandExecution)
                     .where(CommandExecution.status == ExecutionStatus.PENDING)
                     .order_by(CommandExecution.created_at, CommandExecution.id)
-                ).all()
-            )
+                )
+            ]
 
     def _active_rule_ids(self) -> list[tuple[UUID, UUID]]:
         with self.database.session() as session:
@@ -247,7 +256,11 @@ class ReconciliationService:
                 if session.scalar(select(_pending_for_folder(folder_id))):
                     return False
                 node = session.get(ManagedNode, folder.node_id)
-                if node is None or not node.enabled or not self._commands_allowed(node):
+                if node is None or not node.enabled:
+                    return False
+                if node.connection_ref is None:
+                    return self._offer_rule(session, lease, node, folder, rule)
+                if not self._commands_allowed(node):
                     return False
                 try:
                     adapter = self.adapters.for_node(node.id)
@@ -311,6 +324,81 @@ class ReconciliationService:
             self._confirm(target, write_error)
         return True
 
+    def _offer_rule(self, session, lease, node, folder, rule):
+        agent = agent_route.endpoint(session, node, folder, self.clock)
+        if not agent or not agent_route.ready_for_offer(session, agent, folder, self.clock):
+            return False
+        now = self.clock.now_utc()
+        override = session.scalar(CommandExecution.active_override(folder.id, now))
+        if override is not None and not self._actor_active(session, override.requested_by):
+            override = None
+        try:
+            desired = (
+                override.desired_paused
+                if override
+                else calculate_desired_paused(_rule_fields(rule), now)
+            )
+        except ValueError:
+            return False
+        if desired is None or folder.actual_paused == desired:
+            return False
+        row = CommandExecution(
+            id=uuid4(),
+            node_id=node.id,
+            folder_id=folder.id,
+            source="rule",
+            rule_id=rule.id,
+            rule_version=rule.version,
+            rule_snapshot=_snapshot(rule).model_dump(mode="json"),
+            desired_paused=desired,
+            status=ExecutionStatus.PENDING,
+            created_at=now,
+        )
+        return agent_route.dispatch(
+            session,
+            agent,
+            folder,
+            row,
+            self.clock,
+            lease,
+            self.ensure_active,
+            override.override_expires_at if override else None,
+        )
+
+    def _offer_manual(self, session, lease, node, folder, row):
+        agent = agent_route.endpoint(session, node, folder, self.clock)
+        now = self.clock.now_utc()
+        error = self._manual_intent_error(session, row, now)
+        if (
+            not agent
+            or agent.confirmed_at > row.created_at
+            or (agent.observation.get("source_session_id") != row.source_session_id)
+        ):
+            error = error or "commands_disabled"
+        elif not 0 <= (now - row.created_at).total_seconds() < agent_route.STALE_SECONDS:
+            error = error or "stale_intent"
+        if not error:
+            if not agent_route.ready_for_offer(session, agent, folder, self.clock):
+                return False
+            if folder.actual_paused == row.desired_paused:
+                row.observed_paused = folder.actual_paused
+                error = "already_resumed" if row.manual_mode is None else "already_satisfied"
+            elif agent_route.dispatch(
+                session,
+                agent,
+                folder,
+                row,
+                self.clock,
+                lease,
+                self.ensure_active,
+                row.override_expires_at,
+            ):
+                return True
+            else:
+                error = "stale_intent"
+        self._complete_without_confirmation(session, row, ExecutionStatus.CANCELLED, error, now)
+        return True
+
     def _process_manual(self, execution_id: UUID) -> bool:
         with self.database.session() as lookup:
             pending = lookup.get(CommandExecution, execution_id)
@@ -347,7 +435,11 @@ class ReconciliationService:
                     return True
                 now = self.clock.now_utc()
                 error_code = self._manual_intent_error(session, row, now)
-                if error_code is None and not self._commands_allowed(node):
+                if error_code is None and node.connection_ref is None:
+                    return self._offer_manual(session, lease, node, folder, row)
+                if error_code is None and (
+                    row.source_session_id is not None or not self._commands_allowed(node)
+                ):
                     error_code = "commands_disabled"
                 if error_code is not None:
                     self._complete_without_confirmation(
