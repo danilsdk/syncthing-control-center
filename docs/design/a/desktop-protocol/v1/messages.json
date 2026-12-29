@@ -1,0 +1,213 @@
+{
+  "v": 1,
+  "allowed": [
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "pick",
+      "purpose": "folder"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "pick",
+      "purpose": "exchange"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "pick",
+      "purpose": "move"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "pick",
+      "purpose": "update"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "save",
+      "purpose": "diagnostics"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "save",
+      "purpose": "exchange"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "save",
+      "purpose": "move"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "reveal",
+      "copy": "f86e505b-8151-44db-b808-e9ecc339d2cb"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "package",
+      "release": "stable",
+      "platform": "windows-x64"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "package",
+      "release": "stable",
+      "platform": "macos-arm64"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "result",
+      "status": "cancelled"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "result",
+      "status": "denied"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "result",
+      "status": "unsupported_version"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "result",
+      "status": "saved"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "removal",
+      "status": "retained"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "removal",
+      "status": "residual"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "removal",
+      "status": "unknown"
+    }
+  ],
+  "denied": [
+    {
+      "v": 0,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "pick",
+      "purpose": "folder"
+    },
+    {
+      "v": 2,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "pick",
+      "purpose": "exchange"
+    },
+    {
+      "v": true,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "pick",
+      "purpose": "folder"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "pick",
+      "purpose": "folder",
+      "path": "../out"
+    },
+    {
+      "v": 1,
+      "id": "../path",
+      "action": "pick",
+      "purpose": "folder"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "pick",
+      "purpose": "execute"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "save",
+      "purpose": "update"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "reveal",
+      "copy": "root"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "package",
+      "release": "stable",
+      "platform": "windows-x64",
+      "url": "https://invalid.example/"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "package",
+      "release": "../dev",
+      "platform": "macos-arm64"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "package",
+      "release": "stable",
+      "platform": "macos-x64"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "run",
+      "command": "unknown"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "removal",
+      "status": "unknown",
+      "port": 1111
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "removal",
+      "status": "ok"
+    },
+    {
+      "v": 1,
+      "id": "c61ad784be9b45f39477f990179f717a",
+      "action": "result",
+      "status": "error",
+      "detail": "secret"
+    },
+    {
+      "v": 1,
+      "action": "pick",
+      "purpose": "move"
+    }
+  ]
+}
