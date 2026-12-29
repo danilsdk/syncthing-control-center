@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import json
 import os
-import re
 import secrets
 import subprocess
 import sys
@@ -38,6 +37,7 @@ from local_stack import (  # noqa: E402
 )
 from local_syncthing import REF, LocalSyncthing, SetupIssue  # noqa: E402
 from panel import serve  # noqa: E402
+from session_file import read_session  # noqa: E402
 
 
 def check():
@@ -359,10 +359,13 @@ def run_profile(home, args):
     session = home / "session"
     with exclusive(home) as acquired:
         if not acquired:
-            if session.is_file() and not args.background:
-                url = session.read_text("ascii")
-                if re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/setup/#[\w-]{43}", url):
-                    webbrowser.open(url)
+            if not args.background:
+                try:
+                    url = read_session(session)
+                except FileNotFoundError:
+                    # The other instance has already released its handoff.
+                    return
+                webbrowser.open(url)
             return
         selected = route(home, ROOT, args.trial)
         if selected:
