@@ -150,9 +150,13 @@ def check(exe, kit, mode):
         assert (home / "desktop.json").exists()
         if mode == "center":
             # Closing the renderer leaves the center online and the next open uses it.
+            assert "theme-saved" in output() and "maintenance-open" in output()
             subprocess.run([exe, kit, root, "resume"], timeout=145, check=True)
             assert descriptor(home)["generation"] == generation
             assert "login" in output()
+            client = Native(descriptor(home)).connect()
+            client.login(owner)
+            assert json.loads(client.call("/_desktop/preferences"))["theme"] == "light"
         if mode == "device":
             assert not (home / "database").exists()
     finally:

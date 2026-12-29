@@ -107,6 +107,34 @@ namespace SCC {
             window.Close();
         }
 
+        static async Task Settings(CoreWebView2 core) {
+            await Until(core, @"const button = Array.from(document.querySelectorAll('button'))
+                .find(item => item.textContent.trim() === 'Настройки');
+                if (!button || button.disabled) return false;
+                button.click(); return true;", "settings", 10000);
+            await Until(core, @"const select = document.querySelector('dialog.desktop-settings[open] select');
+                if (!select || select.value !== 'system') return false;
+                select.value = 'light';
+                select.dispatchEvent(new Event('change', {bubbles:true}));
+                return true;", "theme-selected", 5000);
+            await Until(core, @"if (document.documentElement.dataset.desktopTheme !== 'light') return false;
+                if (window.savedTheme === true) return true;
+                if (!window.readingTheme) {
+                    window.readingTheme = true;
+                    fetch('/_desktop/preferences', {cache:'no-store'}).then(async response => {
+                        window.savedTheme = response.ok && (await response.json()).theme === 'light';
+                    }).finally(() => window.readingTheme = false);
+                }
+                return false;", "theme-saved", 10000);
+            await Until(core, @"const dialog = document.querySelector('dialog.desktop-settings[open]');
+                const button = Array.from(dialog.querySelectorAll('button'))
+                    .find(item => item.textContent.trim() === 'Обслуживание и диагностика');
+                if (!button) return false;
+                button.click(); return true;", "maintenance", 5000);
+            await Until(core, @"const panel = document.querySelector('details.maintenance[open]');
+                return !!panel && panel.innerText.includes('Резервные копии');", "maintenance-open", 10000);
+        }
+
         static async Task Observer(CoreWebView2 core) {
             string password = File.ReadAllText(Path.Combine(root, "reader"));
             if (!Regex.IsMatch(password, @"\A[a-f0-9]{48}\z")) throw new InvalidDataException();
@@ -121,6 +149,7 @@ namespace SCC {
                 fill('password', '" + password + @"');
                 form.requestSubmit(); return true;", "reader-login", 20000);
             await Until(core, @"return document.body.innerText.includes('demoreader') &&
+                !document.querySelector('dialog.desktop-settings, details.maintenance') &&
                 !!document.querySelector('a[href^=""#/folders/""]');", "reader-panel", 20000);
             await core.ExecuteScriptAsync(@"
                 (async () => {
@@ -171,6 +200,7 @@ document.querySelector('#login').value='demoowner';document.querySelector('#pass
                     await Until(core,"let nav=document.querySelectorAll('#root .mast nav a');if(nav.length<2)return false;nav[1].click();return true;","devices",5000);
                     await Until(core,"return location.hash.includes('/devices') && document.querySelectorAll('#root .mast nav a')[1].getAttribute('aria-current')==='page';","devices-active",10000);
                     await Until(core,"return !document.cookie.includes('scc_window') && !location.href.includes('setup/#');","private",3000);
+                    await Settings(core);
                     window.WindowState = FormWindowState.Minimized;
                     Record("minimized");
                     var elapsed = Stopwatch.StartNew();
