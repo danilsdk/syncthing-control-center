@@ -159,12 +159,14 @@ def create_panel(state, stop):
         return state.maintenance
 
     if getattr(state, "desktop", None) is not None:
+        from desktop.imports import mount as mount_imports
         from desktop.preferences import mount
 
         from desktop.wizard import Picker, status as desktop_status
 
         picker = Picker()
         mount(panel, state, link_lock)
+        mount_imports(panel, state, authorize, link_lock)
 
         @panel.get("/_desktop/status")
         async def background(response: Response):
