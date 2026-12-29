@@ -1,10 +1,9 @@
 'use strict'
 const byId = id => document.getElementById(id)
-const desktop = !!document.querySelector('meta[name="scc-desktop"][content="1"]')
-const key = desktop ? 'desktop-v1' : location.hash.slice(1) || sessionStorage.getItem('scc-setup')
+const inWindow = !!document.querySelector('meta[name="scc-desktop"][content="1"]')
+const key = inWindow ? 'desktop-v1' : location.hash.slice(1) || sessionStorage.getItem('scc-setup')
 history.replaceState(null, '', location.pathname)
 if (key) sessionStorage.setItem('scc-setup', key)
-const inWindow = !!document.querySelector('meta[name="scc-desktop"][content="1"]')
 const descriptions = {
   choose: ['Как использовать этот компьютер?', 'Выберите роль. Центр нужен только на одном компьютере.'],
   starting: ['Подготавливаем установку'],
@@ -57,7 +56,7 @@ async function request(action, body) {
     method: action === 'state' ? 'GET' : 'POST',
     signal: action === 'state' ? AbortSignal.timeout(12000) : undefined,
     headers: {'X-SCC-Setup': key || '', 'Content-Type': 'application/json',
-      ...(desktop && action !== 'state' && csrf ? {'X-CSRF-Token': csrf} : {})},
+      ...(inWindow && action !== 'state' && csrf ? {'X-CSRF-Token': csrf} : {})},
     body: body && JSON.stringify(body),
   })
   if (!response.ok) {
@@ -198,7 +197,7 @@ async function removeKit(apply) {
       if (!Number.isInteger(result.port) || result.port < 1024 || result.port > 65535) throw TypeError()
       leaving = true
       sessionStorage.removeItem('scc-setup')
-      if (desktop) {
+      if (inWindow) {
         status.textContent = 'Завершаем удаление. Дождитесь подтверждения приложения.'
         return
       }
