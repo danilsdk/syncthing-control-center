@@ -25,7 +25,7 @@ async function main() {
     return page
   }
   try {
-    const [center, device] = await Promise.all(process.argv.slice(2).map(open))
+    const [center, device] = await Promise.all(process.argv.slice(2, 4).map(open))
     const button = (page, name) => page.getByRole("button", {name})
     await button(center, /Этот компьютер/).click()
     await button(center, /Продолжить без Syncthing/).click()
@@ -60,6 +60,25 @@ async function main() {
     assert.equal(watched[0].folder_id, "pair-fixture")
     assert.equal(watched[0].can_pause, false)
     assert(!watched[0].can_transfer_files)
+    // A LAN observation and a browser HTTPS origin have independent trust decisions.
+    const source = new URL(process.argv[4])
+    assert.equal(source.origin, "https://127.0.0.1:" + source.port)
+    assert.equal(source.pathname, "/scc-file/v1")
+    const probe = await browser.newPage()
+    try {
+      await assert.rejects(probe.goto(source.href, {timeout: 10000}), /net::ERR_CERT_/)
+    } finally {
+      await probe.close()
+    }
+    const before = agentList.items[0]
+    await expect.poll(async () => {
+      const current = await (await center.request.get(new URL("/api/agents", center.url()).href)).json()
+      const [after] = current.items
+      return current.total === 1 && after.agent_id === before.agent_id &&
+        after.observation_fresh && after.last_observed_at !== before.last_observed_at &&
+        after.observation.folders.length === 1 && !after.observation.folders[0].can_transfer_files
+    }, {timeout: 35000}).toBeTruthy()
+    console.log("Chromium rejected the untrusted file source; fresh observation on the same enrollment OK")
     for (const page of [center,device]) {
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       assert.equal(new URL(page.url()).hash,"")
