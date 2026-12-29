@@ -6,6 +6,7 @@ import { localTime } from "../deliveries/localTime";
 import { readiness, Readiness, useInventory } from "../deliveries/readiness";
 import { useDeliveryHistory } from "../deliveries/history";
 import { CopyChecks, DeviceFiles } from "../desktop/files/DeviceFiles";
+import { LocalImport } from "../desktop/files/LocalImport";
 import type { WorkspaceData } from "../folders";
 import { folderName, folderPath, useSettings } from "../identity";
 import { PageLink, useQueryUpdate, useRoute } from "../navigation";
@@ -81,6 +82,11 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
       </div>
       {desktop ? <>
         <DeviceFiles {...evidence} />
+        {folder?.present && !folder.is_stale && provider.currentUser &&
+          (provider.currentUser.role === undefined || provider.currentUser.role === "administrator") &&
+          <LocalImport key={folderId + "/" + storage.revision} provider={provider} copy={folderId}
+            agents={agents.data} folderId={folder.syncthing_folder_id} storage={storage}
+            versions={history.data?.items} refresh={refreshHistory} onOpen={openVersion} />}
         <ResourceNotice resource={agents} onRetry={refreshAgents} />
       </> : <section className="file-scope storage-panel">
         <h2>Только на устройствах</h2>

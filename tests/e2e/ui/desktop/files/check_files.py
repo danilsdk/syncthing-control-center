@@ -16,9 +16,9 @@ SHARING = HERE.parents[1] / "sharing"
 sys.path[:0] = [str(SHARING), str(HERE.parents[3] / "integration/desktop/runtime")]
 
 
-def check(kit, work):
+def check(kit, work, windows_exe=None, with_import=False):
     from check_panel import center_picker, disconnected_device, local_route
-    from check_runtime import run, wait_for
+    from check_runtime import Native, run, wait_for
 
     home, remote = work / "center", work / "device"
     for profile in (home, remote):
@@ -66,6 +66,27 @@ def check(kit, work):
         return None
 
     def panel(version, stage):
+        if windows_exe:
+            data = "\n".join((owner["password"], binding["copy"], version))
+            marker = work / "lab"
+            marker.touch(exist_ok=False)
+            try:
+                subprocess.run(
+                    [windows_exe, kit, work, stage],
+                    input=data.encode(),
+                    timeout=220 if stage == "import" else 90,
+                    check=True,
+                )
+                assert (work / "steps").read_text().splitlines()[-1] == f"{stage} verified"
+                print("WebView2 OK", stage)
+            finally:
+                marker.unlink()
+                # The real host took the single window grant. Bind again before
+                # checking server history or stopping the disposable core.
+                rebound = Native(center.record).connect()
+                center.cookies.update(rebound.cookies)
+                center.call("/api/auth/me")
+            return
         payload = {
             "origin": center.origin,
             "window": center.cookies["scc_window"],
@@ -83,9 +104,16 @@ def check(kit, work):
         center.login(owner)
         with run(kit, remote) as device:
             wait_for(lambda: device.state()["link"] == "online")
-            left.write_bytes(b"first!")
+            if with_import:
+                (home / "import-demo").mkdir()
+                (home / "import-demo" / name).write_bytes(b"first!")
+                panel("00000000-0000-0000-0000-000000000000", "import")
+                assert left.read_bytes() == b"first!"
+            else:
+                left.write_bytes(b"first!")
             first = wait_for(lambda: matched(b"first!"), 120)
-            panel(first, "matched")
+            if not with_import:
+                panel(first, "matched")
             left.write_bytes(b"second")
             second = wait_for(lambda: matched(b"second"), 120)
             assert second != first and left.read_bytes() == right.read_bytes() == b"second"
@@ -107,11 +135,31 @@ def check(kit, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kit", type=Path)
-    kit = parser.parse_args().kit.resolve(strict=True)
+    parser.add_argument(
+        "--windows-exe", type=Path, help="WebView2 lab built with this test's Lab.cs"
+    )
+    parser.add_argument(
+        "--with-import", action="store_true", help="Exercise A46 with a fixed lab selection"
+    )
+    args = parser.parse_args()
+    if args.with_import and not args.windows_exe:
+        parser.error("--with-import needs the WebView2 lab")
+    kit = args.kit.resolve(strict=True)
+    if args.windows_exe and os.name != "nt":
+        parser.error("--windows-exe requires Windows")
     work = Path(tempfile.gettempdir()).resolve() / ("scc-consent-files-" + secrets.token_hex(12))
     work.mkdir(mode=0o777 if os.name == "nt" else 0o700)
     try:
-        check(kit, work)
+        check(
+            kit,
+            work,
+            args.windows_exe.resolve(strict=True) if args.windows_exe else None,
+            args.with_import,
+        )
+    except Exception:
+        if (work / "steps").is_file():
+            print("WebView2 steps", (work / "steps").read_text().splitlines())
+        raise
     finally:
         if not any(work.rglob("postmaster.pid")) and not any(work.rglob("desktop.json")):
             shutil.rmtree(work)

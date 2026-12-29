@@ -9,6 +9,7 @@ async function desktop(page: Page) {
   const state = {
     peer: "online", transfer: false, mismatch: false, stale: false, supported: true,
     changed: false, owner: true, conflict: false, writes: [] as string[], outside: [] as string[],
+    selection: "normal", saved: false, loseReply: false, reads: 0,
   };
   await page.clock.setFixedTime(new Date(now));
   await page.route("**/*", route => {
@@ -19,14 +20,44 @@ async function desktop(page: Page) {
       state.outside.push(url.origin);
       return route.abort();
     }
-    if (request.method() !== "GET") state.writes.push(path);
+    if (path === "/_desktop/import/status") state.reads++;
+    else if (request.method() !== "GET") state.writes.push(path);
+    if (path.startsWith("/_desktop/import/")) {
+      expect(request.method()).toBe("POST");
+      expect(request.headers()["x-csrf-token"]).toBe("fixture");
+      expect(request.headers()["x-scc-setup"]).toBe("desktop-v1");
+      const body = request.postDataJSON();
+      const target = {copy: folder, directory: "Проекты", local_device: "d0", peer_device: "d1", ignore_rules: true};
+      const file = {...target, id: "a".repeat(32), filename: title, size: 12, sha256: "1".repeat(64)};
+      const receipt = {...file, state: "published", verified: false, observation: "pending"};
+      if (path.endsWith("/status")) {
+        expect(body).toEqual({copy: folder});
+        return route.fulfill({ json: {...target, state: "available", last: state.saved ? receipt : null} });
+      }
+      if (path.endsWith("/pick")) {
+        expect(body).toEqual({copy: folder});
+        if (state.selection === "conflict") return route.fulfill({status: 409, json: {detail: "file_exists"}});
+        if (state.selection === "cancel") return route.fulfill({json: {state: "cancelled"}});
+        return route.fulfill({json: {...file, state: "selected", expires_in: 120,
+          peer_device: state.selection === "wrong" ? "another" : file.peer_device}});
+      }
+      if (path.endsWith("/cancel")) {
+        expect(body).toEqual({copy: folder, id: file.id});
+        return route.fulfill({json: {state: "cancelled"}});
+      }
+      expect(path).toBe("/_desktop/import/publish");
+      expect(body).toEqual({copy: folder, id: file.id, confirm_write: true});
+      state.saved = true;
+      if (state.loseReply) return route.abort();
+      return route.fulfill({json: receipt});
+    }
     if (path === "/_desktop/preferences") return route.fulfill({ json: { theme: "dark" } });
     if (!path.startsWith("/api/")) return route.continue();
     const reply = (json: unknown) => route.fulfill({json});
     const list = (items: unknown[]) => reply({ items, total: items.length, offset: 0, limit: 100 });
     if (path === "/api/auth/me") return route.fulfill({
       headers: { "X-SCC-Desktop": "1", "X-SCC-Local-Center": "1" },
-      json: { user: { id: "demo", login: "demo", role: state.owner ? "administrator" : "operator" },
+      json: { user: { id: "demo", login: "demo", ...(state.owner ? {} : {role: "operator"}) },
         csrf_token: "fixture", expires_at: "2026-03-30T00:00:00Z" },
     });
     if (path === "/api/nodes") return list([{id: "n", display_name: "Дом", enabled: true}]);
@@ -135,4 +166,57 @@ test("Устаревшая папка, отзыв регистрации и вх
   await expect(page.getByText("Доступные папки").first()).toBeVisible();
   await expect(page.locator(".desktop-files, input[type=file], a[download]")).toHaveCount(0);
   expect(state.writes).toEqual([]);
+  expect(state.reads).toBe(0);
+});
+
+for (const width of [390, 1366]) {
+  test("Локальная запись с отдельным согласием, отменой и возвратом · " + width, async ({page}) => {
+    await page.setViewportSize({width, height: 844});
+    const state = await desktop(page);
+    state.loseReply = width === 390;
+    await page.goto(location);
+    const section = page.getByRole("region", {name: "Добавление на этом компьютере"});
+    const add = section.getByRole("button", {name: "Добавить файл"});
+    const publish = section.getByRole("button", {name: "Подтвердить запись"});
+    await expect(section).toContainText("Проекты");
+    await expect(section).toContainText("Ноутбук");
+    state.selection = "cancel";
+    await add.click();
+    await expect(section).toContainText("Выбор отменён");
+    state.selection = "conflict";
+    await add.click();
+    await expect(section).toContainText("Такое имя уже занято");
+    state.selection = "normal";
+    await add.click();
+    await expect(publish).toBeDisabled();
+    await expect(section).toContainText("15 МиБ");
+    await expect(section).toContainText(".stignore");
+    await section.getByRole("button", {name: "Отменить"}).click();
+    await expect(section).toContainText("Добавление отменено");
+    await add.click();
+    await expect(publish).toBeDisabled();
+    await section.getByRole("checkbox").check();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await publish.click();
+    await expect(section).toContainText("Добавлено здесь · " + title);
+    await page.reload();
+    await expect(section).toContainText("Добавлено здесь · " + title);
+    await expect(section.getByRole("button", {name: "Открыть проверку копий"})).toBeVisible();
+    state.changed = true;
+    await page.reload();
+    await expect(section).toContainText("Текущая версия в истории пока не подтверждена");
+    expect(state.writes.filter(p => p.endsWith("/publish"))).toHaveLength(1);
+    expect(state.outside).toEqual([]);
+  });
+}
+
+test("Подмена участника при выборе не даёт разрешения на запись", async ({page}) => {
+  const state = await desktop(page);
+  state.selection = "wrong";
+  await page.goto(location);
+  const section = page.locator(".local-import");
+  await section.getByRole("button", {name: "Добавить файл"}).click();
+  await expect(section).toContainText("Добавление недоступно");
+  await expect(section.getByRole("checkbox")).toHaveCount(0);
+  expect(state.writes).toEqual(["/_desktop/import/pick"]);
 });

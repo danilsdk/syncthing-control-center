@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DeliveryRecipient, DeliveryVersion, DeviceAgent } from "../../types";
 import { copyStatus, folderAccess } from "./evidence";
+import { available, published, selected } from "./import";
 
 const now = Date.parse("2026-03-29T04:30:00Z");
 const time = new Date(now).toISOString();
@@ -16,6 +17,28 @@ const recipient: DeliveryRecipient = {
   confirmed_at: null, evidence: null,
   content_check: { result: "match", current: true, checked_at: time, verified_at: time },
 };
+
+describe("Разрешение на локальную запись", () => {
+  const group = { copy: "copy", source: agent, peer: { ...agent, device_id: "peer" } };
+  const scope = { copy: "copy", directory: "Демо", local_device: "device", peer_device: "peer", ignore_rules: false };
+  const file = { ...scope, id: "1".repeat(32), filename: "demo.txt", size: 6, sha256: "a".repeat(64) };
+  const ticket = { ...file, state: "selected" as const, expires_in: 120 };
+  const receipt = { ...file, state: "published", verified: false, observation: "pending" };
+
+  it("сверяет группу, каталог, срок и имя", () => {
+    expect(selected(ticket, group)).toBe(true);
+    for (const change of [{ copy: "other" }, { expires_in: 0 }, { peer_device: "device" },
+      { filename: "../demo.txt" }, { directory: "D:\\demo" }, { size: 15 * 1024 * 1024 + 1 }])
+      expect(selected({ ...ticket, ...change }, group)).toBe(false);
+  });
+  it("квитанция относится только к выбранным байтам и не подтверждает доставку", () => {
+    expect(published(receipt, group, ticket)).toBe(true);
+    for (const change of [{ id: "2".repeat(32) }, { sha256: "b".repeat(64) }, { verified: true }])
+      expect(published({ ...receipt, ...change }, group, ticket)).toBe(false);
+    expect(available({ ...scope, state: "available", last: receipt }, group)).toBe(true);
+    expect(available({ ...scope, state: "available", last: ticket }, group)).toBe(false);
+  });
+});
 const version = { ended_at: null, evidence_supported: true } as DeliveryVersion;
 const checked = new Set(["device"]);
 

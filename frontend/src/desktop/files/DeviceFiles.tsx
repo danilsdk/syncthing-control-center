@@ -10,7 +10,7 @@ export function DeviceFiles({ storage, agents, folderId, now }: Props) {
   return <section className="file-scope storage-panel desktop-files">
     <h2>Файлы на устройствах</h2>
     <p>Для обычного обмена поместите файл в папку Syncthing на одном из компьютеров группы.
-      Отдельное разрешение на запись из SCC пока недоступно.</p>
+      Добавление из SCC требует отдельного разрешения на каждый файл.</p>
     <h3>Участники и права</h3>
     <ul>{storage.members.map(member => {
       const agent = agents?.find(item => item.agent_id === member.agent_id);

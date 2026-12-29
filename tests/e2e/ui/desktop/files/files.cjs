@@ -18,7 +18,8 @@ async function main() {
       const request = route.request();
       const url = new URL(request.url());
       if (url.origin === test.origin &&
-          (request.method() === "GET" || url.pathname === "/api/auth/login")) return route.continue();
+          (request.method() === "GET" || url.pathname === "/api/auth/login" ||
+            url.pathname === "/_desktop/import/status")) return route.continue();
       unexpected.push("unexpected request");
       return route.abort();
     });

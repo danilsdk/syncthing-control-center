@@ -22,3 +22,9 @@
   line-height: 1.5;
 }
 .objects .desktop-files summary { cursor: pointer; }
+.objects .local-import { overflow-wrap: anywhere; }
+.objects .local-import label { display: flex; align-items: flex-start; gap: 8px; line-height: 1.5; }
+.objects .local-import input[type="checkbox"] { width: 18px; height: 18px; flex-shrink: 0; }
+.objects .local-import .import-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.objects .local-import [role="status"]:empty { display: none; }
+.objects .local-import strong { display: block; margin-bottom: 8px; }
