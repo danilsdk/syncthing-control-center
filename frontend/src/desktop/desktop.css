@@ -1,0 +1,78 @@
+:root[data-desktop-theme="light"] {
+  --canvas: #f3f4f6;
+  --panel: #fff;
+  --raised: #e7e9ed;
+  --ink: #1b2532;
+  --mute: #49576a;
+  --hair: #1b25321f;
+  --accent: #b83d19;
+}
+:root[data-desktop-theme="light"] body { color-scheme: light; }
+:root[data-desktop-theme="light"] .objects :is(.panel,.device-list,.maintenance,.setup-next,.operator,.storage-panel,.folder-well,.device-toolbar) {
+  color: var(--ink);
+  background: var(--panel);
+  border-color: var(--hair);
+}
+:root[data-desktop-theme="light"] .objects :is(.mast,.nav-glass,.btn:not(.primary),.iconbtn,select,input) {
+  color: var(--ink);
+  background: var(--raised);
+  border-color: var(--hair);
+}
+:root[data-desktop-theme="light"] .objects :is(.btn.primary,.btn.primary:hover) { color: white; background: #b83d19; }
+:root[data-desktop-theme="light"] .objects .mast nav a { color: var(--ink); }
+:root[data-desktop-theme="light"] .objects .mast nav a[aria-current] { color: var(--accent); }
+:root[data-desktop-theme] .objects .right-meta { flex-wrap: wrap; }
+/* LocalDevices is shared with the portable build. Keep the offline invitation,
+   omit the portable launch instructions and browser-only release picker. */
+:root[data-desktop-theme] .device-note > h2 + p,
+:root[data-desktop-theme] .local-invite > div:has(+ .installer-platforms),
+:root[data-desktop-theme] .local-invite > .installer-platforms,
+:root[data-desktop-theme] .local-invite > .installer-result { display: none; }
+:root[data-desktop-theme] .local-invite > .device-toolbar { border-top: 0; padding-top: 0; }
+.desktop-overview, .desktop-settings, .desktop-warning {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--hair);
+  border-radius: 18px;
+  padding: clamp(16px, 2vw, 25px);
+  overflow-wrap: anywhere;
+}
+.desktop-warning { margin: 12px auto; max-width: 860px; }
+.desktop-overview { margin-bottom: 12px; }
+.desktop-overview dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr minmax(0, 1.4fr);
+  gap: 18px;
+  margin: 0;
+}
+.desktop-overview dt { color: var(--mute); font-size: 13px; }
+.desktop-overview dd { font-size: 17px; font-weight: 600; margin: 7px 0 0; }
+.desktop-overview a, .desktop-settings a { color: var(--accent); }
+.desktop-overview p, .desktop-settings p { margin: 14px 0 0; font-size: 14px; line-height: 1.5; color: var(--mute); }
+.desktop-settings {
+  width: min(460px, calc(100vw - 32px));
+  overflow-wrap: anywhere;
+  max-height: calc(100dvh - 60px);
+  overflow: auto;
+  box-sizing: border-box;
+  text-align: left;
+  white-space: normal;
+}
+.desktop-settings::backdrop { background: #11182799; }
+.desktop-settings header, .desktop-settings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.desktop-settings header { margin-bottom: 24px; }
+.desktop-settings header h2 { font-size: 20px; margin: 0; }
+.desktop-settings h3 { margin: 20px 0 12px; font-size: 16px; }
+.desktop-settings select { border: 1px solid var(--hair); border-radius: 10px; padding: 10px; }
+.desktop-settings .text-link { display: block; margin: 15px 0 0; }
+.desktop-settings p + button { margin-top: 20px; }
+@media (max-width: 760px) {
+  .desktop-overview dl { grid-template-columns: 1fr; gap: 14px; }
+  .desktop-overview dd { font-size: 16px; margin-top: 4px; }
+}
