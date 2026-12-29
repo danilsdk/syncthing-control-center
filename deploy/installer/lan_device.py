@@ -1,9 +1,11 @@
 """Outbound worker and local consent handler for an enrolled portable device."""
 
+import hashlib
 import json
 import secrets
 import socket
 import threading
+from datetime import UTC, datetime
 from time import monotonic
 from typing import Annotated
 from uuid import uuid4
@@ -50,6 +52,20 @@ class Device(FileClient):
         self.record = None
         self.proof = None
         self.status = "connecting"
+        self.last_contact = None
+        self.last_poll = None
+
+    def summary(self):
+        record = self.record or {}
+        pin = record.get("pin")
+        contact = self.last_contact
+        return dict(
+            center=hashlib.sha256(pin.encode()).hexdigest()[:8] if pin else None,
+            contact=contact.isoformat() if contact else None,
+            fresh=self.last_poll is not None and monotonic() - self.last_poll < 45
+            and self.status == "online" and not self.stop.is_set(),
+            folders=list(record.get("watch", [])),
+        )
 
     def begin(self, locator):
         configured = self.source.settings
@@ -257,6 +273,9 @@ class Device(FileClient):
             delay = 10
             try:
                 self.status = "online" if self.worker.poll() == "ok" else "source_error"
+                if self.status == "online":
+                    self.last_contact = datetime.now(UTC)
+                    self.last_poll = monotonic()
                 if self.status == "online" and (
                     self.share_pending
                     or self.receiver.phase in ("offered", "selected", "allowed")

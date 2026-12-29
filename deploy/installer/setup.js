@@ -3,6 +3,7 @@ const byId = id => document.getElementById(id)
 const key = location.hash.slice(1) || sessionStorage.getItem('scc-setup')
 history.replaceState(null, '', location.pathname)
 if (key) sessionStorage.setItem('scc-setup', key)
+const inWindow = !!document.querySelector('meta[name="scc-desktop"][content="1"]')
 const descriptions = {
   choose: ['Как использовать этот компьютер?', 'Выберите роль. Центр нужен только на одном компьютере.'],
   starting: ['Подготавливаем установку'],
@@ -29,13 +30,20 @@ const descriptions = {
   retired: ['Управление передано', 'Службы этого центра остановлены. Сохраните файл, перенесите его на компьютер, выдавший код, и подтвердите приём в его мастере. Другие компьютеры его не примут.'],
   stopped: ['SCC завершает работу', 'Закройте вкладку. При следующем запуске ваши настройки сохранятся.'],
 }
+if (inWindow) Object.assign(descriptions, {
+  invitation: ['Подключение к центру', 'Откройте раздел «Устройства» на основном компьютере и нажмите «Добавить компьютер». Оба компьютера должны быть в одной локальной сети.'],
+  ready: ['Центр работает', 'Откройте панель или выберите действие обслуживания. Закрытие окна не останавливает службы.'],
+  paired: ['Связь с центром', 'Проверяйте запросы на этом компьютере. Для управления папками нужны отдельные разрешения.'],
+  updating: ['Обновляем центр', 'Проверяем запуск и службы. После подключения приложение покажет результат.'],
+  stopped: ['SCC завершает работу', 'При следующем запуске ваши настройки сохранятся.'],
+})
 const advice = {
   checkpoint: 'Проверьте свободное место и доступ к профилю. Завершите предыдущий запуск SCC. Используйте совместимую сборку и сохраните имеющиеся копии.',
   starting: 'Проверьте доступ к папке SCC и завершите предыдущий запуск.',
   connecting: 'Проверьте доступность выбранного профиля Syncthing.',
   registering: 'Не удалось добавить компьютер. Убедитесь, что выбранный Syncthing работает.',
   api: 'Не удалось открыть панель. Проверьте целостность комплекта и повторите запуск.',
-  database: 'Проверьте место на диске и доступ к профилю. В Windows попробуйте распаковать SCC в папку с латинскими буквами в пути.',
+  database: inWindow ? 'Не удалось запустить базу. Проверьте свободное место и повторите запуск. Если доступна резервная копия, откройте восстановление.' : 'Проверьте место на диске и доступ к профилю. В Windows попробуйте распаковать SCC в папку с латинскими буквами в пути.',
   migrations: 'Не удалось подготовить базу. Сохраните профиль и проверьте версию сборки.',
   worker: 'Проверьте, что предыдущий запуск SCC завершён.',
   agent: 'Проверьте доступность профиля локальной службы.',
@@ -67,11 +75,11 @@ async function request(action, body) {
 function renderSource(stage, sync) {
   const advice = {
     version: 'Для подключения нужен Syncthing 2.1.7. Можно продолжить без подключения.',
-    unsupported: 'Нужен локальный интерфейс HTTP на 127.0.0.1. SCC не меняет настройки существующей установки.',
+    unsupported: inWindow ? 'Не удалось подключить существующий Syncthing. Выберите встроенную службу или продолжите без подключения.' : 'Нужен локальный интерфейс HTTP на 127.0.0.1. SCC не меняет настройки существующей установки.',
     identity_mismatch: 'Идентификатор устройства изменился. Восстановите исходный профиль и повторите подключение.',
     profile: 'Не удалось прочитать профиль. Проверьте права доступа и целостность файлов.',
     auth_error: 'Syncthing отклонил доступ. Проверьте, что запущен выбранный профиль.',
-    bundle: 'Проверка комплекта не прошла. Распакуйте полную сборку SCC в новую папку.',
+    bundle: inWindow ? 'Не удалось проверить компоненты. Восстановите установку SCC.' : 'Проверка комплекта не прошла. Распакуйте полную сборку SCC в новую папку.',
     startup: 'Не удалось запустить Syncthing. Проверьте, свободен ли порт и доступен ли профиль.',
     registration: 'Не удалось добавить компьютер и его папки. Повторите подключение.',
   }
@@ -88,7 +96,7 @@ function renderSource(stage, sync) {
   status.toggleAttribute('data-warn', Boolean(problem))
   status.textContent = problem ? reason : 'Syncthing подключён · Наблюдение'
 }
-function render({stage, actions, recovery, operation, failure, progress, startup, syncthing, lan, link, proof, link_error, role, removal_pending}) {
+function render({stage, actions, recovery, operation, failure, progress, startup, syncthing, lan, link, proof, link_error, role, removal_pending, device_summary}) {
   const [title, detail] = descriptions[stage]
   const entering = currentStage !== stage || !byId('connection').hidden
   byId('wizard').hidden = byId('footer').hidden = false
@@ -123,7 +131,9 @@ function render({stage, actions, recovery, operation, failure, progress, startup
   }[operation] || ''
   result.hidden = !result.textContent
   canShare = syncthing?.source && !syncthing.problem
-  renderLan(stage, lan, link, proof, link_error)
+  const currentLink = device_summary && !device_summary.fresh && link === 'online' ? 'offline' : link
+  renderLan(stage, lan, currentLink, proof, link_error)
+  renderDeviceSummary(device_summary)
   byId('choices').hidden = stage !== 'choose'
   byId('owner').hidden = stage !== 'owner'
   byId('invite-now').hidden = !lan
@@ -297,6 +307,7 @@ async function refresh() {
     byId('connection').hidden = false
     byId('connection-title').textContent = invalid ? 'Сеанс настройки завершён' : 'Нет связи с SCC'
     byId('connection-detail').textContent = invalid ? error.message :
+      inWindow ? 'Проверяем связь с местной службой. Нажмите «Проверить сейчас», чтобы повторить проверку.' :
       'Проверяем состояние автоматически. Если SCC остановлен, откройте его снова на этом компьютере.'
     byId('check-now').hidden = invalid
     byId('check-now').disabled = false
@@ -375,7 +386,7 @@ const phaseText = {
   declined: 'Второй компьютер отклонил запрос.',
   cancelled: 'Запрос остановлен.',
   expired: 'Время подтверждения истекло.',
-  changed: 'Настройки или папка изменились. Проверьте их и создайте новый запрос.'
+  changed: 'Состав группы, путь к папке или разрешения изменились. Обмен остановлен. Снова проверьте участников и папку на обоих компьютерах и создайте новый запрос.'
 }
 const actions = {add_device:'связать устройства', create_folder:'подключить папку', add_member:'добавить участника'}
 function peers(agents) {
@@ -483,9 +494,19 @@ function drawShare(data) {
 }
 async function shareRequest(action, data) {
   const version = ++shareVersion
+  const headers = {'X-SCC-Setup': key || '', 'X-CSRF-Token': csrf || '', 'Content-Type':'application/json'}
+  if (inWindow && (action === 'choose' || (action === 'start' && !data.folder))) {
+    const response = await fetch('share/picker', {
+      method:'POST', redirect:'error', headers, body:JSON.stringify(data)
+    })
+    const ticket = response.ok && await response.json()
+    if (!ticket || ticket.v !== 1 || ticket.action !== 'pick' || ticket.purpose !== 'folder' ||
+        !/^[a-f0-9]{32}$/.test(ticket.id) || version !== shareVersion)
+      throw Error('Запрос выбора папки недоступен. Проверьте связь и повторите выбор.')
+    headers['X-SCC-Picker'] = ticket.id
+  }
   const response = await fetch('share/' + action, {
-    method: data ? 'POST' : 'GET', redirect:'error',
-    headers:{'X-SCC-Setup': key || '', 'X-CSRF-Token': csrf || '', 'Content-Type':'application/json'},
+    method: data ? 'POST' : 'GET', redirect:'error', headers,
     body: data ? JSON.stringify(data) : undefined
   })
   if (!response.ok) throw Error('Запрос не выполнен. Проверьте связь и выберите доступную папку вне системных каталогов и других папок Syncthing.')
@@ -762,6 +783,21 @@ async function ownerPanel(enabled) {
     lanButtons(['cancel'])
   }
 }
+function renderDeviceSummary(data) {
+  byId('device-summary').hidden = !data
+  if (!data) return
+  byId('device-title').textContent = data.center ? 'Привязанный центр · ' + data.center : 'Центр ещё не подтверждён'
+  const contact = data.contact ? new Date(data.contact).toLocaleString('ru-RU') : 'пока не подтверждён'
+  byId('device-contact').textContent = 'Последний подтверждённый контакт — ' + contact
+  byId('device-access').textContent = (data.fresh ? 'Работает наблюдение.' : 'Нет свежей проверки. Показан сохранённый список.') +
+    ' Отдельно разрешайте управление паузой и проверку файлов. Подключение не даёт права на скачивание.'
+  const rows = data.folders.map(name => {
+    const item = document.createElement('li')
+    item.textContent = name
+    return item
+  })
+  byId('device-folders').replaceChildren(...rows)
+}
 function renderLan(stage, enabled, link, proof, error) {
   const entering = stage !== currentStage
   currentStage = stage
@@ -802,7 +838,7 @@ function renderLan(stage, enabled, link, proof, error) {
       duplicate: 'Устройство уже зарегистрировано',
       source_error: 'Центр доступен. Проверьте локальный Syncthing.'
     }
-    lanText(statuses[link], link === 'online' ? 'Наблюдение работает. Эту вкладку можно закрыть.' : 'Состояние синхронизации пока не подтверждено.', link === 'waiting' && proof ? proof : '')
+    lanText(statuses[link], link === 'online' ? (inWindow ? 'Наблюдение работает в фоне.' : 'Наблюдение работает. Эту вкладку можно закрыть.') : 'Состояние синхронизации пока не подтверждено.', link === 'waiting' && proof ? proof : '')
     lanButtons(['denied','duplicate'].includes(link) ? ['forget'] : [])
   }
 }

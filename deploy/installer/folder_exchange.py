@@ -264,11 +264,13 @@ class Sharing:
         self.choosing = False
         self.generation = 0
         self.last_verified = None
+        self.last_change = None
 
     def close(self):
         with self.lock:
             self.generation += 1
             self.last_verified = None
+            self.last_change = None
             if self.job:
                 self.job.stop("cancelled")
                 self.job = None
@@ -287,6 +289,10 @@ class Sharing:
     def poll(self, session, message):
         with self.lock:
             job = self._active()
+            if self.last_change and self.last_change == (
+                session.agent_id, session.device_id, message.get("operation")
+            ):
+                return dict(status="changed", operation=self.last_change[2])
             previous = self.last_verified
             if previous and previous == (
                 session.agent_id,
@@ -365,8 +371,11 @@ class Sharing:
                         if not folder or folder.node_id != local_id or not folder.present:
                             raise ValueError
                         selected = local_id, folder.syncthing_folder_id
+                deadline = monotonic() + 180
                 path = registered_directory(self.state, *selected) if selected else pick(self.state)
                 if path is not None:
+                    if monotonic() >= deadline or generation != self.generation or not authorized():
+                        raise ValueError
                     job = Exchange(self.state, owner, agent_id, path, selected, control)
                     with self.lock:
                         if generation != self.generation or not authorized():
@@ -389,6 +398,10 @@ class Sharing:
                 if job.live():
                     job.stop("cancelled")
                 elif not job.check_owner:
+                    if job.phase == "changed":
+                        self.last_change = (
+                            job.offer.agent_id, job.offer.target.device_id, str(job.offer.operation)
+                        )
                     if job.phase == "verified":
                         self.last_verified = (
                             job.offer.agent_id,
@@ -473,7 +486,7 @@ class Receiver:
             target=grant.chosen.directory.contents if grant.chosen else None,
         )
 
-    def action(self, action, fields):
+    def action(self, action, fields, *, request=None):
         with self.lock:
             if action == "status":
                 return self.view()
@@ -489,6 +502,15 @@ class Receiver:
                 self.close("declined")
                 return self.view()
             if self.device.status != "online" or self.device.stop.is_set():
+                raise ValueError
+            desktop = getattr(self.state, "desktop", None)
+            window = desktop.window if desktop else None
+            if desktop and (
+                not window
+                or not desktop.authorized(request)
+                or self.state.device is not self.device
+                or not self.device.summary()["fresh"]
+            ):
                 raise ValueError
             if action == "allow" and set(fields) - {"control"} == {"operation", "choice"}:
                 if grant.approved or not grant.chosen:
@@ -514,7 +536,17 @@ class Receiver:
         try:
             path = suggestion if action == "create" else pick(self.state)
             with self.lock:
-                if self._active() is not grant or not grant.live():
+                if (
+                    self._active() is not grant
+                    or not grant.live()
+                    or self.device.status != "online"
+                    or self.device.stop.is_set()
+                    or (desktop and (
+                        desktop.window != window
+                        or self.state.device is not self.device
+                        or not self.device.summary()["fresh"]
+                    ))
+                ):
                     raise ValueError
                 if path is not None:
                     local = endpoint(
@@ -668,11 +700,10 @@ class Receiver:
                     self.decline_pending = False
                 return False
             if answer.get("operation") != op or answer["status"] != "active":
-                self.close(
-                    "verified"
-                    if answer.get("operation") == op and answer["status"] == "verified"
-                    else "cancelled"
-                )
+                terminal = answer.get("status")
+                if answer.get("operation") != op or terminal not in {"verified", "changed", "expired"}:
+                    terminal = "cancelled"
+                self.close(terminal)
                 return False
             command = answer.get("command")
             if not command:
