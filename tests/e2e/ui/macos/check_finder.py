@@ -18,14 +18,27 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[4]
-sys.path[:0] = [
-    str(ROOT / "tests/e2e/ui/setup"),
-    str(ROOT / "tests/integration/installer"),
-    str(ROOT / "tests/integration/pairing"),
-]
-from check_package import Session, occupy_previous_port, wait_for
-from check_pairing import with_folder
-from check_wizard import browser
+
+
+def load_test_helpers():
+    # The standalone probes live outside the installable SCC packages.
+    original = sys.path[:]
+    try:
+        sys.path[:0] = [
+            str(ROOT / "tests/e2e/ui/setup"),
+            str(ROOT / "tests/integration/installer"),
+            str(ROOT / "tests/integration/pairing"),
+        ]
+        from check_package import Session, occupy_previous_port, wait_for
+        from check_pairing import with_folder
+        from check_wizard import browser
+
+        return Session, occupy_previous_port, wait_for, with_folder, browser
+    finally:
+        sys.path[:] = original
+
+
+Session, occupy_previous_port, wait_for, with_folder, browser = load_test_helpers()
 
 PORTABLE = Path("Contents/Resources/Portable")
 PROFILE = Path("Library/Application Support/SCC Local")
@@ -51,9 +64,7 @@ def start_app(app, home, *, offline=False):
         "PATH": "/usr/bin:/bin",
         "BROWSER": shlex.quote(str(script)) + " %s",
     }
-    options = [
-        item for key, value in env.items() for item in ("--env", f"{key}={value}")
-    ]
+    options = [item for key, value in env.items() for item in ("--env", f"{key}={value}")]
     started = time.monotonic()
     if offline:
         policy = (
@@ -175,9 +186,7 @@ def check(mounted, root):
         capture.unlink()
         subprocess.run(["/usr/bin/open", initial], check=True, timeout=10)
         wait_for(lambda: capture.is_file() and capture.read_bytes() == session, proc)
-        assert (profiles[0] / "database/postmaster.pid").read_bytes().splitlines()[
-            0
-        ] == pid
+        assert (profiles[0] / "database/postmaster.pid").read_bytes().splitlines()[0] == pid
         app.change("enable")
         assert json.loads(app.call())["startup"]
     previous.parent.mkdir(exist_ok=True)
@@ -225,13 +234,9 @@ def check(mounted, root):
     label = "local.scc.b26-test." + secrets.token_hex(6)
     domain = f"gui/{os.getuid()}"
     entry = root / f"{label}.plist"
-    data.update(
-        Label=label, EnvironmentVariables={"HOME": str(center), "PATH": "/usr/bin:/bin"}
-    )
+    data.update(Label=label, EnvironmentVariables={"HOME": str(center), "PATH": "/usr/bin:/bin"})
     entry.write_bytes(plistlib.dumps(data))
-    subprocess.run(
-        ["/bin/launchctl", "bootstrap", domain, entry], check=True, timeout=15
-    )
+    subprocess.run(["/bin/launchctl", "bootstrap", domain, entry], check=True, timeout=15)
     try:
         until = time.monotonic() + 100
         session = profiles[0] / "session"
@@ -248,9 +253,7 @@ def check(mounted, root):
             time.sleep(0.1)
         assert not (profiles[0] / "database/postmaster.pid").exists()
     finally:
-        subprocess.run(
-            ["/bin/launchctl", "bootout", f"{domain}/{label}"], check=True, timeout=15
-        )
+        subprocess.run(["/bin/launchctl", "bootout", f"{domain}/{label}"], check=True, timeout=15)
 
     shutil.rmtree(moved)
     assert (profiles[0] / "database/base").stat().st_ino == cluster.st_ino
@@ -298,9 +301,7 @@ def check_relocation(
         assert syncthing_identity(profiles[1]) == identities
         link = json.loads((profiles[1] / "lan-device.json").read_bytes())
         assert (link["agent_id"], link["pin"]) == (paired["agent_id"], paired["pin"])
-        assert plistlib.loads(plist.read_bytes())["ProgramArguments"][4] == str(
-            expected
-        )
+        assert plistlib.loads(plist.read_bytes())["ProgramArguments"][4] == str(expected)
         assert json.loads(app.call())["startup"]
         app.change("disable")
         assert not plist.exists()
@@ -330,9 +331,7 @@ def check_offline(app, root):
         wait_for(lambda: center.stage("source"), proc)
         center.change("source/managed")
         wait_for(lambda: center.stage("owner"), proc)
-        center.call(
-            "owner", body={"login": "owner", "password": secrets.token_urlsafe(27)}
-        )
+        center.call("owner", body={"login": "owner", "password": secrets.token_urlsafe(27)})
         center.call("/health/ready")
         device.change("device")
         wait_for(lambda: device.stage("invitation"), worker)
@@ -365,9 +364,7 @@ def main():
             media = root / "media/SCC.app"
             copy_app(mounted / "SCC.app", media)
         finally:
-            subprocess.run(
-                ["/usr/bin/hdiutil", "detach", mounted], check=True, timeout=45
-            )
+            subprocess.run(["/usr/bin/hdiutil", "detach", mounted], check=True, timeout=45)
         check(media, root)
         check_recovery(media, root)
         check_offline(media, root)
