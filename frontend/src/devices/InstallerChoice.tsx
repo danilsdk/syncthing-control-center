@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import type { ApiProvider } from "../provider";
+import type { OnFailure } from "../ui";
+import { installation, platforms as targets, type Platform as Target } from "../desktop/distribution/bridge";
+import { useDistribution } from "../desktop/distribution/useDistribution";
 
 const repository = "danilsdk/syncthing-control-center";
 const releases = {
@@ -41,7 +45,49 @@ async function lookup(source: Source, platform: Platform, signal: AbortSignal): 
   return null;
 }
 
-export function InstallerChoice({ invite, source = releases }: { invite: () => void; source?: Source }) {
+type Props = { provider: ApiProvider; onFailure: OnFailure; invite: () => void };
+
+function DesktopInstaller({ provider, onFailure }: Props) {
+  const [target, setTarget] = useState<Target>();
+  const { send, pending, saved, problem, outcome } = useDistribution(provider, onFailure);
+  const info = installation();
+  return <section className="desktop-installer" aria-label="Установщик SCC">
+    <div>
+      <h2>Комплект для второго компьютера</h2>
+      {info && <p>Выберите систему, чтобы проверить и сохранить установщик. SCC сначала проверит имеющуюся копию.
+        Для получения нового файла нужен интернет.</p>}
+    </div>
+    {info ? <div className="installer-platforms">
+      {(Object.keys(targets) as Target[]).map(os =>
+        <button key={os} type="button" className="btn" aria-pressed={target === os}
+          disabled={pending} onClick={() => { setTarget(os); void send(os); }}>
+          {targets[os]}<span aria-hidden="true">{info.packages?.[os] === "cached" ? "На диске" : "→"}</span>
+        </button>)}
+    </div> : <p>В этой версии SCC получение установщика недоступно. Можно использовать готовый комплект.</p>}
+    {target && <div role="status" className="installer-result">
+      <strong>{targets[target]}</strong>
+      {pending ? <p>Проверяем выпуск, файл и подпись издателя. Подтвердите сохранение в системном окне.</p> :
+        saved ? <p>Проверенный комплект сохранён. Передайте его на второй компьютер и откройте там SCC.</p> :
+        info?.packages?.[target] === "missing" && outcome === "denied" ?
+          <p>Для этой системы комплект пока не опубликован.</p> : <p>{problem}</p>}
+    </div>}
+  </section>;
+}
+
+export function InstallerChoice(props: Props & { source?: Source }) {
+  return <>
+    {props.provider.desktop ? <DesktopInstaller {...props} /> : <BrowserInstaller source={props.source} />}
+    <div className="device-toolbar">
+      <div>
+        <h3>Комплект уже есть?</h3>
+        <p>Откройте SCC на втором компьютере. Интернет не нужен. Срок приглашения начнётся после нажатия кнопки.</p>
+      </div>
+      <button type="button" className="btn primary" onClick={props.invite}>Добавить компьютер</button>
+    </div>
+  </>;
+}
+
+function BrowserInstaller({ source = releases }: { source?: Source }) {
   const [result, setResult] = useState<Result>();
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -92,12 +138,5 @@ export function InstallerChoice({ invite, source = releases }: { invite: () => v
         <p>Передайте файл на второй компьютер и откройте там SCC до создания приглашения.</p>
       </>}
     </div>}
-    <div className="device-toolbar">
-      <div>
-        <h3>Комплект уже есть?</h3>
-        <p>Откройте SCC на втором компьютере. Интернет не нужен. Срок приглашения начнётся после нажатия кнопки.</p>
-      </div>
-      <button type="button" className="btn primary" onClick={invite}>Добавить компьютер</button>
-    </div>
   </>;
 }

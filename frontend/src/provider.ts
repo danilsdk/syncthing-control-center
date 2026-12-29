@@ -204,7 +204,7 @@ export class ApiProvider implements Provider {
 
   private async request<T>(
     path: string,
-    { expectAccepted, ...options }: RequestInit & { expectAccepted?: boolean } = {},
+    { expectAccepted, verifyWindow, ...options }: RequestInit & { expectAccepted?: boolean; verifyWindow?: boolean } = {},
     timeoutMs = 20_000,
   ): Promise<T> {
     const headers = new Headers(options.headers);
@@ -224,9 +224,16 @@ export class ApiProvider implements Provider {
         signal: controller.signal,
       });
       if (path === "/api/auth/login" || path === "/api/auth/me") {
-        this.session.localCenter = response.ok && response.headers.get("X-SCC-Local-Center") === "1";
-        this.session.desktop = this.session.localCenter && response.headers.get("X-SCC-Desktop") === "1" &&
+        const local = response.ok && response.headers.get("X-SCC-Local-Center") === "1";
+        const desktop = local && response.headers.get("X-SCC-Desktop") === "1" &&
           typeof location !== "undefined" && location.protocol === "http:" && location.hostname === "127.0.0.1";
+        if (verifyWindow) {
+          if (response.ok && !desktop)
+            throw new ProviderError("Откройте SCC заново.", "setup_required");
+        } else {
+          this.session.localCenter = local;
+          this.session.desktop = desktop;
+        }
       }
       if (expectAccepted && response.ok) {
         if (response.status === 202) return undefined as T;
@@ -305,6 +312,20 @@ export class ApiProvider implements Provider {
   }
   get desktop() {
     return this.session.desktop && !!this.currentUser;
+  }
+  async verifyDesktopOwner(account: Session["user"] | undefined, signal: AbortSignal) {
+    const token = this.session.csrfToken;
+    const denied = new ProviderError("Повторите вход владельца.", "setup_required");
+    // Administrator is the default and may be omitted by the session DTO.
+    const owner = (user?: Session["user"]) => !!user?.id &&
+      (user.role === undefined || user.role === "administrator");
+    if (!account || !this.desktop || !token || !owner(account) || this.currentUser !== account) throw denied;
+    const live = await this.request<Session>("/api/auth/me", {
+      verifyWindow: true, signal, mode: "same-origin", redirect: "error", cache: "no-store",
+    }, 5000);
+    if (signal.aborted || !this.desktop || account !== this.currentUser ||
+        !owner(live?.user) || live.user.id !== account.id ||
+        token !== live.csrf_token || token !== this.session.csrfToken) throw denied;
   }
   async desktopPreferences(signal: AbortSignal, value?: import("./identity").Settings) {
     if (!this.desktop || !this.session.csrfToken)

@@ -435,6 +435,34 @@ it("isolates file targets but shares session expiry across screens", async () =>
 });
 
 describe("Desktop identity", () => {
+  it("does not adopt a different account, session or window during a system request", async () => {
+    vi.stubGlobal("location", new URL("http://127.0.0.1:53211/"));
+    const headers = { "X-SCC-Local-Center": "1", "X-SCC-Desktop": "1" };
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const provider = new ApiProvider();
+    const signal = new AbortController().signal;
+    const response = (data: unknown) => new Response(JSON.stringify(data), { headers });
+    fetch.mockResolvedValueOnce(response(session));
+    const original = (await provider.currentSession()).user;
+    for (const reply of [
+      response({ ...session, user: { ...session.user, id: "new" } }),
+      response({ ...session, user: { ...session.user, role: "operator" } }),
+      response({ ...session, csrf_token: "changed" }),
+      json(session),
+    ]) {
+      fetch.mockResolvedValueOnce(reply);
+      await expect(provider.verifyDesktopOwner(original, signal)).rejects.toMatchObject({code: "setup_required"});
+      expect(provider.currentUser).toBe(original);
+      expect(provider.desktop).toBe(true);
+    }
+    fetch.mockResolvedValueOnce(response(session));
+    await provider.verifyDesktopOwner(original, signal);
+    fetch.mockResolvedValueOnce(response(session));
+    await provider.login("demo", "demo");
+    await expect(provider.verifyDesktopOwner(original, signal)).rejects.toMatchObject({code: "setup_required"});
+    expect(fetch).toHaveBeenCalledTimes(7);
+  });
   for (const [url, local, desktop, expected] of [
     ["http://127.0.0.1:53211/", true, true, true],
     ["http://127.0.0.1:53112/", true, false, false],

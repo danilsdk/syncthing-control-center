@@ -37,6 +37,7 @@ async function render(source) {
         import "./devices.css"
         import "./styles.css"
         createRoot(document.querySelector("section")).render(createElement(InstallerChoice, {
+          provider: { desktop: false }, onFailure: () => { throw Error("Unexpected desktop action") },
           source: ${JSON.stringify(source)}, invite: () => { throw Error("Unexpected invitation") }
         }))
       `,
