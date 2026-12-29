@@ -5,6 +5,7 @@ import errno
 import hashlib
 import json
 import os
+import runpy
 import secrets
 import shutil
 import socket
@@ -19,6 +20,9 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 
 HOST = "127.0.0.1"
+read_session = runpy.run_path(
+    str(Path(__file__).resolve().parents[3] / "deploy/installer/session_file.py")
+)["read_session"]
 
 
 def wait_for(probe, process):
@@ -36,7 +40,7 @@ def wait_for(probe, process):
 class Session:
     def __init__(self, path):
         self.http = build_opener(ProxyHandler({}), HTTPCookieProcessor())
-        self.origin, self.key = path.read_text("ascii").split("/setup/#")
+        self.origin, self.key = read_session(path).split("/setup/#")
 
     def call(self, endpoint="state", *, body=None, key=None, origin=None, expected=200):
         path = endpoint if endpoint.startswith("/") else "/setup/" + endpoint
@@ -70,6 +74,19 @@ class Session:
         self.call(action, body={}, expected=204)
 
 
+def stop_process(process, client):
+    try:
+        if client:
+            client.change("stop")
+        # Stop may need to drain the worker (20 s), Syncthing (15 s) and
+        # pg_ctl (60 s) in sequence before the handoff disappears.
+        process.wait(timeout=120 if client else 2)
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+
+
 @contextmanager
 def run(package, profile):
     python = package / ("python/pythonw.exe" if os.name == "nt" else "python/bin/python3.12")
@@ -99,14 +116,13 @@ def run(package, profile):
             assert Session(session).origin == client.origin
             yield client, process
         finally:
+            original = sys.exc_info()[1]
             try:
-                if client:
-                    client.change("stop")
-                process.wait(timeout=45 if client else 2)
-            finally:
-                if process.poll() is None:
-                    process.terminate()
-                    process.wait(timeout=10)
+                stop_process(process, client)
+            except Exception as cleanup:
+                if original is None:
+                    raise
+                original.add_note(f"Secondary shutdown error: {type(cleanup).__name__}")
         assert process.returncode == 0
         assert not session.exists()
         assert not (profile / "database/postmaster.pid").exists()
@@ -270,4 +286,10 @@ if __name__ == "__main__":
     try:
         check(args.package.resolve(), work, args.browser)
     finally:
-        shutil.rmtree(work)
+        original = sys.exc_info()[1]
+        try:
+            shutil.rmtree(work)
+        except OSError as cleanup:
+            if original is None:
+                raise
+            original.add_note(f"Secondary profile cleanup failure: {type(cleanup).__name__}")
