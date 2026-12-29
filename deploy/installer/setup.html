@@ -50,6 +50,28 @@
       <button data-action="retry" hidden>Повторить</button>
       <button data-action="back" class="link" hidden>Выбрать другую роль</button>
     </div>
+    <details id="receive-center" hidden>
+      <summary>Перенести центр на этот компьютер</summary>
+      <p>Оставьте этот мастер открытым. На старом центре войдите как владелец, раскройте «Передать управление» и введите этот одноразовый код. Не сообщайте его другим людям.</p>
+      <button id="recipient">Получить код переноса</button>
+      <output id="transfer-code" hidden></output>
+      <form id="receive-form" hidden>
+        <label>Защищённый файл от старого центра<input type="file" id="transfer-file" accept=".sccmove" required></label>
+        <p>Будут приняты учётные записи, права, история и правила. Файлы, сеансы, права системы и настройки Syncthing не переносятся. Проверяйте доверие к устройствам заново. Связь со старым VPS нужно проверить отдельно.</p>
+        <button>Принять управление</button>
+      </form>
+    </details>
+    <details id="send-center" hidden>
+      <summary>Передать управление</summary>
+      <p>После подтверждения этот центр навсегда прекратит исполнение правил. Передача включает учётные записи, права, правила и историю. Файлы, сеансы, права системы и настройки Syncthing остаются здесь. Отключённый VPS остаётся привязанным.</p>
+      <form id="send-form">
+        <label>Код с нового компьютера<input id="send-code" autocomplete="off" required></label>
+        <label><input id="send-consent" type="checkbox" required> Подтверждаю остановку этого центра и передачу только на выбранный компьютер.</label>
+        <button>Остановить центр и подготовить файл</button>
+      </form>
+    </details>
+    <button id="download-center" hidden>Сохранить защищённый файл переноса</button>
+    <p id="transfer-status" role="status" hidden></p>
     <p id="recovery-result" role="status" hidden></p>
     <details id="recovery" hidden>
       <summary>Восстановить центр из копии</summary>
@@ -69,6 +91,16 @@
       <p id="copy-list"></p>
       <p role="status" id="copy-status"></p>
       <button id="backup" class="link" hidden>Создать копию при следующем запуске</button>
+      <section id="updates" hidden aria-labelledby="update-heading">
+        <h2 id="update-heading">Обновить SCC без интернета</h2>
+        <label>Пакет издателя (.scc)<input type="file" id="update-file" accept=".scc"></label>
+        <p id="update-info" role="status"></p>
+        <div id="update-confirm" hidden>
+          <p>Панель временно закроется. До обновления SCC сохранит базу, настройки и историю. Файлы обмена и Syncthing останутся на месте. При сбое SCC автоматически вернёт прежнюю сборку и данные.</p>
+          <button id="install-update">Установить обновление</button>
+          <button id="cancel-update" class="link">Отмена</button>
+        </div>
+      </section>
     </details>
     <div id="pairing" hidden>
       <h2 id="lan-heading">Другие компьютеры</h2>
@@ -126,6 +158,20 @@
       <p>Отключение контроля сохранит файлы и синхронизацию.</p>
       <div id="controlled-folders"></div>
     </section>
+    <p id="removal-pending" role="status" hidden>Предыдущее удаление не завершилось. Закройте программы, использующие комплект, и повторите проверку в разделе удаления. Если комплект был удалён частично, откройте такую же сборку из прежней папки.</p>
+    <details id="uninstall" hidden>
+      <summary>Удалить SCC с компьютера</summary>
+      <p id="removal-role"></p>
+      <p>Остановим службы SCC, снимем его автозапуск и удалим файлы программы. На диске сохранятся профиль, ключи, база, резервные копии и ваши папки. Внешний Syncthing продолжит работать со своими настройками.</p>
+      <p>Для возврата откройте новый комплект SCC под той же учётной записью. Временные файлы удаления будут очищены при повторной установке.</p>
+      <p id="removal-status" role="status"></p>
+      <button id="review-removal">Проверить установку</button>
+      <form id="removal-form" hidden>
+        <label><input id="removal-consent" required type="checkbox"> Разрешаю остановку и удаление SCC с сохранением данных</label>
+        <button>Удалить программу</button>
+      </form>
+      <button type="button" class="link" id="keep-program">Отмена</button>
+    </details>
     <p role="alert" id="notice"></p>
     <label id="startup" hidden><input type="checkbox" id="auto" aria-describedby="startup-hint"> Запускать SCC при входе в систему</label>
     <small id="startup-hint" hidden>Система может попросить разрешение на фоновый запуск. Без него SCC можно открывать вручную.</small>
