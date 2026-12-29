@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
@@ -99,7 +99,7 @@ def attempts(db, plan):
 
 
 def add_existing_policy(package, left, work):
-    # A previous participant, never started. Only the two test nodes can connect.
+    # Register a known, offline device. Each test adds it to the group during review.
     import local_syncthing as st
 
     binary = st.verified_binary(package)
@@ -112,7 +112,6 @@ def add_existing_policy(package, left, work):
     other = ET.SubElement(root, "device", id=peer, name="Inactive fixture")
     ET.SubElement(other, "address").text = "dynamic"
     folder = root.find("folder")
-    ET.SubElement(folder, "device", id=peer)
     version = folder.find("versioning")
     if version is None:
         version = ET.SubElement(folder, "versioning")
@@ -120,6 +119,43 @@ def add_existing_policy(package, left, work):
     ET.SubElement(version, "param", key="keep", val="4")
     doc.write(config, encoding="utf-8")
     return peer
+
+
+def check_concurrent_member(package, db, left, a, b, previous):
+    """A second authorized client adds the inactive member before the first POST."""
+    import local_syncthing as st
+
+    source = replace(
+        a,
+        directory=left / "fixture",
+        selection=a.selection.model_copy(update={"directory_id": uuid4()}),
+    )
+    other = Selection(node_id=uuid4(), directory_id=uuid4(), device_id=previous)
+    addition = source.observe(other, "pair-fixture")
+    assert addition.steps == ("add_member",) and not addition.conflicts
+
+    def add_member():
+        source.send(addition, lambda: True)
+
+    settings = st.connection(st.verified_binary(package), left / "local-sync", None)
+    link = configured_connection(settings, source.selection.node_id)
+    with closing(
+        ProvisioningAdapter(
+            link.model_copy(update={"allow_commands": True}),
+            expected_device_id=source.selection.device_id,
+            authorize_write=add_member,
+        )
+    ) as adapter:
+        stale = replace(source, adapter=adapter)
+        plan = Plan(uuid4(), uuid4(), observe(stale, b, "pair-fixture"))
+        assert plan.reviewed.source.steps[0] == "add_device"
+        result = execute(plan, stale, b, Journal(db), authorized=lambda p: p == plan)
+        assert result.status == "review" and result.completed == 0
+        assert [x.status for x in attempts(db, plan)] == ["changed"]
+    assert set(source.observe(other, "pair-fixture").members) == {previous, a.selection.device_id}
+    assert b.selection.device_id not in a.adapter.local_inventory().devices
+    assert a.selection.device_id not in b.adapter.local_inventory().devices
+    print("Concurrent membership change blocked both device registrations", flush=True)
 
 
 def local_route(home, neighbor, peer):
@@ -150,6 +186,7 @@ def run(package, work):
         db = database(stack, work / "pg")
         with ExitStack() as active:
             a, b = start(active, left), start(active, right)
+            check_concurrent_member(package, db, left, a, b, previous)
             plan = Plan(uuid4(), uuid4(), observe(a, b, "a29-group"))
             assert not plan.reviewed.blocked and not b.directory.exists()
             assert execute(plan, a, b, Journal(db), authorized=lambda _: False).status == "denied"
