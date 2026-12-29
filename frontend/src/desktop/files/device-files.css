@@ -1,0 +1,24 @@
+.objects .desktop-files ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.objects .desktop-files li {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  min-width: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--hair);
+  overflow-wrap: anywhere;
+}
+.objects .desktop-files li span,
+.objects .desktop-files li small {
+  color: var(--mute);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.objects .desktop-files summary { cursor: pointer; }

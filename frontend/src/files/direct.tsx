@@ -5,6 +5,7 @@ import { ControlRule } from "../deliveries/ControlRule";
 import { localTime } from "../deliveries/localTime";
 import { readiness, Readiness, useInventory } from "../deliveries/readiness";
 import { useDeliveryHistory } from "../deliveries/history";
+import { CopyChecks, DeviceFiles } from "../desktop/files/DeviceFiles";
 import type { WorkspaceData } from "../folders";
 import { folderName, folderPath, useSettings } from "../identity";
 import { PageLink, useQueryUpdate, useRoute } from "../navigation";
@@ -59,7 +60,14 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
   const visible = history.data?.items.filter((item) =>
     (showArchive || !item.ended_at) && item.filename.toLocaleLowerCase("ru").includes(search.trim().toLocaleLowerCase("ru")),
   );
-  const currentCopies = version && readiness(version, evidence).checked;
+  const desktop = provider.desktop;
+  function copies(item: DeliveryVersion) {
+    if (desktop && (!item.evidence_supported || !folder?.present || folder.is_stale || item.ended_at !== null))
+      return { checked: new Set<string>(), safe: false };
+    return readiness(item, evidence);
+  }
+  const summary = version && copies(version);
+  const currentCopies = summary?.checked;
   const downloadTargets = version?.source === "web" && version.ended_at === null ?
     [...targets.values()].filter((target) => currentCopies?.has(target.deviceId)) : [];
   function openVersion(id: string) {
@@ -71,7 +79,10 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
       <div className="file-location">
         <PageLink to={folder ? folderPath(folder) : "/folders"}>{folder ? folderName(folder, prefs) : "К папкам"}</PageLink>
       </div>
-      <section className="file-scope storage-panel">
+      {desktop ? <>
+        <DeviceFiles {...evidence} />
+        <ResourceNotice resource={agents} onRetry={refreshAgents} />
+      </> : <section className="file-scope storage-panel">
         <h2>Только на устройствах</h2>
         <p>Файлы остаются на компьютерах. Центр получает сведения о версиях и проверках.</p>
         {uploadEnabled ? <p>Источник загрузки · {agents.data?.find((row) => row.agent_id === storage.source_agent_id)?.display_name ?? "Нет данных о службе"}</p> :
@@ -93,7 +104,7 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
         ) : uploadEnabled && !agents.loading && (
           <p role="status">Источник загрузки недоступен. Проверьте подключение и файловый доступ локальной службы в настройках папки.</p>
         )}
-      </section>
+      </section>}
       <ControlRule key={folderId + "/" + storage.revision} folderId={folderId} provider={provider} storage={storage}
         agents={agents.data} revision={revision} onFailure={onFailure} />
       {inventory.error && <p role="status">Нет свежих данных обхода. Службы проверятся повторно автоматически.</p>}
@@ -120,7 +131,7 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
               <button type="button" className="file-row" key={item.id} aria-pressed={item.id === versionId}
                 onClick={() => openVersion(item.id)}>
                 <span>{item.filename}<small>{sizeLabel(item.size)} · {localTime(item.discovered_at)}</small>
-                  {!item.ended_at && <small>{item.source === "local" ? "Из папки" : "Из панели"} · Сверено копий · {readiness(item, evidence).checked.size}</small>}
+                  {!item.ended_at && <small>{item.source === "local" ? "Из папки" : "Из панели"} · Сверено копий · {copies(item).checked.size}</small>}
                   {item.ended_at && <small>Архивная версия</small>}
                 </span>
               </button>
@@ -130,8 +141,12 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
           {version ? (
             <section className="file-copy">
               <h2>{version.filename}</h2>
-              {!version.ended_at && <Readiness version={version} evidence={evidence} />}
+              {!version.ended_at && (desktop && summary ?
+                <CopyChecks version={version} {...evidence} checked={summary.checked} safe={summary.safe} /> :
+                <Readiness version={version} evidence={evidence} />)}
               {version.ended_at ? <p>Содержимое архивной версии недоступно.</p> :
+                desktop ? <p>{currentCopies?.size ? "Откройте файл в папке на устройстве с подтверждённой копией." :
+                  "Дождитесь проверки копии перед открытием файла."}</p> :
                 version.source === "local" ? <p>Эта версия обнаружена на диске. Откройте её в папке на устройстве.</p> :
                 <DirectDownload key={version.id} version={version} targets={downloadTargets} names={deviceNames}
                   provider={provider} folderId={folderId} onFailure={onFailure} />}
