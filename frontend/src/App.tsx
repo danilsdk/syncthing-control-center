@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { hasLocalSetup, SetupNextStep } from "./setup/SetupNextStep";
+import { MaintenancePanel } from "./maintenance/MaintenancePanel";
 import { ShareDialog } from "./sharing/ShareDialog";
 import { folderPath } from "./identity";
 import { ObserverAccess } from "./access/ObserverAccess";
@@ -472,6 +473,12 @@ function Workspace({
         {["overview", "folders", "rules"].includes(view) && (
           <ResourceNotice resource={rules} onRetry={reload} />
         )}
+        {view === "overview" && !route.id && provider instanceof ApiProvider &&
+          provider.localCenter && location.protocol === "http:" && location.hostname === "127.0.0.1" &&
+          (session.user.role ?? "administrator") === "administrator" && (
+            <MaintenancePanel provider={provider} revision={revision} onFailure={onFailure}
+              nodes={nodes} refresh={reload} />
+          )}
         {localSetup && view === "overview" && !route.id &&
           nodes.data && !nodes.error && nodes.data.length < 2 && (
             <SetupNextStep />

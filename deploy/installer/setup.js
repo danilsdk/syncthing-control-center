@@ -21,7 +21,12 @@ const descriptions = {
   verify: ['Проверьте код', 'Убедитесь, что на экране центра показан тот же код. Подтвердите совпадение на обоих компьютерах.'],
   paired: ['Связь с центром', 'Центр может наблюдать за Syncthing. Передача файлов через браузер отключена, пока нет разрешённого источника.'],
   device: ['Служба запущена', 'Связь с центром и время последнего обмена можно проверить на основном компьютере.'],
+  updating: ['Обновляем центр', 'Проверяем запуск и службы. Мастер откроется в новой вкладке. После прерывания запустите SCC ещё раз.'],
+  recovering: ['Восстанавливаем центр', 'Проверяем копию, пароль владельца, запуск базы и служб. Дождитесь результата.'],
   failed: ['Запуск приостановлен'],
+  removing: ['Удаляем SCC', 'Дождитесь проверки результата.'],
+  transferring: ['Проверяем передачу управления', 'При обрыве откройте мастер ещё раз. Не создавайте другой центр.'],
+  retired: ['Управление передано', 'Службы этого центра остановлены. Сохраните файл, перенесите его на компьютер, выдавший код, и подтвердите приём в его мастере. Другие компьютеры его не примут.'],
   stopped: ['SCC завершает работу', 'Закройте вкладку. При следующем запуске ваши настройки сохранятся.'],
 }
 const advice = {
@@ -83,7 +88,7 @@ function renderSource(stage, sync) {
   status.toggleAttribute('data-warn', Boolean(problem))
   status.textContent = problem ? reason : 'Syncthing подключён · Наблюдение'
 }
-function render({stage, actions, failure, progress, startup, syncthing, lan, link, proof, link_error, role}) {
+function render({stage, actions, recovery, operation, failure, progress, startup, syncthing, lan, link, proof, link_error, role, removal_pending}) {
   const [title, detail] = descriptions[stage]
   const entering = currentStage !== stage || !byId('connection').hidden
   byId('wizard').hidden = byId('footer').hidden = false
@@ -101,6 +106,22 @@ function render({stage, actions, failure, progress, startup, syncthing, lan, lin
   if (stage === 'invitation' && !lan) byId('detail').textContent = 'Для подключения нужен готовый профиль службы или полная сборка SCC.'
   if (stage === 'source' && role === 'device' && !syncthing.problem) byId('detail').textContent = 'После подтверждения центр увидит имя компьютера и состояние текущих папок. Управление и доступ к файлам останутся выключены.'
   renderSource(stage, syncthing)
+  removalView(role, stage)
+  byId('removal-pending').hidden = !removal_pending
+  transferView(stage, operation, lan)
+  byId('recovery').hidden = !recovery
+  if (!recovery) byId('recovery').open = false
+  const result = byId('recovery-result')
+  result.textContent = {
+    updated: 'Установленная сборка проверена. Центр и службы работают.',
+    rolled_back: 'Обновление прервано. Возвращены прежняя сборка и профиль. Центр проверен.',
+    restored: 'Центр восстановлен. База, панель и службы проверены. Войдите заново.',
+    denied: 'Проверьте пароль владельца копии и права доступа к диску.',
+    space: 'Недостаточно места. Освободите место для второй базы и повторите.',
+    restore: 'Не удалось восстановить центр. Проверьте копию, версию и подключение Syncthing.',
+    interrupted: 'Не удалось завершить переключение. Проверьте доступ к диску и повторите запуск.',
+  }[operation] || ''
+  result.hidden = !result.textContent
   canShare = syncthing?.source && !syncthing.problem
   renderLan(stage, lan, link, proof, link_error)
   byId('choices').hidden = stage !== 'choose'
@@ -114,12 +135,138 @@ function render({stage, actions, failure, progress, startup, syncthing, lan, lin
     button.hidden = !actions.includes(button.dataset.action) || (stage === 'invitation' && lan && button.dataset.action === 'retry')
   })
   byId('progress').value = progress
-  const working = ['starting', 'checkpoint', 'connecting', 'database', 'migrations', 'registering', 'worker', 'api', 'agent'].includes(stage)
+  const working = ['transferring', 'updating', 'recovering', 'starting', 'checkpoint', 'connecting', 'database', 'migrations', 'registering', 'worker', 'api', 'agent'].includes(stage)
   byId('progress').hidden = !working
   clearTimeout(timer)
   if (working || ['device', 'ready', 'paired'].includes(stage)) {
     timer = setTimeout(refresh, working ? 550 : lan ? 2000 : 5000)
   }
+}
+let removalStamp, removalRole
+function resetRemoval() {
+  removalStamp = null
+  byId('removal-form').hidden = true
+  byId('removal-consent').checked = false
+  byId('review-removal').hidden = false
+  byId('removal-status').textContent = ''
+}
+function removalView(role, stage) {
+  const active = role === 'center' ? stage === 'ready' :
+    role === 'device' && ['device', 'paired', 'invitation'].includes(stage)
+  byId('uninstall').hidden = !active
+  if (role !== removalRole || !active) resetRemoval()
+  removalRole = role
+  byId('removal-role').textContent = role === 'center' ?
+    'Этот компьютер — центр. Расписания и уведомления перестанут работать. Для удаления войдите как владелец.' :
+    'Этот компьютер — служба. Центр перестанет получать сведения об этом устройстве.'
+}
+byId('keep-program').onclick = () => {
+  resetRemoval()
+  byId('uninstall').open = false
+}
+byId('uninstall').ontoggle = () => { if (!byId('uninstall').open) resetRemoval() }
+async function removeKit(apply) {
+  if (busy) return
+  busy = true
+  cancelRead()
+  const status = byId('removal-status')
+  status.textContent = apply ? 'Ещё раз проверяем файлы…' : 'Проверяем состав установки…'
+  byId('keep-program').disabled = apply
+  let leaving = false
+  try {
+    const response = await fetch('removal/' + (apply ? 'apply' : 'check'), {
+      method: 'POST', headers: {'X-SCC-Setup': key, 'X-CSRF-Token': csrf || '', 'Content-Type': 'application/json'},
+      body: JSON.stringify({role: removalRole, stamp: removalStamp, confirm: apply}),
+    })
+    if (!response.ok) throw Error([401, 403].includes(response.status) ?
+      'Войдите как владелец и повторите проверку.' :
+      'Не удалось подтвердить состав установки или автозапуск. Проверьте права, посторонние файлы и ссылки. Повторите проверку.')
+    const result = await response.json()
+    if (apply) {
+      if (!Number.isInteger(result.port) || result.port < 1024 || result.port > 65535) throw TypeError()
+      leaving = true
+      sessionStorage.removeItem('scc-setup')
+      location.replace('http://127.0.0.1:' + result.port + '/')
+    } else if (byId('uninstall').open) {
+      removalStamp = result.stamp
+      status.textContent = 'Проверено файлов программы — ' + result.files + (result.startup ?
+        '. Подтверждён автозапуск SCC.' : '. Автозапуск выключен.')
+      byId('review-removal').hidden = true
+      byId('removal-form').hidden = false
+    }
+  } catch (error) {
+    resetRemoval()
+    status.textContent = error instanceof TypeError ?
+      'Результат не получен. Откройте SCC повторно и проверьте состояние установки.' : error.message
+  } finally {
+    busy = false
+    byId('keep-program').disabled = false
+    if (!leaving) await refresh()
+  }
+}
+byId('review-removal').onclick = () => removeKit(false)
+byId('removal-form').onsubmit = event => {
+  event.preventDefault()
+  if (removalStamp && byId('removal-consent').checked) removeKit(true)
+}
+function transferView(stage, result, lan) {
+  byId('send-center').hidden = !lan || stage !== 'ready'
+  byId('receive-center').hidden = !lan || stage !== 'choose'
+  byId('download-center').hidden = stage !== 'retired'
+  if (stage !== 'choose') {
+    byId('transfer-code').textContent = ''
+    byId('transfer-code').hidden = byId('receive-form').hidden = true
+    byId('transfer-file').value = ''
+  }
+  if (stage !== 'ready') {
+    byId('send-code').value = ''
+    byId('send-consent').checked = false
+  }
+  const note = byId('transfer-status')
+  note.textContent = {
+    received: 'Перенос проверен. Войдите заново. Подключите местный Syncthing как новый экземпляр без прежних разрешений. Подтвердите доверие к устройствам через новые приглашения. Прежний VPS не отсоединён.',
+    invalid_transfer: 'Файл повреждён или предназначен для другого компьютера. Сохраните его ещё раз на исходном центре и повторите.',
+    send_failed: 'Остановка и передача не подтверждены. Проверьте диск и повторите запуск здесь. Не запускайте другой центр.',
+    receive_failed: 'Активация не подтверждена. Проверьте место и версию SCC. Повторите запуск на этом компьютере.',
+  }[result] || ''
+  note.hidden = !note.textContent
+}
+async function handover(action, data) {
+  if (busy) return
+  busy = true
+  cancelRead()
+  byId('notice').textContent = ''
+  try {
+    const headers = {'X-SCC-Setup': key, 'X-CSRF-Token': csrf || ''}
+    if (action === 'receive') headers['X-SCC-Receive'] = 'confirm'
+    const response = await fetch('transfer/' + action, {method: 'POST', headers, body: data})
+    if (!response.ok) throw Error('Проверьте код, вход владельца и состояние профиля. Для приёма нужен новый профиль.')
+    if (action === 'code') {
+      byId('transfer-code').textContent = (await response.json()).code.match(/.{4}/g).join(' ')
+      byId('transfer-code').hidden = byId('receive-form').hidden = false
+    } else if (action === 'download') {
+      const file = document.createElement('a')
+      file.href = URL.createObjectURL(await response.blob())
+      file.download = 'SCC.sccmove'
+      file.click()
+      setTimeout(() => URL.revokeObjectURL(file.href), 60000)
+    }
+  } catch (error) {
+    warn(error)
+  } finally {
+    busy = false
+    await refresh()
+  }
+}
+byId('recipient').onclick = () => handover('code')
+byId('download-center').onclick = () => handover('download')
+byId('send-form').onsubmit = event => {
+  event.preventDefault()
+  handover('send', JSON.stringify({code: byId('send-code').value, retire: true}))
+}
+byId('receive-form').onsubmit = event => {
+  event.preventDefault()
+  handover('receive', byId('transfer-file').files[0])
 }
 function warn(error) {
   byId('notice').textContent = error instanceof TypeError ?
@@ -415,10 +562,60 @@ async function showObservers() {
 let copyRevision = 0
 function clearCopies(message = '') {
   copyRevision++
+  byId('updates').hidden = true
   byId('build-info').textContent = ''
   byId('copy-list').textContent = ''
   byId('copy-status').textContent = message
   byId('backup').hidden = true
+}
+byId('recovery').ontoggle = async () => {
+  byId('restore-password').value = ''
+  byId('restore').hidden = true
+  if (!byId('recovery').open) return
+  const info = byId('recovery-info')
+  info.textContent = 'Проверяем копии…'
+  try {
+    const response = await fetch('recovery/list', {headers: {'X-SCC-Setup': key}})
+    if (!response.ok) throw Error()
+    const {copies, postgres} = await response.json()
+    const menu = byId('restore-copy')
+    menu.replaceChildren()
+    const notes = []
+    for (const copy of copies) {
+      const label = new Date(copy.created).toLocaleString('ru-RU') +
+        (copy.kind === 'manual' ? ' · по запросу' : ' · до обновления')
+      if (copy.compatible) menu.add(new Option(label, JSON.stringify(copy)))
+      else notes.push(label + ' — повреждена или несовместима.')
+    }
+    info.textContent = [menu.length ? 'Совместимые копии для PostgreSQL ' + postgres :
+      'Нет доступных совместимых копий.', ...notes].join(' ')
+    byId('restore').hidden = !menu.length
+  } catch {
+    info.textContent = 'Не удалось получить копии. Для работающего центра войдите как владелец.'
+  }
+}
+byId('cancel-restore').onclick = () => { byId('recovery').open = false }
+byId('restore').onsubmit = async event => {
+  event.preventDefault()
+  if (busy) return
+  busy = true
+  cancelRead()
+  const {kind, sha256} = JSON.parse(byId('restore-copy').value)
+  const password = byId('restore-password').value
+  byId('recovery').open = false
+  try {
+    const response = await fetch('recovery/apply', {
+      method: 'POST', signal: AbortSignal.timeout(10000),
+      headers: {'Content-Type': 'application/json', 'X-SCC-Setup': key, 'X-CSRF-Token': csrf || ''},
+      body: JSON.stringify({kind, sha256, password, confirm: true})
+    })
+    if (!response.ok) throw Error('Запрос отклонён. Откройте список копий заново.')
+  } catch (error) {
+    warn(error)
+  } finally {
+    busy = false
+    await refresh()
+  }
 }
 async function readCopies() {
   if (currentStage !== 'ready' || !byId('maintenance').open || busy) return
@@ -445,6 +642,7 @@ async function readCopies() {
     byId('copy-status').textContent = info.queued ?
       'Копия запланирована. SCC создаст её при следующем запуске центра до открытия базы.' : ''
     byId('backup').hidden = info.queued
+    byId('updates').hidden = false
   } catch {
     if (id === copyRevision) clearCopies('Состояние не подтверждено. Повторяем проверку.')
   }
@@ -455,6 +653,51 @@ byId('maintenance').ontoggle = () => {
     if (csrf) readCopies()
     else if (!busy) refresh()
   }
+}
+let checkedUpdate
+async function sendUpdate(apply) {
+  const input = byId('update-file')
+  const file = input.files[0]
+  if (!file || busy || !csrf || (apply && checkedUpdate?.file !== file)) return
+  const headers = {'X-SCC-Setup': key, 'X-CSRF-Token': csrf}
+  if (apply) headers['X-SCC-Build'] = checkedUpdate.build
+  checkedUpdate = null
+  const info = byId('update-info')
+  byId('update-confirm').hidden = true
+  input.disabled = busy = true
+  cancelRead()
+  info.textContent = apply ? 'Готовим обновление…' : 'Проверяем подпись, совместимость и файлы…'
+  try {
+    const response = await fetch('update/' + (apply ? 'apply' : 'check'), {
+      method: 'POST', headers, body: file, signal: AbortSignal.timeout(240000)
+    })
+    if (response.status === 507) throw Error('Недостаточно места для второй сборки и копии базы.')
+    if (!response.ok) throw Error('Обновление отклонено. Нужен целый совместимый пакет доверенного издателя и вход владельца.')
+    if (apply) {
+      input.value = ''
+      info.textContent = 'Дождитесь открытия мастера. Если связь оборвалась, запустите SCC повторно.'
+    } else {
+      const result = await response.json()
+      checkedUpdate = {file, build: result.build}
+      info.textContent = 'Подпись и совместимость проверены. ' + result.platform + ' ' + result.arch +
+        ' · ' + result.postgres + '\nСейчас №' + result.previous + ' · ' + result.current.slice(0, 12) +
+        '\nПосле обновления SCC ' + result.version + ' №' + result.sequence + ' · ' + result.build.slice(0, 12)
+      byId('update-confirm').hidden = false
+    }
+  } catch (error) {
+    input.value = ''
+    info.textContent = error instanceof TypeError ? 'Связь прервана. Откройте SCC для проверки.' : error.message
+  } finally {
+    input.disabled = busy = false
+    await refresh()
+  }
+}
+byId('update-file').onchange = () => sendUpdate(false)
+byId('install-update').onclick = () => sendUpdate(true)
+byId('cancel-update').onclick = () => {
+  checkedUpdate = null
+  byId('update-file').value = byId('update-info').textContent = ''
+  byId('update-confirm').hidden = true
 }
 byId('backup').onclick = async () => {
   if (!csrf || busy || currentStage !== 'ready') return
