@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import UserNotifications
+import UniformTypeIdentifiers
 import WebKit
 
 @MainActor
@@ -23,6 +24,7 @@ final class DesktopSystem: NSObject, NSMenuDelegate {
     private var busy = false
     private var exiting = false
     private var dialog: NSAlert?
+    private var savePanel: NSSavePanel?
     private var notices: RequestNotice?
 
     init(window: NSWindow, home: URL, reveal: @escaping () -> Void) {
@@ -66,6 +68,7 @@ final class DesktopSystem: NSObject, NSMenuDelegate {
     }
 
     func prepare(_ config: WKWebViewConfiguration, connection: DesktopChannel) {
+        DiagnosticBridge(self, origin: connection.origin).install(config.userContentController)
         // A setup checkbox from an older local core would install a second launcher.
         let script = """
         (() => {
@@ -115,6 +118,7 @@ final class DesktopSystem: NSObject, NSMenuDelegate {
 
     func cancelDialog() {
         revision = UUID()
+        savePanel?.cancel(nil)
         if let sheet = dialog?.window, sheet.sheetParent === window {
             window.endSheet(sheet, returnCode: .cancel)
         }
@@ -245,6 +249,46 @@ final class DesktopSystem: NSObject, NSMenuDelegate {
             _ = try? await view.evaluateJavaScript(
                 "document.querySelector('#sharing:not([hidden])')?.scrollIntoView(); true")
         }
+    }
+
+    func saveReport(_ view: WKWebView, id: String) async -> String {
+        guard !busy, view === browser, window.isVisible, window.attachedSheet == nil,
+              let source = access, let page = view.url, let state = fresh, state.center else { return "denied" }
+        let current = revision
+        busy = true
+        defer {
+            busy = false
+            savePanel = nil
+            if view === browser, window.isVisible { window.makeFirstResponder(view) }
+            updateMenu()
+        }
+        func preview() async throws -> String {
+            let value = try await view.callAsyncJavaScript(
+                "return window.sccPreview(id)", arguments: ["id": id], in: nil, in: .page)
+            guard let text = value as? String, DiagnosticReport.valid(text),
+                  revision == current, source === access, window.isVisible,
+                  view === browser, view.url == page else { throw SystemFailure.changed }
+            return text
+        }
+        do {
+            let text = try await preview()
+            let permission = try await source.permission(state)
+            guard try await preview() == text, window.attachedSheet == nil else { return "denied" }
+            let panel = NSSavePanel()
+            panel.title = "Сохранить отчёт SCC"
+            panel.nameFieldStringValue = "Диагностика SCC.txt"
+            panel.allowedContentTypes = [.plainText]
+            panel.canCreateDirectories = true
+            panel.message = "Выберите новое имя. SCC сохранит только показанный текст и оставит существующие файлы без изменений."
+            savePanel = panel
+            guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else {
+                return "cancelled"
+            }
+            let target = try DiagnosticReport.Target(url)
+            guard try await source.permission(state) == permission, try await preview() == text else { return "denied" }
+            try target.publish(text)
+            return "saved"
+        } catch { return "denied" }
     }
 
     func shouldTerminate() -> NSApplication.TerminateReply {
