@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 async function desktop(page: Page) {
   const account = { observer: false, writes: 0, reads: 0, denied: false, local: true,
-    check: false, stale: false, timestamp: "" };
+    check: false, stale: false, timestamp: "", expires: "" };
   const saved = new Map<string, Record<string, unknown>>();
   await page.route("**/*", route => {
     const req = route.request();
@@ -12,7 +12,7 @@ async function desktop(page: Page) {
     if (path === "/api/auth/me") return route.fulfill({
       headers: { "X-SCC-Local-Center": "1", "X-SCC-Desktop": account.local ? "1" : "0" },
       json: { user: { login: user, id: user, role: account.observer ? "operator" : "administrator" },
-        expires_at: new Date(Date.now() + 600000).toISOString(), csrf_token: "desktop-csrf" },
+        expires_at: account.expires || new Date(Date.now() + 600000).toISOString(), csrf_token: "desktop-csrf" },
     });
     if (path === "/_desktop/preferences") {
       if (account.denied) return route.fulfill({ status: 503, json: {} });
@@ -58,6 +58,32 @@ async function desktop(page: Page) {
   });
   return account;
 }
+
+test("Долгий сеанс переживает предел таймера и завершается в срок", async ({ page }) => {
+  const start = Date.UTC(2026, 11, 30, 18);
+  const limit = 2 ** 31 - 1;
+  await page.clock.install({ time: new Date(start - 1000) });
+  await page.clock.pauseAt(new Date(start));
+  const account = await desktop(page);
+  account.expires = new Date(start + limit + 10000).toISOString();
+  await page.goto("/#/overview");
+  const overview = page.getByRole("region", { name: "Сводка приложения" });
+  await expect(overview).toBeVisible();
+  await page.clock.fastForward(limit);
+  await page.clock.fastForward(9999);
+  await expect(overview).toBeVisible();
+  await page.clock.fastForward(1);
+  await expect(page.getByText("Срок сессии истёк. Войдите снова.")).toBeVisible();
+  await expect(overview).toHaveCount(0);
+});
+
+test("Нечитаемый срок не сохраняет доступ к панели", async ({ page }) => {
+  const account = await desktop(page);
+  account.expires = "unknown";
+  await page.goto("/#/overview");
+  await expect(page.getByText("Срок сессии истёк. Войдите снова.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Сводка приложения" })).toHaveCount(0);
+});
 
 for (const width of [390, 1366]) {
   test("Главный вход, настройки и возврат из обслуживания " + width, async ({page}) => {
