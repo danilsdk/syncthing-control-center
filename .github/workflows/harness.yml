@@ -163,7 +163,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: 1fe7ce14b1336d8a370af9451d66543b1beb290e
+          ref: 2c92e9f73b2bad78f31b98b01088795a67eb19f3
           path: .scc-mac
       - name: Identify available native sources
         id: sources

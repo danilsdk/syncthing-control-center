@@ -74,9 +74,20 @@ MAC = (
     "owner",
     "panel",
     "devices-active",
-    "reactivated",
+    "zoom",
+    "resize",
+    "focus",
+    "theme-saved",
+    *("reactivated",) * 10,
     "window",
     "login",
+    "window",
+    "termination-callback",
+    "view-restored",
+    "new-port",
+    "window",
+    "reader-panel",
+    "observer-denied",
 )
 
 
@@ -100,15 +111,25 @@ def require_order(lines, expected):
 
 def check_events(engine, output):
     events = []
+    timings = {}
     for line in output.splitlines():
         event = re.fullmatch(
-            r"(?:(?:device|broken|center|observer|reconnect) )?([\w-]+) \d+ms", line
+            r"(?:(?:device|broken|center|observer|reconnect) )?([\w-]+) ([0-9]{1,7})ms", line
         )
         if event:
             if event[1].startswith("timeout") or event[1].endswith("Exception"):
                 raise CheckFailed("The native test recorded a failure")
             events.append(event[1])
+            if event[1] in ("window", "reactivated"):
+                timings.setdefault(event[1], []).append(int(event[2]))
     require_order(events, WINDOWS if engine == "WebView2" else MAC)
+    if engine == "WKWebView":
+        if len(timings["window"]) != 6 or len(timings["reactivated"]) != 10:
+            raise CheckFailed("Unexpected window or reactivation count")
+        report(
+            f"WKWebView main to first window: {timings['window'][0]}ms. "
+            f"Reopen handler maximum of 10: {max(timings['reactivated'])}ms"
+        )
 
 
 def diagnostic(output):
@@ -136,7 +157,7 @@ def diagnostic(output):
         elif match := re.fullmatch(
             r"(?:(?:device|broken|center|observer|reconnect) )?([\w-]+) \d+ms", line
         ):
-            if match[1] in WINDOWS + MAC:
+            if match[1].removeprefix("timeout-") in WINDOWS + MAC:
                 locations.append(f"event {match[1]}")
     return ", ".join(locations[-10:])
 
@@ -327,7 +348,9 @@ def exercise(engine, work, host, source, kit):
     if engine == "WebView2":
         report("PASS WebView2: theme, renderer restart, port change and observer denial")
     else:
-        report("NOT TESTED in WKWebView: observer, renderer loss and port change")
+        report("PASS WKWebView: zoom, resize, focus, theme, port change and observer denial")
+        report("PASS WKWebView recovery after a simulated termination callback")
+        report("NOT TESTED in WKWebView: actual WebKit process crash, Finder and Dock")
     return True
 
 

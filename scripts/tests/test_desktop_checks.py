@@ -25,7 +25,8 @@ def stream(events):
 class NativeTests(unittest.TestCase):
     def test_partial_or_wrong_engine_is_not_evidence(self):
         for engine, expected in (("WebView2", native.WINDOWS), ("WKWebView", native.MAC)):
-            native.check_events(engine, stream(expected))
+            with patch.object(native, "report"):
+                native.check_events(engine, stream(expected))
             for output in ("", "Chromium passed", "SKIPPED", stream(expected[:-1]),
                            stream(expected) + "\ntimeout-owner 90ms"):
                 with self.subTest(engine=engine), self.assertRaises(native.CheckFailed):
@@ -42,6 +43,23 @@ class NativeTests(unittest.TestCase):
             native.check_events("WebView2", stream(events))
         with self.assertRaises(native.CheckFailed):
             native.require_order(reversed(native.CORE), native.CORE)
+
+    def test_mac_requires_new_port_and_ten_returns_to_the_same_window(self):
+        for label in ("new-port", "view-restored", "reactivated", "focus", "observer-denied"):
+            events = list(native.MAC)
+            events.remove(label)
+            with self.subTest(label=label), self.assertRaises(native.CheckFailed):
+                native.check_events("WKWebView", stream(events))
+        with self.assertRaises(native.CheckFailed):
+            native.check_events("WKWebView", stream((*native.MAC, "window")))
+
+    def test_mac_timing_is_numeric_and_does_not_repeat_host_output(self):
+        lines = stream(native.MAC) + "\n/private/demo 12ms\nreactivated 123456789012ms"
+        with patch.object(native, "report") as report:
+            native.check_events("WKWebView", lines)
+        report.assert_called_once()
+        self.assertRegex(report.call_args.args[0],
+                         r"^WKWebView main to first window: 0ms\. Reopen handler maximum of 10: \d+ms$")
 
     def test_no_display_does_not_run_or_claim_a_window(self):
         with (
