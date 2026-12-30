@@ -29,6 +29,34 @@ private func record(_ event: String, since: TimeInterval = startTime) {
 }
 
 @MainActor
+func laboratoryCancelPicker(_ chooser: NSOpenPanel) {
+    // Cancel only the sheet supplied by this lab's WKUIDelegate.
+    Task {
+        for _ in 0..<80 {
+            if chooser.isVisible {
+                record("file-dialog")
+                chooser.cancel(nil)
+                return
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        record("timeout-file-dialog")
+        exit(14)
+    }
+}
+
+@MainActor
+private func sendKey(_ key: String, code: UInt16, to window: NSWindow) {
+    for kind in [NSEvent.EventType.keyDown, .keyUp] {
+        guard let event = NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: key, charactersIgnoringModifiers: key,
+            isARepeat: false, keyCode: code) else { exit(15) }
+        window.sendEvent(event)
+    }
+}
+
+@MainActor
 func laboratoryStarted(_ window: NSWindow) {
     record("window")
     guard window.isVisible else { exit(3) }
@@ -148,6 +176,16 @@ func laboratoryCheck(_ view: WKWebView, _ window: NSWindow) {
                 try await until("center", choose("action=center"))
                 try await until("managed", choose("source=managed"))
                 let value = try password("lab")
+                window.makeFirstResponder(view)
+                try await until("login-field", """
+                    const field=document.querySelector('#login');
+                    if (!field?.getClientRects().length || field.disabled) return false;
+                    field.value=''; field.focus(); return document.activeElement===field;
+                    """)
+                sendKey("s", code: 1, to: window)
+                try await until("keyboard-input", "return document.querySelector('#login')?.value==='s'")
+                sendKey("\t", code: 48, to: window)
+                try await until("keyboard-focus", "return document.activeElement?.id==='password'")
                 try await until("owner", """
                     const b=document.querySelector('#owner button');
                     if(!b||!b.getClientRects().length||b.disabled)return false;
@@ -160,6 +198,22 @@ func laboratoryCheck(_ view: WKWebView, _ window: NSWindow) {
                     if(!item)return false;item.click();return true;
                     """)
                 try await until("devices-active", "return location.hash.includes('/devices')")
+                // No paths or file contents are injected. WebKit opens the
+                // real sheet and reports cancellation to the originating input.
+                try await until("file-field", """
+                    const input=document.getElementById('lab-file') || document.createElement('input');
+                    input.type='file'; input.id='lab-file'; input.accept='.scc';
+                    input.style.cssText='position:fixed;top:24px;left:24px;z-index:10000';
+                    input.oncancel=()=>{input.dataset.cancelled='yes'};
+                    document.body.appendChild(input); input.focus();
+                    return document.activeElement===input;
+                    """)
+                sendKey(" ", code: 49, to: window)
+                try await until("file-cancelled", """
+                    const input=document.getElementById('lab-file');
+                    if (input?.dataset.cancelled!=='yes' || input.files.length!==0) return false;
+                    input.remove(); return true;
+                    """)
                 let original = window.contentLayoutRect.size
                 window.setContentSize(NSSize(width: 720, height: 560))
                 view.pageZoom = 1.25

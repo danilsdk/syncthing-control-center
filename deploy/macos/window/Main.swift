@@ -14,6 +14,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     private let label = NSTextField(labelWithString: "")
     private let retryButton = NSButton(title: "Повторить", target: nil, action: nil)
     private var browser: WKWebView?
+    private var document = UUID()
+    private var pendingPicker: NSOpenPanel?
     private var service: Process?
     private var channel: DesktopChannel?
     private var operation: Task<Void, Never>?
@@ -88,18 +90,32 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         app.activate(ignoringOtherApps: true)
     }
 
+    private func invalidatePicker() {
+        document = UUID()
+        let previous = pendingPicker
+        pendingPicker = nil
+        previous?.cancel(nil)
+    }
+
+    func webView(_ view: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if view === browser { invalidatePicker() }
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        invalidatePicker()
         sender.orderOut(nil)
         return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        invalidatePicker()
         operation?.cancel()
         channel?.close()
         browser?.stopLoading()
     }
 
     private func show(_ status: String, retry: Bool = false) {
+        invalidatePicker()
         browser?.stopLoading()
         browser?.navigationDelegate = nil
         browser?.uiDelegate = nil
@@ -278,19 +294,34 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
 
     func webView(_ view: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
-        guard view === browser, frame.isMainFrame, !parameters.allowsMultipleSelection,
-              !parameters.allowsDirectories, channel?.allows(frame.request.url, navigation: true) == true
+        guard view === browser, window.isVisible, pendingPicker == nil, window.attachedSheet == nil,
+              frame.isMainFrame, !parameters.allowsMultipleSelection, !parameters.allowsDirectories,
+              channel?.allows(frame.request.url, navigation: true) == true,
+              let page = view.url, channel?.allows(page, navigation: true) == true
         else { completionHandler(nil); return }
+        let request = document
         let chooser = NSOpenPanel()
+        pendingPicker = chooser
         chooser.canChooseDirectories = false
         chooser.resolvesAliases = false
         chooser.allowsMultipleSelection = false
         chooser.beginSheetModal(for: window) { [weak self] result in
-            guard result == .OK, view === self?.browser, let url = chooser.url,
-                  let attributes = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-                  attributes.isRegularFile == true, attributes.isSymbolicLink != true
+            guard let self, self.pendingPicker === chooser else { completionHandler(nil); return }
+            self.pendingPicker = nil
+            guard self.document == request, self.window.isVisible, view === self.browser,
+                  view.url == page, self.channel?.allows(page, navigation: true) == true
+            else { completionHandler(nil); return }
+            self.window.makeFirstResponder(view)
+            guard result == .OK, chooser.urls.count == 1, let url = chooser.url, url.isFileURL,
+                  let attributes = try? url.resourceValues(forKeys: [
+                      .isRegularFileKey, .isSymbolicLinkKey, .isAliasFileKey, .isReadableKey
+                  ]), attributes.isRegularFile == true, attributes.isReadable == true,
+                  attributes.isSymbolicLink == false, attributes.isAliasFile == false
             else { completionHandler(nil); return }
             completionHandler([url])
         }
+        #if SCC_LAB
+        laboratoryCancelPicker(chooser)
+        #endif
     }
 }

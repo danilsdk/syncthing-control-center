@@ -21,6 +21,12 @@ EVENTS = {
     "device",
     "center",
     "managed",
+    "login-field",
+    "keyboard-input",
+    "keyboard-focus",
+    "file-field",
+    "file-dialog",
+    "file-cancelled",
     "owner",
     "panel",
     "invitation",
@@ -188,6 +194,15 @@ def check(app, scenario):
             before = descriptor(home)
             if scenario == "center":
                 assert observed.count("reactivated") == 10 and "theme-saved" in observed
+                assert [
+                    label for label in observed if label.startswith(("keyboard-", "file-"))
+                ] == [
+                    "keyboard-input",
+                    "keyboard-focus",
+                    "file-field",
+                    "file-dialog",
+                    "file-cancelled",
+                ]
                 assert "login" in start("resume")
                 assert descriptor(home) == before
                 client = Native(before).connect()
