@@ -372,7 +372,9 @@ def supervise(kit, home, args, trial=None):
     cmd.extend(["--entry", args.entry])
     if args.isolated_profile:
         cmd.extend(["--isolated-profile", home])
-    if args.background and (not trial or args.isolated_profile):
+    if args.desktop:
+        cmd.append("--desktop")
+    if args.background and (args.desktop or not trial or args.isolated_profile):
         cmd.append("--background")
     if trial:
         cmd.extend(["--trial", trial])

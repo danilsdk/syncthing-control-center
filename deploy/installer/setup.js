@@ -1,9 +1,9 @@
 'use strict'
 const byId = id => document.getElementById(id)
-const key = location.hash.slice(1) || sessionStorage.getItem('scc-setup')
+const inWindow = !!document.querySelector('meta[name="scc-desktop"][content="1"]')
+const key = inWindow ? 'desktop-v1' : location.hash.slice(1) || sessionStorage.getItem('scc-setup')
 history.replaceState(null, '', location.pathname)
 if (key) sessionStorage.setItem('scc-setup', key)
-const inWindow = !!document.querySelector('meta[name="scc-desktop"][content="1"]')
 const descriptions = {
   choose: ['Как использовать этот компьютер?', 'Выберите роль. Центр нужен только на одном компьютере.'],
   starting: ['Подготавливаем установку'],
@@ -38,6 +38,7 @@ if (inWindow) Object.assign(descriptions, {
   stopped: ['SCC завершает работу', 'При следующем запуске ваши настройки сохранятся.'],
 })
 const advice = {
+  database_path: 'PostgreSQL не может открыть каталог профиля в текущей кодировке Windows. Сохраните прежний профиль. Для первого запуска используйте учётную запись Windows с совместимым путём.',
   checkpoint: 'Проверьте свободное место и доступ к профилю. Завершите предыдущий запуск SCC. Используйте совместимую сборку и сохраните имеющиеся копии.',
   starting: 'Проверьте доступ к папке SCC и завершите предыдущий запуск.',
   connecting: 'Проверьте доступность выбранного профиля Syncthing.',
@@ -55,7 +56,8 @@ async function request(action, body) {
   const response = await fetch(action, {
     method: action === 'state' ? 'GET' : 'POST',
     signal: action === 'state' ? AbortSignal.timeout(12000) : undefined,
-    headers: {'X-SCC-Setup': key || '', 'Content-Type': 'application/json'},
+    headers: {'X-SCC-Setup': key || '', 'Content-Type': 'application/json',
+      ...(inWindow && action !== 'state' && csrf ? {'X-CSRF-Token': csrf} : {})},
     body: body && JSON.stringify(body),
   })
   if (!response.ok) {

@@ -79,6 +79,7 @@ def build(options, stage):
         shutil.rmtree(library / "bin")
     copy_modules(backend / "migrations", library / "migrations")
     copy_modules(ROOT / "agent", library / "agent")
+    copy_modules(ROOT / "deploy/installer/desktop", library / "desktop")
     shutil.copyfile(ROOT / "deploy/compose/image/runtime.py", library / "runtime.py")
     for path in (ROOT / "deploy/installer").iterdir():
         if path.suffix in {".py", ".js", ".css", ".html"}:

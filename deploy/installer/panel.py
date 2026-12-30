@@ -10,7 +10,7 @@ from app.contracts.errors import AppError
 from app.registry.admin import create_administrator
 from app.registry.security import COOKIE_NAME
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from local_stack import LOOPBACK, ROOT, autostart, set_autostart
 from pydantic import BaseModel, ConfigDict, SecretStr
 
@@ -65,6 +65,11 @@ def create_panel(state, stop):
         if not request.client or request.client.host != LOOPBACK:
             return Response(status_code=403)
         path = request.url.path
+        desktop = getattr(state, "desktop", None)
+        if desktop is not None:
+            decision = desktop.guard(request, state)
+            if decision is not None:
+                return decision
         if getattr(state, "operation", None) == "removing" and path != "/setup/state":
             if path != "/_desktop/status":
                 return Response(status_code=409)
@@ -76,6 +81,8 @@ def create_panel(state, stop):
             response = await call_next(request)
             if path in {"/api/auth/login", "/api/auth/me"} and response.status_code == 200:
                 response.headers["X-SCC-Local-Center"] = "1"
+                if desktop is not None:
+                    response.headers["X-SCC-Desktop"] = "1"
             return response
         if request.method != "GET" or path[7:] not in ASSETS:
             keys = request.headers.getlist("x-scc-setup")
@@ -106,6 +113,9 @@ def create_panel(state, stop):
 
     @panel.get("/setup/")
     async def page():
+        if getattr(state, "desktop", None) is not None:
+            html = (ROOT / ASSETS[""]).read_text(encoding="utf-8")
+            return HTMLResponse(html.replace("<head>", '<head><meta name="scc-desktop" content="1">', 1))
         return FileResponse(ROOT / ASSETS[""])
 
     @panel.get("/setup/state")
@@ -503,8 +513,11 @@ def create_panel(state, stop):
             return reply
 
     @panel.post("/setup/{action}")
-    async def change(action: str):
+    async def change(action: str, request: Request):
         async with link_lock:
+            if (getattr(state, "desktop", None) is not None
+                    and state.stage == "ready" and action in {"enable", "disable", "stop", "reconnect"}):
+                await maintenance_access(request)
             return handle_change(action)
 
     def handle_change(action):
