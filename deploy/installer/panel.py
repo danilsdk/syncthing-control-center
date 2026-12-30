@@ -10,7 +10,7 @@ from app.contracts.errors import AppError
 from app.registry.admin import create_administrator
 from app.registry.security import COOKIE_NAME
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from local_stack import LOOPBACK, ROOT, autostart, set_autostart
 from pydantic import BaseModel, ConfigDict, SecretStr
 
@@ -65,16 +65,28 @@ def create_panel(state, stop):
         if not request.client or request.client.host != LOOPBACK:
             return Response(status_code=403)
         path = request.url.path
+        desktop = getattr(state, "desktop", None)
+        if desktop is not None:
+            decision = desktop.guard(request, state)
+            if decision is not None:
+                return decision
         if getattr(state, "operation", None) == "removing" and path != "/setup/state":
-            return Response(status_code=409)
+            if path != "/_desktop/status":
+                return Response(status_code=409)
         if getattr(state, "operation", None) in {"recovering", "updating", "transferring"} and path not in {
-            "/setup/state", "/health/ready", "/setup/stop", *("/setup/" + a for a in ASSETS)
+            "/setup/state", "/_desktop/status", "/health/ready", "/setup/stop", *("/setup/" + a for a in ASSETS)
         }:
             return Response(status_code=409)
         if not path.startswith("/setup/"):
             response = await call_next(request)
+            if (getattr(state, "desktop", None) is not None
+                    and path in {"/api/auth/login", "/api/auth/logout"}
+                    and 200 <= response.status_code < 300):
+                imports.invalidate()
             if path in {"/api/auth/login", "/api/auth/me"} and response.status_code == 200:
                 response.headers["X-SCC-Local-Center"] = "1"
+                if desktop is not None:
+                    response.headers["X-SCC-Desktop"] = "1"
             return response
         if request.method != "GET" or path[7:] not in ASSETS:
             keys = request.headers.getlist("x-scc-setup")
@@ -103,6 +115,9 @@ def create_panel(state, stop):
 
     @panel.get("/setup/")
     async def page():
+        if getattr(state, "desktop", None) is not None:
+            html = (ROOT / ASSETS[""]).read_text(encoding="utf-8")
+            return HTMLResponse(html.replace("<head>", '<head><meta name="scc-desktop" content="1">', 1))
         return FileResponse(ROOT / ASSETS[""])
 
     @panel.get("/setup/state")
@@ -130,6 +145,8 @@ def create_panel(state, stop):
             syncthing=source.status(stage) if source else None,
             lan=getattr(state, "lan", False),
             link=state.device.status if stage in ("paired", "verify") else None,
+            device_summary=state.device.summary() if stage == "paired"
+            and getattr(state, "desktop", None) is not None else None,
             proof=state.device.proof if stage in ("verify", "paired") else None,
             link_error=getattr(state, "link_error", None),
             role=state.role,
@@ -154,6 +171,21 @@ def create_panel(state, stop):
         if state.stage != "ready" or state.api is not api:
             raise HTTPException(409)
         return state.maintenance
+
+    if getattr(state, "desktop", None) is not None:
+        from desktop.imports import mount as mount_imports
+        from desktop.preferences import mount
+
+        from desktop.wizard import Picker, status as desktop_status
+
+        picker = Picker()
+        mount(panel, state, link_lock)
+        imports = mount_imports(panel, state, authorize, link_lock)
+
+        @panel.get("/_desktop/status")
+        async def background(response: Response):
+            response.headers["Cache-Control"] = "no-store"
+            return desktop_status(state)
 
     @panel.get("/setup/maintenance")
     async def maintenance_status(request: Request):
@@ -358,15 +390,20 @@ def create_panel(state, stop):
     def share(request, action, fields):
         if not isinstance(fields, dict) or not state.lan:
             raise ValueError
+        desktop = getattr(state, "desktop", None)
         if state.stage == "paired" and state.device:
             device = state.device
+            if desktop is not None and action in {"picker", "choose"}:
+                ticket = picker.request(desktop, request, action, fields, device)
+                if action == "picker":
+                    return ticket
             if action in ("pause-allow", "pause-deny") and set(fields) == {"operation"}:
                 device.pauses.decide(action, fields["operation"])
                 action = "status"
             if action == "stop-control" and set(fields) == {"operation"}:
                 device.controls.stop(fields["operation"])
                 action = "status"
-            result = device.receiver.action(action, fields)
+            result = device.receiver.action(action, fields, request=request)
             return dict(
                 result,
                 controls=device.controls.view(device.record["agent_id"]),
@@ -376,6 +413,10 @@ def create_panel(state, stop):
             raise ValueError
         hub = state.hub
         owner = authorize(request).id
+        if desktop is not None and (action == "picker" or (action == "start" and "folder" not in fields)):
+            ticket = picker.request(desktop, request, action, fields, hub, owner)
+            if action == "picker":
+                return ticket
         if action in ("pause-request", "pause-status", "pause-stop"):
             return hub.pauses.action(action, fields)
 
@@ -384,6 +425,7 @@ def create_panel(state, stop):
                 state.hub is hub
                 and state.stage == "ready"
                 and hub.listener is not None
+                and (desktop is None or desktop.authorized(request))
                 and authorize(request).id == owner
             )
 
@@ -473,8 +515,11 @@ def create_panel(state, stop):
             return dict(port=port)
 
     @panel.post("/setup/{action}")
-    async def change(action: str):
+    async def change(action: str, request: Request):
         async with link_lock:
+            if (getattr(state, "desktop", None) is not None
+                    and state.stage == "ready" and action in {"enable", "disable", "stop", "reconnect"}):
+                await maintenance_access(request)
             return handle_change(action)
 
     def handle_change(action):

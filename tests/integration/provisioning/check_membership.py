@@ -50,10 +50,6 @@ def check(kit, work):
     with_folder(kit, home)
     peer = add_existing_policy(kit, home, work)
     config = home / "local-sync/config.xml"
-    doc = ET.parse(config)
-    folder = doc.find("folder[@id='pair-fixture']")
-    folder.remove(folder.find(f"device[@id='{peer}']"))
-    doc.write(config, encoding="utf-8")
     (remote / "share-demo").mkdir(parents=True, mode=0o777 if os.name == "nt" else 0o700)
     user = {"login": "owner", "password": secrets.token_urlsafe(27)}
     with run(kit, home) as (center, main), run(kit, remote) as (device, proc):

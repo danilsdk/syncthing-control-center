@@ -1,9 +1,11 @@
 """Outbound worker and local consent handler for an enrolled portable device."""
 
+import hashlib
 import json
 import secrets
 import socket
 import threading
+from datetime import UTC, datetime
 from time import monotonic
 from typing import Annotated
 from uuid import uuid4
@@ -50,6 +52,20 @@ class Device(FileClient):
         self.record = None
         self.proof = None
         self.status = "connecting"
+        self.last_contact = None
+        self.last_poll = None
+
+    def summary(self):
+        record = self.record or {}
+        pin = record.get("pin")
+        contact = self.last_contact
+        return dict(
+            center=hashlib.sha256(pin.encode()).hexdigest()[:8] if pin else None,
+            contact=contact.isoformat() if contact else None,
+            fresh=self.last_poll is not None and monotonic() - self.last_poll < 45
+            and self.status == "online" and not self.stop.is_set(),
+            folders=list(record.get("watch", [])),
+        )
 
     def begin(self, locator):
         configured = self.source.settings
@@ -237,18 +253,28 @@ class Device(FileClient):
         return wire.AgentOffer.model_validate(response["data"])
 
     def rediscover(self):
+        previous = self.record["locator"]
+        _, tag = decode(previous, self.isolated)
         for locator in discover(self.isolated, self.record["pin"]):
-            endpoint, _ = decode(locator, self.isolated)
-            _, tag = decode(self.record["locator"], self.isolated)
             # A discovery response is only a hint. Prove the saved certificate over TLS.
             if self.stop.is_set():
                 return
             try:
-                exchange(endpoint, {"op": "ping"}, self.record["pin"])
+                endpoint, _ = decode(locator, self.isolated)
+                _, answer = exchange(endpoint, {"op": "ping"}, self.record["pin"])
             except (OSError, ValueError):
                 continue
-            self.record["locator"] = code(*endpoint, tag)
-            self.save()
+            if answer != {"status": "ok"}:
+                continue
+            current = code(*endpoint, tag)
+            if self.stop.is_set() or current == previous:
+                return
+            self.record["locator"] = current
+            try:
+                self.save()
+            except OSError:
+                self.record["locator"] = previous
+                raise
             return
 
     def run(self):
@@ -257,6 +283,9 @@ class Device(FileClient):
             delay = 10
             try:
                 self.status = "online" if self.worker.poll() == "ok" else "source_error"
+                if self.status == "online":
+                    self.last_contact = datetime.now(UTC)
+                    self.last_poll = monotonic()
                 if self.status == "online" and (
                     self.share_pending
                     or self.receiver.phase in ("offered", "selected", "allowed")
