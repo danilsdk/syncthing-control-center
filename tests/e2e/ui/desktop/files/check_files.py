@@ -9,14 +9,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 SHARING = HERE.parents[1] / "sharing"
 sys.path[:0] = [str(SHARING), str(HERE.parents[3] / "integration/desktop/runtime")]
 
 
-def check(kit, work, windows_exe=None, with_import=False, close_during_delivery=False):
+def check(
+    kit, work, windows_exe=None, with_import=False, close_during_delivery=False, native_picker=False
+):
+    import check_runtime
     from check_panel import center_picker, disconnected_device, local_route
     from check_runtime import Native, run, wait_for
 
@@ -79,6 +84,13 @@ def check(kit, work, windows_exe=None, with_import=False, close_during_delivery=
                 )
                 last = "pending" if stage == "pending" else "verified"
                 assert (work / "steps").read_text().splitlines()[-1] == f"{stage} {last}"
+                if native_picker and stage in ("import", "pending"):
+                    assert (work / "native-results").read_text("ascii").splitlines() == [
+                        "cancelled",
+                        "selected",
+                        "selected",
+                    ]
+                    print("Windows dialog cancellation and two native selections OK")
                 print("WebView2 OK", stage)
             finally:
                 marker.unlink()
@@ -100,7 +112,21 @@ def check(kit, work, windows_exe=None, with_import=False, close_during_delivery=
             ["node", HERE / "files.cjs"], input=json.dumps(payload).encode(), timeout=70, check=True
         )
 
-    with run(kit, home) as center:
+    with ExitStack() as processes:
+        if native_picker:
+            (work / "native-picker").touch(exist_ok=False)
+            # Only the test center uses the dialog driver. Keep the receiver,
+            # browser blocker and --isolated-profile settings unchanged.
+            hook = HERE / "windows_dialog.py"
+            probe = (
+                "import runpy\nfrom pathlib import Path\n"
+                f"runpy.run_path({str(hook)!r})['install']("
+                f"Path({str(kit)!r}), Path({str(home)!r}))\n"
+            )
+            with patch.object(check_runtime, "PROBE", probe + check_runtime.PROBE):
+                center = processes.enter_context(run(kit, home))
+        else:
+            center = processes.enter_context(run(kit, home))
         wait_for(lambda: center.state()["stage"] == "ready")
         center.login(owner)
         if with_import:
@@ -166,7 +192,14 @@ if __name__ == "__main__":
     parser.add_argument(
         "--close-during-delivery", action="store_true", help="Reopen after deferred delivery"
     )
+    parser.add_argument(
+        "--native-picker",
+        action="store_true",
+        help="Drive the real Windows common dialog on a private desktop",
+    )
     args = parser.parse_args()
+    if args.native_picker and not args.with_import:
+        parser.error("--native-picker needs --with-import")
     if args.close_during_delivery and not args.with_import:
         parser.error("--close-during-delivery needs --with-import")
     if args.with_import and not args.windows_exe:
@@ -183,6 +216,7 @@ if __name__ == "__main__":
             args.windows_exe.resolve(strict=True) if args.windows_exe else None,
             args.with_import,
             args.close_during_delivery,
+            args.native_picker,
         )
     except Exception:
         if (work / "steps").is_file():

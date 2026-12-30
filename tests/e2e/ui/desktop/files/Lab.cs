@@ -66,6 +66,14 @@ namespace SCC {
 
         static async Task Import(CoreWebView2 core) {
             await Click(core, "Добавить файл", "pick", 30000);
+            if (File.Exists(Path.Combine(root, "native-picker"))) {
+                await Until(core, @"const item=document.querySelector('.local-import');
+                    return item?.innerText.includes('Выбор отменён.') && !item.querySelector('input[type=checkbox]');",
+                    "dialog-cancelled", 24000);
+                if (File.Exists(Path.Combine(Program.Home, "share-demo", "desktop-check.txt")))
+                    throw new InvalidDataException();
+                await Click(core, "Добавить файл", "dialog-pick");
+            }
             string review = @"const box = document.querySelector('.local-import input[type=checkbox]');
                 const button = [...document.querySelectorAll('.local-import button')]
                     .find(b => b.innerText.trim() === 'Подтвердить запись');
