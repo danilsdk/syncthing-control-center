@@ -39,7 +39,6 @@ ROOT = BASE / "Programs" / build.FOLDER
 PROFILE = BASE / "SCC Preview A45"
 MENU = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/SCC Preview.lnk"
 KEY = r"Software\SCC\DesktopPreview"
-UNINSTALL = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
 URL = (
     "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/"
     "files/dce095bb-66f3-4fd6-b0f0-fe4592ee7bc4/" + build.RUNTIME
@@ -126,9 +125,53 @@ def install(folder, expected=0):
             proc.wait(timeout=10)
 
 
+def product_name(product):
+    # The per-user MSI registration is not necessarily a raw HKCU Uninstall key.
+    # Ask Windows Installer for this exact ProductCode in the unmanaged user context.
+    query = ctypes.WinDLL("msi", use_last_error=True).MsiGetProductInfoExW
+    query.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    query.restype = wintypes.UINT
+    name = ctypes.create_unicode_buffer(512)
+    count = wintypes.DWORD(len(name))
+    result = query(product, None, 2, "InstalledProductName", name, ctypes.byref(count))
+    if result == 1605:  # ERROR_UNKNOWN_PRODUCT
+        return None
+    require(result == 0, f"MSI failure {result}")
+    return name.value
+
+
+def programs_entry():
+    # Keep the enumeration inside the disposable VM. Never log the list.
+    command = r"""
+$ErrorActionPreference = 'Stop'
+$shell = New-Object -ComObject Shell.Application
+$folder = $shell.NameSpace('shell:ChangeRemoveProgramsFolder')
+if (!$folder) {exit 2}
+foreach ($item in $folder.Items()) {
+    if ($item.Name -eq $env:SCC_EXPECTED_APP) {exit 0}
+}
+exit 3
+"""
+    result = subprocess.run(
+        ["pwsh.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+        env=dict(os.environ, SCC_EXPECTED_APP=build.NAME),
+        timeout=45,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return result.returncode
+
+
 def inventory(product, marker):
     require(value(KEY, "Product") == product and MENU.is_file(), "Missing product or shortcut")
-    require(value(UNINSTALL + "\\" + product, "DisplayName") == build.NAME, "Missing Apps entry")
+    require(product_name(product) == build.NAME, "Missing Apps entry")
     require(marker.read_bytes() == b"demo fixture", "Changed profile marker")
     return build.digest(ROOT / build.INDEX)
 
@@ -150,7 +193,7 @@ def uninstall(product):
         not MENU.exists()
         and not (ROOT / "SCC.exe").exists()
         and value(KEY, "Product") is None
-        and value(UNINSTALL + "\\" + product, "DisplayName") is None,
+        and product_name(product) is None,
         "Incomplete unregistration",
     )
 
@@ -183,13 +226,10 @@ def forced_rollback(stage, second, first_product):
         timeout=240,
     )
     detail = log.read_bytes().replace(b"\0", b"")
-    require(
-        proc.returncode == 1603
-        and b"SCC TEST ROLLBACK" in detail
-        and b"RemoveExistingProducts. Return value 1" in detail
-        and value(KEY, "Product") == first_product,
-        "MSI rollback was not observed",
-    )
+    require(proc.returncode == 1603, f"MSI failure {proc.returncode}")
+    require(b"SCC TEST ROLLBACK" in detail, "Injected failure was not reached")
+    require(b"RemoveExistingProducts. Return value 1" in detail, "Removal did not complete")
+    require(value(KEY, "Product") == first_product, "MSI rollback was not observed")
 
 
 def launch():
@@ -266,6 +306,7 @@ def run(kit, host, stage):
     marker.write_bytes(b"demo fixture")
     install(first)
     before = inventory(old, marker)
+    visible = programs_entry()
     print("PASS installer UI, cancel, Apps and Start menu registration", flush=True)
     foreign = ROOT / "unmanaged.txt"
     foreign.write_bytes(b"keep")
@@ -286,17 +327,22 @@ def run(kit, host, stage):
     print("PASS installer upgrade and downgrade refusal", flush=True)
     foreign.write_bytes(b"keep")
     uninstall(new)
+    gone = programs_entry()
     require(
         marker.read_bytes() == b"demo fixture" and foreign.read_bytes() == b"keep",
         "Uninstall removed unrelated data",
     )
+    install(second, 1)
+    require(foreign.read_bytes() == b"keep" and not MENU.exists(), "Foreign directory reused")
     foreign.unlink()
-    if ROOT.exists():
-        ROOT.rmdir()
     install(second)
     inventory(new, marker)
     print("PASS installer uninstall, foreign file and profile preservation, reinstall", flush=True)
+    visible_again = programs_entry()
     launch()
+    require(visible == 0, "Program missing from the installed application list")
+    require(gone == 3, "Program still visible after uninstall")
+    require(visible_again == 0, "Program missing after reinstall")
     print("PASS installer Start menu shortcut launched installed SCC with WebView2", flush=True)
 
 

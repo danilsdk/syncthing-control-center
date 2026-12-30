@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -135,7 +136,9 @@ internal static class Setup {
         bool link = OwnLink();
         using (var key = Registry.CurrentUser.OpenSubKey(Key)) {
             if (key == null || key.GetValue("Product") == null) {
-                if (installed || link || Present(Root, true)) throw new IOException();
+                // Windows may keep an empty program directory after removal.
+                if (installed || link || (Present(Root, true) &&
+                    Directory.EnumerateFileSystemEntries(Root).Any())) throw new IOException();
                 return;
             }
             string product = key.GetValue("Product") as string;
