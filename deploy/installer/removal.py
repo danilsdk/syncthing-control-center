@@ -160,7 +160,7 @@ def fingerprint(job):
 
 def atomic(path, value):
     temp = path.with_name(".receipt-" + secrets.token_hex(12))
-    with temp.open("xb") as f:
+    with os.fdopen(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as f:
         f.write(json.dumps(value).encode())
         f.flush()
         os.fsync(f.fileno())
@@ -269,6 +269,37 @@ def verify_stopped(home):
         raise ValueError("Stop unconfirmed")
 
 
+def desktop_result(home, transaction, profile, generation):
+    """Translate only this generation's private receipt to an A41 message."""
+    for field in (transaction, profile, generation):
+        if not re.fullmatch("[a-f0-9]{32}", field):
+            raise ValueError("Invalid removal context")
+    message = dict(v=1, id=transaction, action="removal", status="unknown")
+    receipt = home / RECEIPT
+    expected = dict(v=1, id=transaction, profile=profile, generation=generation, status="retained")
+    try:
+        directory(home)
+        if present(home / PENDING) or check(receipt).st_size > 512:
+            return message
+        if (
+            check(home / "desktop.id").st_size != 32
+            or (home / "desktop.id").read_bytes() != profile.encode()
+        ):
+            return message
+        pairs = json.loads(receipt.read_bytes(), object_pairs_hook=list)
+        if (
+            isinstance(pairs, list)
+            and len(pairs) == len(expected)
+            and all(type(pair) is tuple for pair in pairs)
+        ):
+            record = dict(pairs)
+            if record == expected and type(record["v"]) is int:
+                message["status"] = "retained"
+    except (OSError, ValueError):
+        pass
+    return message
+
+
 def execute(job):
     home = Path(job["home"])
     item, payload = Path(job["item"]), bytes.fromhex(job["payload"])
@@ -276,9 +307,19 @@ def execute(job):
     with locked(home):
         check(home / PENDING)
         pending_record = json.loads((home / PENDING).read_bytes())
-        if pending_record.get("id") != job["id"] or not re.fullmatch("[a-f0-9]{32}", job["id"]):
+        if (
+            pending_record.get("id") != job["id"]
+            or not re.fullmatch("[a-f0-9]{32}", job["id"])
+            or pending_record.get("plan") != fingerprint(job)
+        ):
             raise ValueError("Stale confirmation")
         verify_stopped(home)
+        if pending_record["desktop"]:
+            if present(home / "desktop.json"):
+                raise ValueError("Desktop still active")
+            check(home / "desktop.id")
+            if (home / "desktop.id").read_bytes() != job["profile"].encode("ascii"):
+                raise ValueError("Desktop profile changed")
         if (home / "role").read_text("ascii") != job["role"]:
             raise ValueError("Role changed")
         if startup(item, payload) != job["enabled"]:
@@ -331,7 +372,17 @@ def execute(job):
         verify_stopped(home)
         if present(item):
             raise ValueError("Login item still present")
-        atomic(home / RECEIPT, record | dict(status="removed"))
+        if pending_record["desktop"]:
+            record = dict(
+                v=1,
+                id=job["id"],
+                profile=job["profile"],
+                generation=job["generation"],
+                status="retained",
+            )
+        else:
+            record["status"] = "removed"
+        atomic(home / RECEIPT, record)
         pending.unlink()
 
 
@@ -359,7 +410,7 @@ def clean_cache(home):
     ledger.unlink()
 
 
-def helper(home, root, files):
+def helper(home, root, files, transaction, desktop):
     from local_stack import HIDDEN
 
     clean_cache(home)
@@ -386,7 +437,7 @@ def helper(home, root, files):
         temp.rename(path)
     if hashes(dest) != selected:
         raise ValueError("Unverified runtime")
-    port_file = home / ".removal-port"
+    port_file = home / ".removal-ready"
     if present(port_file):
         check(port_file)
         port_file.unlink()
@@ -403,10 +454,10 @@ def helper(home, root, files):
         while time.monotonic() < until and proc.poll() is None:
             if present(port_file):
                 check(port_file)
-                port = json.loads(port_file.read_bytes())
+                reply = json.loads(port_file.read_bytes())
                 port_file.unlink()
-                if type(port) is int and 1024 <= port < 65536:
-                    return proc, port
+                validate_reply(reply, transaction, desktop)
+                return proc, reply
             time.sleep(0.1)
         raise RuntimeError("Receipt unavailable")
     except BaseException:
@@ -441,24 +492,49 @@ def previous_cleanup(job):
         erase(stage, actual, expected)
 
 
+def validate_reply(reply, transaction, desktop):
+    expected = {"v": 1, "id": transaction}
+    if not desktop:
+        port = reply.get("port")
+        if type(port) is not int or not 1024 <= port < 65536:
+            raise ValueError("Invalid receipt port")
+        expected["port"] = port
+    if reply != expected or type(reply["v"]) is not int:
+        raise ValueError("Unexpected helper")
+
+
 def begin(state, job):
     from local_stack import ROOT
 
     home = state.home
     previous_cleanup(job)
     job["id"] = secrets.token_hex(16)
+    desktop = getattr(state, "desktop", None) is not None
+    if desktop:
+        context = state.desktop.record
+        if type(context["v"]) is not int or context["v"] != 1:
+            raise ValueError("Incompatible window")
+        for field in ("profile", "generation"):
+            if not re.fullmatch("[a-f0-9]{32}", context[field]):
+                raise ValueError("Invalid window")
+            job[field] = context[field]
     atomic(
         home / PENDING,
         dict(
             id=job["id"],
+            plan=fingerprint(job),
+            desktop=desktop,
+            origin=state.origin,
             role=job["role"],
             roots=list(job["builds"]),
             manifests={k: v["manifest.json"] for k, v in job["builds"].items()},
         ),
     )
-    process, port = helper(home, ROOT, job["builds"][str(ROOT)])
+    process, reply = helper(home, ROOT, job["builds"][str(ROOT)], job["id"], desktop)
     state.removal = process, job
-    return port
+    if desktop:
+        return reply | dict(action="removal", status="unknown")
+    return reply
 
 
 def handoff(state):
@@ -499,6 +575,29 @@ def receipt():
 
     home = Path.cwd()
     parent = os.getppid()
+    check(home / PENDING)
+    pending = json.loads((home / PENDING).read_bytes())
+    origin = pending["origin"]
+    if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}", origin):
+        raise ValueError("Invalid setup origin")
+    if not re.fullmatch("[a-f0-9]{32}", pending["id"]):
+        raise ValueError("Invalid transaction")
+    reply = {"v": 1, "id": pending["id"]}
+
+    def run():
+        job = json.load(sys.stdin.buffer)
+        if Path(job["home"]) != home or fingerprint(job) != pending["plan"]:
+            raise ValueError("Unknown maintenance plan")
+        wait_parent(parent)
+        execute(job)
+
+    if pending["desktop"]:
+        # A native host reads only the matching local receipt after shutdown.
+        # Do not expose a second origin or navigate a WebView to another listener.
+        atomic(home / ".removal-ready", reply)
+        run()
+        return
+
     done = threading.Event()
     outcome = "waiting"
 
@@ -507,53 +606,27 @@ def receipt():
             pass
 
         def do_GET(self):
-            if self.path != "/" or self.headers.get_all("host") != [
-                f"127.0.0.1:{server.server_port}"
-            ]:
+            if (
+                self.path != "/result"
+                or self.headers.get_all("host") != [f"127.0.0.1:{server.server_port}"]
+                or self.headers.get_all("origin") != [origin]
+                or "cookie" in self.headers
+            ):
                 self.send_error(404)
                 return
             status = outcome
-            heading, detail = {
-                "waiting": ("Удаляем SCC", "Дожидаемся остановки служб и проверяем файлы."),
-                "removed": (
-                    "SCC удалён",
-                    "Запуск при входе отключён. На диске остались профиль, ключи, "
-                    "база и копии центра, если они были, сохранённые прошлые сборки "
-                    "и временные компоненты до "
-                    "повторной установки. Ваши папки и внешний Syncthing сохранены. "
-                    "Для возврата откройте новый комплект под той же учётной записью.",
-                ),
-                "failed": (
-                    "Удаление не подтверждено",
-                    "Закройте другие программы, использующие "
-                    "комплект, и откройте SCC снова. Если прежний комплект недоступен, "
-                    "откройте новый. Профиль и папки сохраняются.",
-                ),
-            }[status]
-            refresh = '<meta http-equiv="refresh" content="2">' if status == "waiting" else ""
-            html = (
-                '<!doctype html><html lang="ru"><meta charset="utf-8">'
-                '<meta name="viewport" content="width=device-width, initial-scale=1">'
-                + refresh
-                + "<title>Обслуживание SCC</title>"
-                "<style>body{background:#202020;color:#f3f3f1;font:16px/1.6 system-ui;"
-                "width:min(86%,500px);margin:12vh auto}b{color:#ff784f}h1{line-height:1.2}</style>"
-                "<b>Syncthing Control Center</b><h1>"
-                + heading
-                + "</h1><p>"
-                + detail
-                + "</p></html>"
-            ).encode()
+            body = json.dumps(reply | {"status": status}).encode()
             self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(html)))
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header(
-                "Content-Security-Policy",
-                "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+                "Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"
             )
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
-            self.wfile.write(html)
+            self.wfile.write(body)
             if status != "waiting":
                 done.set()
 
@@ -568,13 +641,9 @@ def receipt():
     with Server(("127.0.0.1", 0), Result) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        atomic(home / ".removal-port", server.server_port)
+        atomic(home / ".removal-ready", reply | {"port": server.server_port})
         try:
-            job = json.load(sys.stdin.buffer)
-            if Path(job["home"]) != home:
-                raise ValueError
-            wait_parent(parent)
-            execute(job)
+            run()
         except Exception:
             outcome = "failed"
         else:

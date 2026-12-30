@@ -149,6 +149,8 @@ def build(options, stage):
             if p.is_file()
         },
     }
+    if "library/desktop/channel.py" in manifest["files"]:
+        manifest["compatibility"] = {"kind": "core", "profile": 1, "protocol": 1, "host": 1}
     if getattr(options, "publisher_key", None):
         key = options.publisher_key.read_bytes()
         if len(key) != 32 or options.sequence < 1:
