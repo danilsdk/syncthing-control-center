@@ -3,8 +3,11 @@ import AppKit
 import Darwin
 import WebKit
 
-private let startTime = ProcessInfo.processInfo.systemUptime
-private var started = false
+private var startTime: TimeInterval = 0
+private var connections = 0
+private var firstOrigin: String?
+
+func laboratoryBegin() { startTime = ProcessInfo.processInfo.systemUptime }
 
 private func labRoot() -> URL {
     let args = CommandLine.arguments
@@ -19,8 +22,8 @@ private func labRoot() -> URL {
 
 func laboratoryHome() -> URL { labRoot().appendingPathComponent("profile") }
 
-private func record(_ event: String) {
-    let ms = Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000)
+private func record(_ event: String, since: TimeInterval = startTime) {
+    let ms = Int((ProcessInfo.processInfo.systemUptime - since) * 1000)
     print("\(event) \(ms)ms")
     fflush(stdout)
 }
@@ -34,9 +37,10 @@ func laboratoryStarted(_ window: NSWindow) {
 
 @MainActor
 func laboratoryCheck(_ view: WKWebView, _ window: NSWindow) {
-    guard !started else { return }
-    started = true
+    connections += 1
+    let step = connections
     let scenario = CommandLine.arguments[2]
+    guard step == 1 || (scenario == "reconnect" && step <= 3) else { exit(9) }
     Task {
         func until(_ event: String, _ script: String) async throws {
             for _ in 0..<350 {
@@ -53,6 +57,14 @@ func laboratoryCheck(_ view: WKWebView, _ window: NSWindow) {
         func choose(_ selector: String) -> String {
             "const b=document.querySelector('[data-\(selector)]');if(!b||!b.getClientRects().length||b.disabled)return false;b.click();return true;"
         }
+
+        func password(_ name: String) throws -> String {
+            let value = try String(contentsOf: labRoot().appendingPathComponent(name), encoding: .utf8)
+            guard value.utf8.count == 48, value.allSatisfy({ $0.isHexDigit }) else { exit(2) }
+            return value
+        }
+
+        let login = "return location.pathname==='/' && !!document.querySelector('#root input[type=password]') && !document.cookie.includes('scc_window')"
         do {
             if scenario == "device" {
                 try await until("device", choose("action=device"))
@@ -62,12 +74,80 @@ func laboratoryCheck(_ view: WKWebView, _ window: NSWindow) {
                 try await until("skip", choose("source=skip"))
                 try await until("recovery", "return !!document.querySelector('#recovery:not([hidden])')")
             } else if scenario == "resume" {
-                try await until("login", "return location.pathname==='/' && !!document.querySelector('#root input[type=password]')")
+                try await until("login", login)
+            } else if scenario == "reconnect" {
+                try await until("login-\(step)", login)
+                guard window.contentView === view, window.isVisible,
+                      let origin = try await view.evaluateJavaScript("location.origin") as? String
+                else { exit(10) }
+                if step == 1 {
+                    // Exercise the real delegate recovery path without killing any shared WebKit process.
+                    firstOrigin = origin
+                    record("termination-callback")
+                    view.navigationDelegate?.webViewWebContentProcessDidTerminate?(view)
+                    return
+                }
+                if step == 2 {
+                    guard firstOrigin == origin else { exit(11) }
+                    record("view-restored")
+                    let marker = labRoot().appendingPathComponent("restart").path
+                    let end = ContinuousClock.now.advanced(by: .seconds(15))
+                    while !FileManager.default.fileExists(atPath: marker) {
+                        if ContinuousClock.now >= end { exit(12) }
+                        try await Task.sleep(nanoseconds: 100_000_000)
+                    }
+                    let value = try password("lab")
+                    _ = try await view.evaluateJavaScript("""
+                        void (async () => {
+                          const login = await fetch('/api/auth/login', {
+                            method:'POST', headers:{'Content-Type':'application/json'},
+                            body:JSON.stringify({login:'demoowner', password:'\(value)'})
+                          });
+                          if (!login.ok) return;
+                          const {csrf_token} = await login.json();
+                          await fetch('/setup/stop', {method:'POST', body:'{}', headers:{
+                            'Content-Type':'application/json', 'X-SCC-Setup':'desktop-v1',
+                            'X-CSRF-Token':csrf_token
+                          }});
+                        })()
+                        """)
+                    return
+                }
+                guard firstOrigin != origin else { exit(13) }
+                record("new-port")
+            } else if scenario == "observer" {
+                let value = try password("reader")
+                try await until("reader-login", """
+                    const form = document.querySelector('#root form');
+                    if (!form?.querySelector('input[name=password]')) return false;
+                    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                    for (const [name,text] of [['username','demoreader'],['password','\(value)']]) {
+                        const input = form.elements.namedItem(name);
+                        set.call(input,text);
+                        input.dispatchEvent(new Event('input',{bubbles:true}));
+                    }
+                    form.requestSubmit();return true;
+                    """)
+                try await until("reader-panel", """
+                    return document.body.innerText.includes('demoreader') &&
+                        !document.querySelector('dialog.desktop-settings, details.maintenance') &&
+                        !!document.querySelector('a[href^="#/folders/"]');
+                    """)
+                _ = try await view.evaluateJavaScript("""
+                    void (async () => {
+                        const me = await (await fetch('/api/auth/me')).json();
+                        const headers = {'X-SCC-Setup':'desktop-v1','X-CSRF-Token':me.csrf_token};
+                        const maintenance = await fetch('/setup/maintenance', {headers});
+                        const stop = await fetch('/setup/stop', {method:'POST',headers});
+                        window.denied = !!me.csrf_token && [maintenance,stop].every(
+                            r => r.status === 403 && r.headers.get('X-SCC-Observer') === '1');
+                    })()
+                    """)
+                try await until("observer-denied", "return window.denied === true")
             } else if scenario == "center" {
                 try await until("center", choose("action=center"))
                 try await until("managed", choose("source=managed"))
-                let value = try String(contentsOf: labRoot().appendingPathComponent("lab"), encoding: .utf8)
-                guard value.count == 48, value.allSatisfy({ $0.isHexDigit }) else { exit(2) }
+                let value = try password("lab")
                 try await until("owner", """
                     const b=document.querySelector('#owner button');
                     if(!b||!b.getClientRects().length||b.disabled)return false;
@@ -80,11 +160,47 @@ func laboratoryCheck(_ view: WKWebView, _ window: NSWindow) {
                     if(!item)return false;item.click();return true;
                     """)
                 try await until("devices-active", "return location.hash.includes('/devices')")
-                window.performClose(nil)
-                guard !window.isVisible else { exit(6) }
-                _ = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false)
-                guard window.isVisible && window.contentView === view else { exit(7) }
-                record("reactivated")
+                let original = window.contentLayoutRect.size
+                window.setContentSize(NSSize(width: 720, height: 560))
+                view.pageZoom = 1.25
+                try await until("zoom", "return innerWidth < 650 && !!document.querySelector('.mast nav')")
+                view.pageZoom = 1
+                window.setContentSize(original)
+                try await until("resize", "return innerWidth > 700 && !!document.querySelector('.mast nav')")
+                try await until("settings", """
+                    const button = [...document.querySelectorAll('button')].find(
+                        item => item.textContent.trim() === 'Настройки');
+                    if (!button || button.disabled) return false;
+                    button.click(); return true;
+                    """)
+                try await until("focus", """
+                    const select = document.querySelector('dialog.desktop-settings[open] select');
+                    if (!select || select.value !== 'system') return false;
+                    select.focus();
+                    if (document.activeElement !== select) return false;
+                    select.value = 'light';
+                    select.dispatchEvent(new Event('change', {bubbles:true}));
+                    return true;
+                    """)
+                try await until("theme-saved", """
+                    if (document.documentElement.dataset.desktopTheme !== 'light') return false;
+                    if (window.savedTheme) return true;
+                    if (!window.readingTheme) {
+                        window.readingTheme = true;
+                        fetch('/_desktop/preferences', {cache:'no-store'}).then(async response => {
+                            window.savedTheme = response.ok && (await response.json()).theme === 'light';
+                        }).finally(() => window.readingTheme = false);
+                    }
+                    return false;
+                    """)
+                for _ in 0..<10 {
+                    window.performClose(nil)
+                    guard !window.isVisible else { exit(6) }
+                    let since = ProcessInfo.processInfo.systemUptime
+                    _ = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false)
+                    guard window.isVisible && window.contentView === view else { exit(7) }
+                    record("reactivated", since: since)
+                }
             } else { exit(2) }
             NSApp.terminate(nil)
         } catch { exit(8) }

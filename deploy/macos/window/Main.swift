@@ -30,6 +30,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     }
 
     static func main() {
+        #if SCC_LAB
+        laboratoryBegin()
+        #endif
         let delegate = Desktop()
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
