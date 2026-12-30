@@ -170,14 +170,21 @@ export default function App() {
   }, [provider]);
   useEffect(() => {
     if (!session) return;
-    const expiry = setTimeout(
-      () => {
-        setSession(null);
-        setLoginError("Срок сессии истёк. Войдите снова.");
-      },
-      Math.max(0, new Date(session.expires_at).getTime() - Date.now()),
-    );
-    return () => clearTimeout(expiry);
+    const deadline = Date.parse(session.expires_at);
+    let timer: ReturnType<typeof setTimeout>;
+    function checkExpiry() {
+      const remaining = deadline - Date.now();
+      if (remaining > 0) {
+        // Web timers take a signed 32-bit delay. Recheck the absolute deadline
+        // after each interval, including when a sleeping computer resumes.
+        timer = setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647));
+        return;
+      }
+      setSession(null);
+      setLoginError("Срок сессии истёк. Войдите снова.");
+    }
+    checkExpiry();
+    return () => clearTimeout(timer);
   }, [session]);
   useEffect(() => {
     if (checking) return;
