@@ -298,6 +298,8 @@ def exercise(engine, work, host, source, kit):
     runtime = source / "tests/integration/desktop/runtime"
     core = run("desktop runtime", sys.executable, runtime / "check_runtime.py", kit)
     require_order(core.splitlines(), CORE)
+    if "Unrepresentable profile refused without a second database" in core.splitlines():
+        report("PASS path refusal: no database created. Full lifecycle used a compatible name.")
     report("PASS core: entry points, no browser, denial, recovery and new port")
     if not graphical(engine):
         report(f"SKIPPED {engine} window: no interactive desktop. Run on a test computer.")

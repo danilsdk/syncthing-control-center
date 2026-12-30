@@ -54,6 +54,16 @@ class NativeTests(unittest.TestCase):
         run.assert_called_once()
         self.assertIn("SKIPPED WebView2", report.call_args.args[0])
 
+    def test_code_page_fallback_is_visible_in_the_report(self):
+        extra = "Unrepresentable profile refused without a second database"
+        with (
+            patch.object(native, "run", return_value="\n".join((extra, *native.CORE))),
+            patch.object(native, "graphical", return_value=False),
+            patch.object(native, "report") as report,
+        ):
+            self.assertFalse(native.exercise("WebView2", ROOT, ROOT, ROOT, ROOT))
+        self.assertIn("Full lifecycle used a compatible name", report.call_args_list[0].args[0])
+
     def test_invalid_core_prevents_window(self):
         with (
             patch.object(native, "run", return_value="OK") as run,

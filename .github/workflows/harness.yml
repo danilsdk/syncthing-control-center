@@ -152,7 +152,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: 2fe95cb973a2764ef82a67484adf8919d8bd7d2f
+          ref: 9c5b4a1bfdbc6485b68d6acb4e34c31c805456d3
           path: .scc-runtime
       - name: B29 lab host from PR 187
         id: mac
@@ -163,7 +163,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: a70071d1cf21383745ef70f4f633bc84d9022869
+          ref: 1fe7ce14b1336d8a370af9451d66543b1beb290e
           path: .scc-mac
       - name: Identify available native sources
         id: sources
