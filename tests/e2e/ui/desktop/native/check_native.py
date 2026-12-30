@@ -163,6 +163,36 @@ SETUP = (
 )
 
 
+def build_preview_kit(work):
+    # Reuse the verified dependencies. Keep the primary window exercise on this checkout.
+    source = ROOT / ".scc-maintenance"
+    kit = work / "preview-kit"
+    (python,) = (p for p in (work / "python").glob("cpython-3.12.16-*") if not p.is_symlink())
+    run(
+        "A47 compatible installer core",
+        sys.executable,
+        source / "scripts/build_installer.py",
+        "--python-root",
+        python,
+        "--postgres-root",
+        work / "package/native",
+        "--output",
+        kit,
+        "--publisher-key",
+        work / "lab.pub",
+    )
+    run(
+        "A47 offline bundle",
+        sys.executable,
+        source / "deploy/installer/bundle.py",
+        kit,
+        work / "syncthing.zip",
+    )
+    digest = hashlib.sha256((kit / "manifest.json").read_bytes()).hexdigest()
+    report(f"Separate A47 installer kit SHA-256: {digest}")
+    return kit
+
+
 def preview_on_runner(kit):
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise CheckFailed("Installer checks require a fresh hosted runner")
@@ -458,7 +488,7 @@ def main():
         if args.preview_on_runner:
             if engine != "WebView2" or not passed or args.kit or host != ROOT or source != ROOT:
                 raise CheckFailed("Require a fresh Windows build with a working window")
-            preview_on_runner(kit)
+            preview_on_runner(build_preview_kit(work))
         if output := os.environ.get("GITHUB_OUTPUT"):
             with Path(output).open("a", encoding="utf-8") as stream:
                 stream.write(f"window={'passed' if passed else 'skipped'}\n")

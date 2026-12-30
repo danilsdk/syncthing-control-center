@@ -165,6 +165,13 @@ jobs:
           persist-credentials: false
           ref: 32069a3e30c6ec483e79d2bf68538f2118e2daa6
           path: .scc-preview
+      - name: Compatible installer core from PR 195
+        if: steps.preview.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: 6fbead3187f36a6b1e3daacd5a0f1ed6f259d5d9
+          path: .scc-maintenance
       - name: Windows setup from PR 196
         id: setup
         if: steps.preview.outcome == 'success'
