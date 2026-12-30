@@ -6,6 +6,7 @@ import json
 import os
 import threading
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
 from uuid import UUID, uuid4
@@ -21,6 +22,7 @@ from fastapi.responses import JSONResponse
 from agent.files import Root
 
 from . import file_picker, import_storage
+from .import_progress import progress
 from .preferences import unique
 from .wizard import OPERATIONS
 
@@ -136,8 +138,15 @@ class Imports:
         self.lock = threading.Lock()
         self.pending = None
         self.receipts = {}
+        self.login = object()
+
+    def invalidate(self):
+        # A request already running in a worker still carries its old Cookie header.
+        # Rotate even if a platform picker is waiting. Do not block the event loop.
+        self.login = object()
 
     def identity(self, request):
+        login = self.login
         state = self.state
         channel = state.desktop
         window = channel.window
@@ -156,7 +165,7 @@ class Imports:
         if state.api is not api or window != channel.window or state.desktop is not channel:
             raise ValueError
         session = hashlib.sha256(request.cookies[COOKIE_NAME].encode()).digest()
-        return owner, session, window, api
+        return owner, session, window, api, login
 
     def act(self, request, action, fields):
         copy = validate(action, fields)
@@ -167,14 +176,16 @@ class Imports:
             if self.pending and self.pending["until"] <= monotonic():
                 self.pending = None
             if action in ("pick", "status"):
-                with scope(self.state, copy) as (_, expected, info, _):
+                with scope(self.state, copy) as (root, expected, info, _):
                     if action == "status":
                         receipt = self.receipts.get((identity[0], copy))
-                        return dict(
-                            info,
-                            state="available",
-                            last=receipt[1] if receipt and receipt[0] == expected else None,
-                        )
+                        if not receipt or receipt[0] != expected:
+                            return dict(info, state="available", last=None, progress=None)
+                        _, last, started = receipt
+                        current = progress(self.state, root, last, started)
+                        if self.identity(request) != identity:
+                            raise ValueError
+                        return dict(info, state="available", last=last, progress=current)
                 self.pending = None
                 path = file_picker.pick(self.state)
                 if path is None:
@@ -189,6 +200,8 @@ class Imports:
                 summary = dict(
                     info, id=uuid4().hex, filename=path.name, size=len(data), sha256=stamp[1]
                 )
+                if self.identity(request) != identity:
+                    raise HTTPException(409, "selection_expired")
                 self.pending = dict(
                     scope=expected,
                     path=path,
@@ -219,14 +232,18 @@ class Imports:
 
                 def recheck():
                     verify()
+                    fresh, _ = import_storage.selection(self.state, ticket["path"])
+                    if fresh != ticket["stamp"]:
+                        raise HTTPException(409, "selection_changed")
                     if self.identity(request) != identity or monotonic() >= ticket["until"]:
                         raise HTTPException(409, "selection_expired")
 
+                started = datetime.now(UTC)
                 import_storage.publish(root, ticket["path"].name, data, recheck)
                 result = dict(
                     ticket["summary"], state="published", observation="pending", verified=False
                 )
-                self.receipts[identity[0], copy] = (current, result)
+                self.receipts[identity[0], copy] = (current, result, started)
                 return result
         finally:
             self.lock.release()
@@ -237,7 +254,11 @@ def mount(panel, state, authorize, link_lock):
 
     @panel.post("/_desktop/import/{action}")
     async def perform(action: str, request: Request):
-        if request.headers.get("content-type", "").split(";")[0] != "application/json":
+        if (
+            request.url.query
+            or len(request.headers.getlist("content-type")) != 1
+            or request.headers.get("content-type", "").split(";")[0] != "application/json"
+        ):
             raise HTTPException(415)
         raw = bytearray()
         async for part in request.stream():
@@ -257,3 +278,5 @@ def mount(panel, state, authorize, link_lock):
             # Never include the source path, credentials or adapter errors in a reply.
             raise HTTPException(409, "import_unavailable") from None
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    return imports

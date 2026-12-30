@@ -50,13 +50,19 @@ def lab(tmp_path, monkeypatch):
         yield storage.Root(folder), state.revision, dict(copy=copy), lambda: None
 
     monkeypatch.setattr(imports, "scope", scope)
+    monkeypatch.setattr(imports, "progress", lambda *_: None)
     instance = imports.Imports(state, lambda _: state.owner)
 
     def act(action, **kwargs):
         return instance.act(request, action, dict(copy=copy, **kwargs))
 
     return SimpleNamespace(
-        state=state, request=request, act=act, source=source, target=folder / source.name
+        state=state,
+        request=request,
+        act=act,
+        source=source,
+        target=folder / source.name,
+        instance=instance,
     )
 
 
@@ -220,3 +226,73 @@ def test_actual_syncthing_scope_must_match(lab, monkeypatch, field):
     values[field] = "unexpected"
     with pytest.raises(ValueError):
         imports.observed(lab.state, binding)
+
+
+@pytest.mark.parametrize("when", ["dialog", "publication", "logout", "source"])
+def test_expire_inside_operation(lab, monkeypatch, when):
+    if when == "dialog":
+
+        def pick(_):
+            lab.instance.invalidate()
+            return lab.source
+
+        monkeypatch.setattr(imports.file_picker, "pick", pick)
+        with pytest.raises((HTTPException, ValueError)):
+            lab.act("pick")
+        assert lab.instance.pending is None
+        return
+    ticket = lab.act("pick")
+    if when == "logout":
+        lab.instance.invalidate()
+    if when in {"publication", "source"}:
+        original = storage.os.fsync
+
+        def flush(fd):
+            original(fd)
+            if when == "source":
+                lab.source.write_bytes(b"second")
+            else:
+                lab.instance.invalidate()
+
+        monkeypatch.setattr(storage.os, "fsync", flush)
+    with pytest.raises(HTTPException) as error:
+        lab.act("publish", id=ticket["id"], confirm_write=True)
+    assert error.value.detail == ("selection_changed" if when == "source" else "selection_expired")
+    assert not lab.target.exists()
+    assert not list(lab.target.parent.glob(".syncthing.*.tmp"))
+
+
+@pytest.mark.parametrize(
+    "source,peer,expected",
+    [
+        ("match", "match", True),
+        ("match", "stale", False),
+        ("stale", "match", False),
+        ("match", "mismatch", False),
+        ("missing", "match", False),
+        ("match", "missing", False),
+    ],
+)
+def test_two_fresh_matches_required(source, peer, expected):
+    from desktop.import_progress import summarize
+
+    receipt = dict(ignore_rules=False, local_device="local", peer_device="remote")
+
+    def check(device, status):
+        result = SimpleNamespace(
+            current=status != "stale", result="match" if status == "stale" else status
+        )
+        return SimpleNamespace(
+            device_id=device, content_check=None if status == "missing" else result
+        )
+
+    version = SimpleNamespace(
+        id=uuid4(),
+        recipients=[check("local", source), check("remote", peer), check("outsider", "match")],
+    )
+    result = summarize(receipt, version)
+    assert result["independent"] is expected
+    assert result["version"] == str(version.id)
+    assert summarize(receipt)["observation"] == "pending"
+    receipt["ignore_rules"] = True
+    assert summarize(receipt)["observation"] == "unavailable"

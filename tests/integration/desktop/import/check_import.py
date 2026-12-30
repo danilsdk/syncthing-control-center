@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -16,7 +17,7 @@ SHARING = HERE.parents[2] / "e2e/ui/sharing"
 sys.path[:0] = [str(SHARING), str(HERE.parent / "runtime")]
 
 
-def check(kit, work):
+def check(kit, work, expiry=False):
     from check_panel import center_picker, disconnected_device, local_route
     from check_runtime import run, wait_for
 
@@ -86,6 +87,17 @@ def check(kit, work):
             assert request("pick")["state"] == "cancelled"
             request("pick", 422, path="foreign.txt")
             chosen.write_bytes(b"first!")
+            before_logout = request("pick")
+            center.call("/api/auth/logout", {}, expected=204)
+            center.login(owner)
+            publish(before_logout, 409)
+            assert not left.exists()
+            if expiry:
+                expired = request("pick")
+                time.sleep(expired["expires_in"] + 1)
+                assert publish(expired, 409)["detail"] == "selection_expired"
+                assert not left.exists() and not history()
+                print("Expired after 120 seconds without changing the clock, no file")
             selection = request("pick")
             assert selection["local_device"] == binding["source"]["device_id"]
             assert selection["peer_device"] == binding["target"]["device_id"]
@@ -111,14 +123,40 @@ def check(kit, work):
             publish(ticket, 409)
             assert request("pick", 409)["detail"] == "file_exists"
             first = wait_for(lambda: verified(b"first!"), 120)
+            status = request("status")
+            assert status["last"] == receipt
+            assert status["progress"] == {
+                "local": "current",
+                "observation": "observed",
+                "version": first,
+                "independent": True,
+            }, status["progress"]
             print("One publication, status after discarded reply, name conflict and two copies OK")
 
             # A local user edits the file outside SCC. The first receipt is not
             # evidence for the next version, even though its size is unchanged.
             left.write_bytes(b"second")
+            status = request("status")
+            assert status["last"] == receipt
+            assert status["progress"] == {
+                "local": "changed",
+                "observation": "unavailable",
+                "independent": False,
+            }
             second = wait_for(lambda: verified(b"second"), 120)
             assert first != second and left.read_bytes() == right.read_bytes() == b"second"
             assert any(row["id"] == first and row["ended_at"] for row in history())
+            chosen = chosen.rename(chosen.with_name("excluded.txt"))
+            (left.parent / ".stignore").write_bytes(b"excluded.txt\n")
+            ignored = request("pick")
+            assert ignored["ignore_rules"]
+            publish(ignored)
+            assert (left.parent / chosen.name).read_bytes() == chosen.read_bytes()
+            status = request("status")
+            assert status["last"]["id"] == ignored["id"]
+            assert not status["progress"]["independent"]
+            assert not (right.parent / chosen.name).exists()
+            print("Ignored file published locally, no independent confirmation")
             chosen = chosen.rename(chosen.with_name("after-revocation.txt"))
             stale = request("pick")
             center.call("/setup/share/stop-control", {"operation": binding["operation"]})
@@ -131,11 +169,13 @@ def check(kit, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kit", type=Path)
-    kit = parser.parse_args().kit.resolve(strict=True)
+    parser.add_argument("--expiry", action="store_true")
+    args = parser.parse_args()
+    kit = args.kit.resolve(strict=True)
     work = Path(tempfile.gettempdir()).resolve() / ("scc-consent-import-" + secrets.token_hex(12))
     work.mkdir(mode=0o777 if os.name == "nt" else 0o700)
     try:
-        check(kit, work)
+        check(kit, work, args.expiry)
     finally:
         if not any(work.rglob("postmaster.pid")) and not any(work.rglob("desktop.json")):
             shutil.rmtree(work)

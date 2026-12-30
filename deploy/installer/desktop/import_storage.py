@@ -127,7 +127,7 @@ def publish(root, name, data, recheck):
                 stream.seek(0)
                 if stream.read(len(data) + 1) != data:
                     raise ValueError
-            root.check()
+            destination(root, name, 1)
             current = os.stat(temp, dir_fd=directory, follow_symlinks=False)
             if (
                 not os.path.samestat(original, current)
@@ -155,3 +155,7 @@ def publish(root, name, data, recheck):
                     os.unlink(temp, dir_fd=directory)
             except FileNotFoundError:
                 pass
+        root.check()
+        published = root.path / name
+        if not os.path.samestat(original, published.lstat()) or read(published)[1] != data:
+            raise ValueError
