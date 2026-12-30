@@ -149,12 +149,20 @@ def pg_run(*args):
 
 class Cluster:
     def __init__(self, home):
+        self.profile = home
         self.home = home
         self.data = home / "database"
         self.key = home / "database.key"
         self.owned = False
 
     def init(self):
+        if WIN:
+            from desktop.windows_paths import postgres_home
+
+            # Resolve lazily. Device-only profiles do not use PostgreSQL.
+            self.home = postgres_home(self.profile)
+            self.data = self.home / "database"
+            self.key = self.home / "database.key"
         if self.data.exists():
             if not (self.data / "PG_VERSION").is_file() or not self.key.is_file():
                 raise RuntimeError("Cannot initialize over an existing profile")

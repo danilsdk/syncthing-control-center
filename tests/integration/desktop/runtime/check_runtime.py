@@ -204,8 +204,34 @@ def prepare(client, owner):
     assert client.state()["stage"] == "ready"
 
 
-def check(kit, work):
+def center_profile(kit, work):
     home = work / "центр 1"
+    if os.name != "nt":
+        return home
+    module = runpy.run_path(str(kit / "library/desktop/windows_paths.py"))
+    home.mkdir()
+    try:
+        module["postgres_home"](home)
+    except module["UnsupportedProfilePath"]:
+        # Exercise the actual refusal before testing the full lifecycle with
+        # a name supported by this Windows code page. Never drop Cyrillic coverage.
+        with run(kit, home) as client:
+            client.change("center")
+            wait_for(lambda: client.state()["stage"] == "source")
+            client.change("source/skip")
+            wait_for(lambda: client.state()["stage"] == "failed")
+            assert client.state()["failure"] == "database_path"
+            assert not (home / "database").exists() and not (home / "database.key").exists()
+        print("Unrepresentable profile refused without a second database", flush=True)
+        for name in ("café 1", "中心 1", "center 1"):
+            if module["representable"](work / name):
+                return work / name
+        raise RuntimeError("No compatible Windows test directory") from None
+    return home
+
+
+def check(kit, work):
+    home = center_profile(kit, work)
     owner = {"login": "owner", "password": secrets.token_urlsafe(27)}
     with run(kit, home) as client:
         for path in ("/", "/setup/", "/setup/state", "/api/auth/me", "/_desktop/context"):

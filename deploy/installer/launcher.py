@@ -224,6 +224,8 @@ class Installation:
         self.stage = stage
 
     def prepare(self, choice):
+        from desktop.windows_paths import UnsupportedProfilePath
+
         try:
             self.close()
             if self.role == "center":
@@ -232,8 +234,10 @@ class Installation:
                 self.start_agent(choice)
             else:
                 raise ValueError("Invalid role")
-        except Exception:
-            self.failure = self.stage
+        except Exception as error:
+            self.failure = (
+                "database_path" if isinstance(error, UnsupportedProfilePath) else self.stage
+            )
             try:
                 self.close()
             finally:
