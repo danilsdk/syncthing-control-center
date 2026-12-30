@@ -172,6 +172,10 @@ func laboratoryCheck(_ view: WKWebView, _ window: NSWindow) {
                     })()
                     """)
                 try await until("observer-denied", "return window.denied === true")
+                #if SCC_SYSTEM
+                try await checkSystemAccess(window, owner: false)
+                record("menu-observer-denied")
+                #endif
             } else if scenario == "center" {
                 try await until("center", choose("action=center"))
                 try await until("managed", choose("source=managed"))
@@ -247,6 +251,10 @@ func laboratoryCheck(_ view: WKWebView, _ window: NSWindow) {
                     }
                     return false;
                     """)
+                #if SCC_SYSTEM
+                try await checkSystemAccess(window, owner: true)
+                record("menu-owner")
+                #endif
                 for _ in 0..<10 {
                     window.performClose(nil)
                     guard !window.isVisible else { exit(6) }

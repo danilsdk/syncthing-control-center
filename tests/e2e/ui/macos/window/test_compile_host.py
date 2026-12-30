@@ -13,6 +13,19 @@ SPEC.loader.exec_module(builder)
 
 
 class CompileTests(unittest.TestCase):
+    def test_system_hooks_and_probe_are_compiled_only_with_the_extension(self):
+        for lab in (False, True):
+            with (
+                self.subTest(lab=lab),
+                patch.object(Path, "glob", return_value=[builder.HERE / "DesktopSystem.swift"]),
+                patch.object(subprocess, "run") as swift,
+                patch.object(subprocess, "check_output", return_value="arm64"),
+            ):
+                builder.compile_host(Path("SCC"), lab)
+                flags = swift.call_args.args[0]
+                self.assertIn("SCC_SYSTEM", flags)
+                self.assertEqual(builder.LAB.parent.parent / "system/SystemLab.swift" in flags, lab)
+
     def test_exact_native_architecture_in_both_builds(self):
         destination = Path("test directory/SCC")
         for lab in (False, True):

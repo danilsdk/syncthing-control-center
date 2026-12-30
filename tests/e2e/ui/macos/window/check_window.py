@@ -43,6 +43,8 @@ EVENTS = {
     "new-port",
     "reader-panel",
     "observer-denied",
+    "menu-owner",
+    "menu-observer-denied",
 }
 
 

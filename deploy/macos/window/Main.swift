@@ -21,6 +21,17 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     private var operation: Task<Void, Never>?
     private var attempt = UUID()
     private var crashes = 0
+    #if SCC_SYSTEM
+    lazy var system = DesktopSystem(window: window, home: home, reveal: { [weak self] in self?.reveal() })
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        #if SCC_LAB
+        return .terminateNow
+        #else
+        return system.shouldTerminate()
+        #endif
+    }
+    #endif
 
     private var home: URL {
         #if SCC_LAB
@@ -52,7 +63,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         retryButton.action = #selector(retry)
         retryButton.keyEquivalent = "\r"
         installMenu()
+        #if SCC_SYSTEM
+        if system.install() { reveal() }
+        #else
         reveal()
+        #endif
         #if SCC_LAB
         laboratoryStarted(window)
         #endif
@@ -98,17 +113,28 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     }
 
     func webView(_ view: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        if view === browser { invalidatePicker() }
+        if view === browser {
+            invalidatePicker()
+            #if SCC_SYSTEM
+            system.cancelDialog()
+            #endif
+        }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         invalidatePicker()
+        #if SCC_SYSTEM
+        system.cancelDialog()
+        #endif
         sender.orderOut(nil)
         return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         invalidatePicker()
+        #if SCC_SYSTEM
+        system.disconnect()
+        #endif
         operation?.cancel()
         channel?.close()
         browser?.stopLoading()
@@ -116,6 +142,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
 
     private func show(_ status: String, retry: Bool = false) {
         invalidatePicker()
+        #if SCC_SYSTEM
+        system.disconnect()
+        #endif
         browser?.stopLoading()
         browser?.navigationDelegate = nil
         browser?.uiDelegate = nil
@@ -233,6 +262,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                 forIdentifier: "SCC.OnlyLocal", encodedContentRuleList: String(decoding: encoded, as: UTF8.self))
         else { throw WindowError.unavailable }
         config.userContentController.add(list)
+        #if SCC_SYSTEM
+        system.prepare(config, connection: connection)
+        #endif
         let header = "scc_window=\(connection.access); Path=/; SameSite=Strict; HttpOnly"
         guard let cookie = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: url).first,
               cookie.isHTTPOnly, cookie.isSessionOnly, cookie.domain == "127.0.0.1" else {
@@ -245,6 +277,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         view.uiDelegate = self
         view.allowsBackForwardNavigationGestures = false
         browser = view
+        #if SCC_SYSTEM
+        system.attach(view, connection: connection)
+        #endif
         window.contentView = view
         window.makeFirstResponder(view)
         view.load(URLRequest(url: url))

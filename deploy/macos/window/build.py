@@ -53,6 +53,10 @@ def verify(kit):
 def compile_host(dest, lab=False):
     sources = sorted(HERE.glob("*.swift"))
     extra = ["-D", "SCC_LAB", LAB] if lab else []
+    if HERE / "DesktopSystem.swift" in sources:
+        extra.extend(["-D", "SCC_SYSTEM"])
+        if lab:
+            extra.append(LAB.parent.parent / "system/SystemLab.swift")
     subprocess.run(
         [
             "/usr/bin/xcrun",
