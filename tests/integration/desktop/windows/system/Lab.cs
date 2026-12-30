@@ -17,7 +17,7 @@ namespace SCC {
         internal static int Result = 1;
         static bool started;
         internal static bool Configure(string[] args) {
-            if (args.Length != 3 || (args[2] != "center" && args[2] != "device" && args[2] != "paired" && args[2] != "move")) return false;
+            if (args.Length != 3 || (args[2] != "center" && args[2] != "device" && args[2] != "paired" && args[2] != "move" && args[2] != "receive")) return false;
             Root = Path.GetFullPath(args[1]);
             Mode = args[2];
             if (Path.GetDirectoryName(Root) != Path.GetTempPath().TrimEnd('\\') ||
@@ -25,7 +25,7 @@ namespace SCC {
                 (File.GetAttributes(Root) & FileAttributes.ReparsePoint) != 0 ||
                 !File.Exists(Path.Combine(Root, "lab"))) return false;
             Program.Kit = Path.GetFullPath(args[0]);
-            Program.Home = Path.Combine(Root, "profile");
+            Program.Home = Path.Combine(Root, Mode == "receive" ? "receiver" : "profile");
             Program.Background = Mode == "paired";
             return true;
         }
@@ -35,6 +35,10 @@ namespace SCC {
         }
 
         internal static void Shown(MainWindow window) { Record("window"); }
+        internal static void SystemClose(IntPtr window) {
+            // WM_SYSCOMMAND / SC_CLOSE, delivered to this window only.
+            SendMessage(window,0x112,(IntPtr)0xF060,null);
+        }
         internal static int Prompts;
         internal static void InterceptPrompts(CoreWebView2 core) {
             core.Settings.AreDefaultScriptDialogsEnabled=false;
@@ -50,7 +54,7 @@ namespace SCC {
             if (started) return;
             started = true;
             try {
-                Contracts();
+                if (Mode != "receive") Contracts();
                 await window.SystemRun(core, active);
             } catch (Exception ex) {
                 Record("failed-" + ex.GetType().Name + "-" + ex.HResult);
@@ -97,6 +101,83 @@ namespace SCC {
                 PostMessage(popup,0x111,(IntPtr)button,control);
             };
             timer.Start();
+        }
+
+        delegate bool Enumerate(IntPtr hwnd, IntPtr data);
+        [DllImport("user32.dll")] static extern bool EnumWindows(Enumerate check, IntPtr data);
+        [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Enumerate check, IntPtr data);
+        [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flag);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+        static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr w,
+            string text, uint flags, uint timeout, out IntPtr sent);
+
+        static bool ClassIs(IntPtr hwnd, string expected) {
+            var name = new StringBuilder(70);
+            return GetClassName(hwnd, name, name.Capacity)>0 && name.ToString()==expected;
+        }
+
+        // Address only a new dialog belonging to the current WebView2 test host.
+        // Never use the active window, clipboard, keyboard or a remembered filename.
+        internal static async Task SelectInput(IntPtr owner, uint browser, string name) {
+            var deadline = Stopwatch.StartNew();
+            uint self = (uint)Process.GetCurrentProcess().Id;
+            if (browser == 0) throw new InvalidDataException();
+            string engine;
+            using (var process = Process.GetProcessById((int)browser))
+                engine = process.MainModule.FileName;
+            while(deadline.ElapsedMilliseconds < 15000) {
+                await Task.Delay(150);
+                IntPtr dialog=IntPtr.Zero;
+                EnumWindows((hwnd,unused)=>{
+                    uint pid;
+                    if (GetWindowThreadProcessId(hwnd,out pid)==0 || GetAncestor(hwnd,3)!=owner ||
+                        !IsWindowVisible(hwnd) || !ClassIs(hwnd,"#32770") ||
+                        GetDlgItem(hwnd,1)==IntPtr.Zero || GetDlgItem(hwnd,2)==IntPtr.Zero) return true;
+                    // WebView2 can give the picker to a separate utility process.
+                    if (pid!=self && pid!=browser) {
+                        try {
+                            using (var process=Process.GetProcessById((int)pid))
+                                if (process.MainModule.FileName!=engine) return true;
+                        } catch(Exception) { return true; }
+                    }
+                    dialog=hwnd;return false;
+                },IntPtr.Zero);
+                if (dialog==IntPtr.Zero) continue;
+                int button=2;
+                try {
+                    if (name!=null) {
+                        var fields=new List<IntPtr>();
+                        EnumChildWindows(dialog,(hwnd,unused)=>{
+                            int id=GetDlgCtrlID(hwnd);
+                            if (ClassIs(hwnd,"Edit") && (id==0x47c || id==0x480) && IsWindowVisible(hwnd))
+                                fields.Add(hwnd);
+                            return true;
+                        },IntPtr.Zero);
+                        if (fields.Count==0 && deadline.ElapsedMilliseconds<8000) {
+                            dialog=IntPtr.Zero;
+                            continue;
+                        }
+                        Assert(fields.Count==1 && Publication.ValidName(name));
+                        string path=Path.GetFullPath(Path.Combine(Root,name));
+                        Assert(Path.GetDirectoryName(path)==Root && File.Exists(path) &&
+                               (File.GetAttributes(path)&FileAttributes.ReparsePoint)==0);
+                        IntPtr sent;
+                        Assert(SendMessageTimeout(fields[0],0x000c,IntPtr.Zero,path,2,3000,out sent)!=IntPtr.Zero
+                            && sent!=IntPtr.Zero);
+                        button=1;
+                    }
+                } finally {
+                    if (dialog!=IntPtr.Zero) {
+                        var control=GetDlgItem(dialog,button);
+                        Assert(control!=IntPtr.Zero && PostMessage(dialog,0x111,(IntPtr)button,control));
+                    }
+                }
+                Record(button==1 ? "open-selected" : "open-cancelled");
+                return;
+            }
+            throw new TimeoutException();
         }
 
         static string chosen;
@@ -287,20 +368,22 @@ namespace SCC {
         }
 
         // Inject a disposable file input and anchor in this lab build only.
-        // Selection is automated by CDP, saving goes through the native dialog.
+        // Both selection and saving use actual Windows dialogs. CDP only clicks the control.
         async Task ProbeExchange(CoreWebView2 core) {
-            var json = new JavaScriptSerializer();
             await core.ExecuteScriptAsync(@"(()=>{const shell=document.createElement('section');shell.className='file-copy';
                 shell.style='position:fixed;inset:30px;background:white;z-index:10000';
                 shell.innerHTML='<input id=fixture type=file><a id=copy download=""Выбор 例.txt"">Сохранить</a>';
                 document.body.appendChild(shell); return true})()");
-            var root=json.DeserializeObject(await core.CallDevToolsProtocolMethodAsync("DOM.getDocument","{}")) as Dictionary<string,object>;
-            var node=(Dictionary<string,object>)root["root"];
-            var input=json.DeserializeObject(await core.CallDevToolsProtocolMethodAsync("DOM.querySelector",
-                json.Serialize(new {nodeId=node["nodeId"],selector="#fixture"}))) as Dictionary<string,object>;
-            await core.CallDevToolsProtocolMethodAsync("DOM.setFileInputFiles",json.Serialize(new {
-                nodeId=input["nodeId"], files=new string[]{Path.Combine(Lab.Root,"Выбор 例.txt")}
-            }));
+            await core.ExecuteScriptAsync("document.querySelector('#fixture').oncancel=()=>window.sccCancelled=true");
+            await core.ExecuteScriptAsync("document.querySelector('#fixture').onclick=e=>window.sccInputClick=e.isTrusted");
+            var cancel=Lab.SelectInput(Handle,core.BrowserProcessId,null);
+            await Press(core,"#fixture");
+            Lab.Assert(await core.ExecuteScriptAsync("window.sccInputClick")=="true");
+            await cancel;
+            await Until(core,"return window.sccCancelled===true && !document.querySelector('#fixture').files.length","input-cancelled");
+            var select=Lab.SelectInput(Handle,core.BrowserProcessId,"Выбор 例.txt");
+            await Press(core,"#fixture");
+            await select;
             await Until(core,@"let file=document.querySelector('#fixture').files[0];
                 if(!file || file.name!=='Выбор 例.txt')return false;
                 document.querySelector('#copy').href=URL.createObjectURL(file);return true;","input-fixture");
@@ -313,11 +396,56 @@ namespace SCC {
             Lab.Record("exchange-file");
         }
 
+        async Task ProbeUpdate(CoreWebView2 core, Channel active) {
+            core.Navigate(active.Origin+"/setup/");
+            await Until(core,"return document.querySelector('#maintenance > summary')?.getClientRects().length>0","maintenance");
+            await Press(core,"#maintenance > summary");
+            await Until(core,"return document.querySelector('#update-file')?.getClientRects().length>0","owner-maintenance");
+            string build=await core.ExecuteScriptAsync("document.querySelector('#build-info').textContent");
+            var select=Lab.SelectInput(Handle,core.BrowserProcessId,"Проверка 例.scc");
+            await Press(core,"#update-file");
+            await select;
+            await Until(core,@"return document.querySelector('#update-info').textContent.includes('Обновление отклонено') &&
+                document.querySelector('#update-confirm').hidden && !document.querySelector('#update-file').files.length",
+                "invalid-update-rejected");
+            Lab.Assert(await Task.Run(()=>active.ReadStage())=="ready" && build.Length>12 &&
+                build==await core.ExecuteScriptAsync("document.querySelector('#build-info').textContent"));
+            Lab.Record("same-build-after-rejection");
+        }
+
+        async Task ProbeReceive(CoreWebView2 core, Channel active) {
+            await Until(core,"return document.querySelector('#receive-center > summary')?.getClientRects().length>0","receiver");
+            await Press(core,"#receive-center > summary");
+            await Press(core,"#recipient");
+            await Until(core,@"return !document.querySelector('#receive-form').hidden &&
+                document.querySelector('#transfer-code').textContent.length>0","recipient-ready");
+            var select=Lab.SelectInput(Handle,core.BrowserProcessId,"Перенос 例.sccmove");
+            await Press(core,"#transfer-file");
+            await select;
+            await Until(core,"return document.querySelector('#transfer-file').files[0]?.name==='Перенос 例.sccmove'","transfer-chosen");
+            await Press(core,"#receive-form button");
+            var watch=Stopwatch.StartNew();
+            while(await Task.Run(()=>active.ReadStage())!="ready") {
+                if(watch.ElapsedMilliseconds>95000) throw new TimeoutException();
+                await Task.Delay(350);
+            }
+            // Stage ready can precede the final check and transfer receipt.
+            await Until(core,@"const status=document.querySelector('#transfer-status');
+                return status && !status.hidden && status.textContent.startsWith('Перенос проверен.')",
+                "received-in-wizard");
+        }
+
         internal async Task SystemRun(CoreWebView2 core, Channel active) {
             await Until(core,"return document.readyState==='complete' && typeof window.sccTakeIntent==='function'","document");
             if (Lab.Mode=="center") {
                 await ProbeReport(core,active);
                 await ProbeExchange(core);
+                await ProbeUpdate(core,active);
+            } else if (Lab.Mode=="receive") {
+                await ProbeReceive(core,active);
+                Lab.Result=0;
+                EndTest();
+                return;
             } else if (Lab.Mode=="move") {
                 await Until(core,"return document.querySelector('#download-center')?.getClientRects().length>0","retired");
                 Lab.NextName="Перенос 例.sccmove";
@@ -366,6 +494,17 @@ namespace SCC {
             while(!Visible && timer.ElapsedMilliseconds<15000) await Task.Delay(100);
             Lab.Assert(Visible && active == channel && !closing && Program.ProfileBusy());
             Lab.Record("restored");
+            if (Lab.Mode=="center") {
+                string marker=Path.Combine(Program.Home,"window-v1","background-shown");
+                Lab.Assert(File.Exists(marker));
+                using (File.Open(marker,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+                    Lab.SystemClose(Handle);
+                    Lab.Assert(!Visible && !IsDisposed && tray.Visible && explained && Program.ProfileBusy());
+                }
+                ShowWindow();
+                Lab.Assert(Visible && active==channel && !closing);
+                Lab.Record("system-close-restored");
+            }
             SetStatus(await Task.Run(()=>active.ReadStatus()));
             Lab.Answer(this,7);
             await RequestStop();

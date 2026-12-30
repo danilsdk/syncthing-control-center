@@ -1,6 +1,7 @@
 """Run the Windows integration build only in a fresh SCC lab profile."""
 
 import argparse
+import hashlib
 import json
 import os
 import secrets
@@ -55,6 +56,7 @@ def check(exe, kit, mode):
     owner = dict(login="demoowner", password=secrets.token_hex(24))
     (root / "lab").write_text(owner["password"], "ascii")
     (root / "Выбор 例.txt").write_bytes(b"demo for WebView2")
+    (root / "Проверка 例.scc").write_bytes(b"not an update")
     contexts = ExitStack()
     process = launch(kit, home)
     try:
@@ -113,18 +115,28 @@ def check(exe, kit, mode):
         if mode == "move":
             data = (root / "Перенос 例.sccmove").read_bytes()
             assert data == (home / "outgoing.sccmove").read_bytes()
-            receiver.call(
-                "/setup/transfer/receive", data, extra={"X-SCC-Receive": "confirm"}, expected=202
-            )
-            wait_for(lambda: receiver.state()["operation"] == "received")
+            try:
+                subprocess.run([exe, kit, root, "receive"], timeout=155, check=True)
+            finally:
+                # The second window took over the receiver's native channel.
+                receiver.cookies.clear()
+                receiver.csrf = ""
+                receiver.connect()
+                wait_for(lambda: receiver.state()["operation"] != "transferring")
+                if receiver.state()["stage"] == "ready":
+                    receiver.login(owner)
+            assert "received-in-wizard" in log.read_text("utf8")
+            assert receiver.state()["operation"] == "received"
             assert receiver.state()["stage"] == "ready"
-            receiver.login(owner)
+            assert not (root / "receiver/incoming.sccmove").exists()
+            assert (root / "receiver/received").read_bytes() == hashlib.sha256(data).digest()
             receiver.call("/health/ready")
             print("Transfer opened on fresh receiver, login confirmed")
         elif mode == "center":
             assert (root / "Отчёт 例.txt").read_text("utf8").startswith("Диагностика SCC\n")
             assert (root / "Обмен 例.txt").read_bytes() == b"demo for WebView2"
             assert not (root / "Отмена.txt").exists()
+            assert "same-build-after-rejection" in log.read_text("utf8")
         else:
             assert not (home / "database").exists()
     finally:
@@ -141,7 +153,8 @@ def check(exe, kit, mode):
                 if process.poll() is None:
                     process.terminate()
                     process.wait(10)
-        contexts.close()
+        # Forward the original error if shutdown also fails.
+        contexts.__exit__(*sys.exc_info())
         if not any(root.rglob("postmaster.pid")) and not any(root.rglob("desktop.json")):
             for attempt in range(120):
                 try:
