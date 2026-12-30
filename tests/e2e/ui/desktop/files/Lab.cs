@@ -22,7 +22,7 @@ namespace SCC {
             Program.Background = false;
             if (Path.GetDirectoryName(root) != Path.GetTempPath().TrimEnd('\\') ||
                 !Regex.IsMatch(Path.GetFileName(root), @"\Ascc-consent-files-[a-f0-9]{24}\z") ||
-                !Regex.IsMatch(stage, @"\A(import|matched|archive|changed|offline)\z") ||
+                !Regex.IsMatch(stage, @"\A(import|pending|resume|matched|archive|changed|offline)\z") ||
                 (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0 ||
                 (File.GetAttributes(Program.Home) & FileAttributes.ReparsePoint) != 0 ||
                 !File.Exists(Path.Combine(Program.Home, "desktop.json")) ||
@@ -40,7 +40,7 @@ namespace SCC {
         }
 
         internal static async void Shown(MainWindow window) {
-            await Task.Delay(stage == "import" ? 205000 : 75000);
+            await Task.Delay(stage == "import" || stage == "pending" ? 205000 : 75000);
             if (!window.IsDisposed) { Record("timeout"); window.Close(); }
         }
 
@@ -83,6 +83,7 @@ namespace SCC {
             await Click(core, "Подтвердить запись", "publish");
             await Until(core, @"return document.querySelector('.local-import')?.innerText
                 .includes('Добавлено здесь · desktop-check.txt');", "local", 20000);
+            if (stage == "pending") return;
             await Click(core, "Открыть проверку копий", "history", 90000);
         }
 
@@ -103,9 +104,23 @@ namespace SCC {
                 password = null;
                 await Until(core, @"return !!document.querySelector('#root .mast nav') &&
                     document.body.innerText.includes('admin');", "owner", 15000);
-                string suffix = stage == "import" ? "" : "?version=" + version;
+                bool startImport = stage == "import" || stage == "pending";
+                string suffix = startImport || stage == "resume" ? "" : "?version=" + version;
                 await core.ExecuteScriptAsync("location.hash='#/files/" + folder + suffix + "';");
-                if (stage == "import") await Import(core);
+                if (startImport) await Import(core);
+                if (stage == "pending") {
+                    if (File.Exists(Path.Combine(root, "device", "share-demo", "desktop-check.txt")))
+                        throw new InvalidDataException();
+                    Record("pending");
+                    Result = 0;
+                    return;
+                }
+                if (stage == "resume") {
+                    await Until(core, @"return document.querySelector('.local-import')?.innerText
+                        .includes('Добавлено здесь · desktop-check.txt') &&
+                        !document.querySelector('.local-import input[type=checkbox]');", "receipt", 15000);
+                    await Click(core, "Открыть проверку копий", "history");
+                }
                 string condition = stage == "archive" ?
                     @"return !checks && document.querySelector('.file-copy')?.innerText
                         .includes('Содержимое архивной версии недоступно');" :

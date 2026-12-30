@@ -16,7 +16,7 @@ SHARING = HERE.parents[1] / "sharing"
 sys.path[:0] = [str(SHARING), str(HERE.parents[3] / "integration/desktop/runtime")]
 
 
-def check(kit, work, windows_exe=None, with_import=False):
+def check(kit, work, windows_exe=None, with_import=False, close_during_delivery=False):
     from check_panel import center_picker, disconnected_device, local_route
     from check_runtime import Native, run, wait_for
 
@@ -74,10 +74,11 @@ def check(kit, work, windows_exe=None, with_import=False):
                 subprocess.run(
                     [windows_exe, kit, work, stage],
                     input=data.encode(),
-                    timeout=220 if stage == "import" else 90,
+                    timeout=220 if stage in ("import", "pending") else 90,
                     check=True,
                 )
-                assert (work / "steps").read_text().splitlines()[-1] == f"{stage} verified"
+                last = "pending" if stage == "pending" else "verified"
+                assert (work / "steps").read_text().splitlines()[-1] == f"{stage} {last}"
                 print("WebView2 OK", stage)
             finally:
                 marker.unlink()
@@ -102,11 +103,32 @@ def check(kit, work, windows_exe=None, with_import=False):
     with run(kit, home) as center:
         wait_for(lambda: center.state()["stage"] == "ready")
         center.login(owner)
+        if with_import:
+            (home / "import-demo").mkdir()
+            (home / "import-demo" / name).write_bytes(b"first!")
+        if close_during_delivery:
+            # Keep the receiver stopped through the first window's entire lifetime.
+            panel("00000000-0000-0000-0000-000000000000", "pending")
+            assert left.read_bytes() == b"first!" and not right.exists()
+
+            def receipt():
+                raw = center.call("/_desktop/import/status", {"copy": binding["copy"]})
+                return json.loads(raw)["last"]
+
+            initial = receipt()
+            assert initial["state"] == "published" and initial["verified"] is False
+            assert initial["sha256"] == hashlib.sha256(left.read_bytes()).hexdigest()
+            before = left.stat()
         with run(kit, remote) as device:
             wait_for(lambda: device.state()["link"] == "online")
+            if close_during_delivery:
+                first = wait_for(lambda: matched(b"first!"), 120)
+                panel(first, "resume")
+                assert receipt() == initial and len(history()) == 1
+                assert os.path.samestat(before, left.stat()) and left.read_bytes() == b"first!"
+                print("Closed before delivery, reopened with same receipt and one version OK")
+                return
             if with_import:
-                (home / "import-demo").mkdir()
-                (home / "import-demo" / name).write_bytes(b"first!")
                 panel("00000000-0000-0000-0000-000000000000", "import")
                 assert left.read_bytes() == b"first!"
             else:
@@ -141,7 +163,12 @@ if __name__ == "__main__":
     parser.add_argument(
         "--with-import", action="store_true", help="Exercise A46 with a fixed lab selection"
     )
+    parser.add_argument(
+        "--close-during-delivery", action="store_true", help="Reopen after deferred delivery"
+    )
     args = parser.parse_args()
+    if args.close_during_delivery and not args.with_import:
+        parser.error("--close-during-delivery needs --with-import")
     if args.with_import and not args.windows_exe:
         parser.error("--with-import needs the WebView2 lab")
     kit = args.kit.resolve(strict=True)
@@ -155,6 +182,7 @@ if __name__ == "__main__":
             work,
             args.windows_exe.resolve(strict=True) if args.windows_exe else None,
             args.with_import,
+            args.close_during_delivery,
         )
     except Exception:
         if (work / "steps").is_file():
