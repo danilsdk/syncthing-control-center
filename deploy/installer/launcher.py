@@ -224,6 +224,8 @@ class Installation:
         self.stage = stage
 
     def prepare(self, choice):
+        from desktop.windows_paths import UnsupportedProfilePath
+
         try:
             self.close()
             if self.role == "center":
@@ -232,8 +234,10 @@ class Installation:
                 self.start_agent(choice)
             else:
                 raise ValueError("Invalid role")
-        except Exception:
-            self.failure = self.stage
+        except Exception as error:
+            self.failure = (
+                "database_path" if isinstance(error, UnsupportedProfilePath) else self.stage
+            )
             try:
                 self.close()
             finally:
@@ -323,6 +327,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--background", action="store_true")
+    parser.add_argument("--desktop", action="store_true")
     parser.add_argument("--isolated-profile", type=Path)
     parser.add_argument("--agent", type=Path)
     parser.add_argument("--trial")
@@ -337,19 +342,23 @@ def main():
         sys.argv = ["agent", "--home", str(args.agent), "run"]
         raise SystemExit(agent_main())
 
-    home = (args.isolated_profile or private_home()).resolve()
+    profile = args.isolated_profile or private_home()
+    if args.desktop and (profile.is_symlink() or profile.is_junction()):
+        raise ValueError("Unexpected desktop profile link")
+    home = profile.resolve()
     home.mkdir(mode=0o777 if os.name == "nt" else 0o700, parents=True, exist_ok=True)
     import local_stack
     from update import supervise
 
     local_stack.ENTRY = args.entry.resolve(strict=True)
+    local_stack.DESKTOP = args.desktop
 
     while restart := run_profile(home, args):
         kit, trial = restart
         if kit and supervise(kit, home, args, trial):
             return
         args.trial = None
-        if not args.isolated_profile:
+        if not args.isolated_profile and not args.desktop:
             args.background = False
 
 
@@ -359,6 +368,9 @@ def run_profile(home, args):
     session = home / "session"
     with exclusive(home) as acquired:
         if not acquired:
+            if args.desktop:
+                # The native host alone can authenticate the running generation.
+                return
             if not args.background:
                 try:
                     url = read_session(session)
@@ -388,12 +400,18 @@ def run_profile(home, args):
                 state.entry_build = None
             state.removal_pending = (home / "removal-pending.json").exists()
             state.trial = args.trial
-            url = origin + "/setup/#" + state.token
-            write_private(session, url.encode("ascii"))
-            try:
-                serve(state, sock, None if args.background else url)
-            finally:
-                close_session(session, url)
+            if args.desktop:
+                from desktop.channel import publish
+
+                with publish(state):
+                    serve(state, sock, None)
+            else:
+                url = origin + "/setup/#" + state.token
+                write_private(session, url.encode("ascii"))
+                try:
+                    serve(state, sock, None if args.background else url)
+                finally:
+                    close_session(session, url)
             if state.removal:
                 handoff(state)
             return state.restart
