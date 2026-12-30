@@ -71,9 +71,15 @@ MAC = (
     "window",
     "center",
     "managed",
+    "login-field",
+    "keyboard-input",
+    "keyboard-focus",
     "owner",
     "panel",
     "devices-active",
+    "file-field",
+    "file-dialog",
+    "file-cancelled",
     "zoom",
     "resize",
     "focus",
@@ -123,8 +129,23 @@ def check_events(engine, output):
             if event[1] in ("window", "reactivated"):
                 timings.setdefault(event[1], []).append(int(event[2]))
     require_order(events, WINDOWS if engine == "WebView2" else MAC)
-    if engine == "WKWebView":
-        if len(timings["window"]) != 6 or len(timings["reactivated"]) != 10:
+    if len(timings["window"]) != 6:
+        raise CheckFailed("Unexpected number of native window launches")
+    if engine == "WebView2":
+        # The host can issue extra focus signals on retry. Count the ten
+        # measured process launches, not those unrelated activations.
+        rows = [line for line in output.splitlines() if line.startswith("Focus ms:")]
+        if len(rows) != 1 or not re.fullmatch(
+            r"Focus ms: \[[0-9]{1,5}(?:, [0-9]{1,5}){9}\]", rows[0]
+        ):
+            raise CheckFailed("Expected ten WebView2 activation times")
+        maximum = max(map(int, re.findall(r"[0-9]+", rows[0])))
+        report(
+            f"WebView2 main to first window: {timings['window'][0]}ms. "
+            f"Activation maximum of 10: {maximum}ms"
+        )
+    else:
+        if len(timings["reactivated"]) != 10:
             raise CheckFailed("Unexpected window or reactivation count")
         report(
             f"WKWebView main to first window: {timings['window'][0]}ms. "
@@ -349,6 +370,8 @@ def exercise(engine, work, host, source, kit):
         report("PASS WebView2: theme, renderer restart, port change and observer denial")
     else:
         report("PASS WKWebView: zoom, resize, focus, theme, port change and observer denial")
+        report("PASS WKWebView: AppKit key events, Tab focus and native file dialog cancellation")
+        report("NOT TESTED in WKWebView: selecting a file and system save dialogs")
         report("PASS WKWebView recovery after a simulated termination callback")
         report("NOT TESTED in WKWebView: actual WebKit process crash, Finder and Dock")
     return True
@@ -368,11 +391,16 @@ def main():
     host, source = args.host.resolve(strict=True), args.runtime.resolve(strict=True)
     if host != ROOT or source != ROOT:
         report("INTEGRATION BUILD using separate source revisions, not a standalone release")
-    report("NOT TESTED automatically: system dialogs, OS permissions, keyboard, sleep and OS login")
+    report("NOT TESTED automatically: physical keyboard, OS permissions, sleep and OS login")
+    if engine == "WebView2":
+        report("NOT TESTED in this job: Windows file dialogs, OS scaling and keyboard navigation")
     with tempfile.TemporaryDirectory(prefix="scc-native-") as directory:
         work = Path(directory).resolve()
         compile_host(engine, work, host, args.sdk)
         kit = args.kit.resolve(strict=True) if args.kit else build_kit(engine, work, source)
+        with (kit / "manifest.json").open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        report(f"{engine} kit manifest SHA-256: {digest}")
         passed = exercise(engine, work, host, source, kit)
         if output := os.environ.get("GITHUB_OUTPUT"):
             with Path(output).open("a", encoding="utf-8") as stream:

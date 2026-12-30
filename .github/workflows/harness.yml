@@ -141,19 +141,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # Only the B35 integration PR can exercise these pinned, unmerged dependencies.
-      # Main and other PRs run strictly from their own checkout.
-      - name: A42 lab runtime from PR 183
-        id: runtime
-        if: >-
-          github.head_ref == 'codex/b35-desktop-ci' &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          hashFiles('deploy/installer/desktop/channel.py') == ''
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          ref: 9c5b4a1bfdbc6485b68d6acb4e34c31c805456d3
-          path: .scc-runtime
+      # Only this repository's B35 integration PR can test the pinned Mac host.
+      # Core and Windows sources always come from the current revision.
       - name: B29 lab host from PR 187
         id: mac
         if: >-
@@ -163,19 +152,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: 2c92e9f73b2bad78f31b98b01088795a67eb19f3
+          ref: 8f77ab926e4f33076bd047eb09e1bdc0bddb84dc
           path: .scc-mac
       - name: Identify available native sources
         id: sources
         env:
-          CORE: ${{ steps.runtime.outcome == 'success' && '.scc-runtime' || '.' }}
           HOST: ${{ steps.mac.outcome == 'success' && '.scc-mac' || '.' }}
           ENGINE: ${{ matrix.engine }}
         run: |
-          echo "core=$CORE" >> "$GITHUB_OUTPUT"
           echo "host=$HOST" >> "$GITHUB_OUTPUT"
-          if [[ ! -f "$CORE/deploy/installer/desktop/channel.py" ]] ||
-             [[ "$ENGINE" == WKWebView && ! -f "$HOST/deploy/macos/window/build.py" ]]; then
+          if [[ ! -f deploy/installer/desktop/channel.py || ! -f deploy/windows/build-app.ps1 ]]; then
+            echo "::error::Missing checked-in SCC runtime or Windows host"
+            exit 1
+          fi
+          if [[ "$ENGINE" == WKWebView && ! -f "$HOST/deploy/macos/window/build.py" ]]; then
             echo "::warning::SKIPPED $ENGINE — desktop core or host is not in this checkout"
             echo "SKIPPED $ENGINE — desktop core or host is not in this checkout" >> "$GITHUB_STEP_SUMMARY"
           else
@@ -201,12 +191,11 @@ jobs:
         if: steps.sources.outputs.available == 'yes'
         id: lab
         env:
-          CORE: ${{ steps.sources.outputs.core }}
           HOST: ${{ steps.sources.outputs.host }}
           ENGINE: ${{ matrix.engine }}
         run: |
           python -I -X utf8 tests/e2e/ui/desktop/native/check_native.py \
-            --engine "$ENGINE" --runtime "$CORE" --host "$HOST"
+            --engine "$ENGINE" --host "$HOST"
       - name: Confirm the native window evidence
         if: steps.lab.outputs.window == 'passed'
         run: echo "Native window evidence verified"

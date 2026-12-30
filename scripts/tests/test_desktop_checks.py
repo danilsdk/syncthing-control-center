@@ -19,7 +19,10 @@ SPEC.loader.exec_module(native)
 
 
 def stream(events):
-    return "\n".join(f"{event} {index}ms" for index, event in enumerate(events))
+    rows = [f"{event} {index}ms" for index, event in enumerate(events)]
+    if "activated" in events:
+        rows.append("Focus ms: [12, 14, 16, 18, 19, 20, 33, 40, 42, 45]")
+    return "\n".join(rows)
 
 
 class NativeTests(unittest.TestCase):
@@ -43,6 +46,26 @@ class NativeTests(unittest.TestCase):
             native.check_events("WebView2", stream(events))
         with self.assertRaises(native.CheckFailed):
             native.require_order(reversed(native.CORE), native.CORE)
+
+    def test_windows_requires_ten_numeric_focus_measurements(self):
+        rows = stream(native.WINDOWS)
+        correct = rows.splitlines()[-1]
+        for bad in ("", "Focus ms: [10]", correct + " private", correct + "\n" + correct,
+                    correct.replace("14,", "0.2,"), correct.replace("45]", "45, 50]")):
+            with self.subTest(case=bad), self.assertRaises(native.CheckFailed):
+                native.check_events("WebView2", rows.replace(correct, bad))
+        with self.assertRaises(native.CheckFailed):
+            native.check_events("WebView2", rows + "\nwindow 12ms")
+        with patch.object(native, "report") as report:
+            native.check_events("WebView2", rows + "\nprivate 55ms")
+        report.assert_called_once_with("WebView2 main to first window: 0ms. Activation maximum of 10: 45ms")
+
+    def test_mac_keyboard_and_picker_require_every_step(self):
+        for label in ("keyboard-input", "keyboard-focus", "file-field", "file-dialog", "file-cancelled"):
+            partial = list(native.MAC)
+            partial.remove(label)
+            with self.subTest(label=label), self.assertRaises(native.CheckFailed):
+                native.check_events("WKWebView", stream(partial))
 
     def test_mac_requires_new_port_and_ten_returns_to_the_same_window(self):
         for label in ("new-port", "view-restored", "reactivated", "focus", "observer-denied"):
@@ -131,3 +154,5 @@ class NativeTests(unittest.TestCase):
         self.assertIn("steps.lab.outputs.window == 'passed'", section)
         self.assertLess(section.index("Prepare native"), section.index("check_native.py"))
         self.assertIn("SKIPPED", section)
+        self.assertNotIn(".scc-runtime", section)
+        self.assertIn("Missing checked-in SCC runtime", section)
