@@ -229,7 +229,7 @@ def diagnostic(output):
     for line in output.splitlines():
         if match := re.search(
             r"[/\\](Main|Channel|Lab|DesktopSystem|RequestNotice|LoginSetting|"
-            r"SystemAccess|SystemLab)\.swift:([0-9]{1,5}):([0-9]{1,4}): error:",
+            r"SystemAccess|SystemLab|DiagnosticSave)\.swift:([0-9]{1,5}):([0-9]{1,4}): error:",
             line,
         ):
             locations.append(f"{match[1]}.swift:{match[2]}:{match[3]}")
@@ -434,6 +434,7 @@ def attach_system_menu(host):
         raise CheckFailed("Menu integration requires the temporary Mac checkout")
     for path in (
         "deploy/macos/window/DesktopSystem.swift",
+        "deploy/macos/window/DiagnosticSave.swift",
         "deploy/macos/window/LoginSetting.swift",
         "deploy/macos/window/SystemAccess.swift",
         "deploy/macos/window/RequestNotice.swift",
@@ -480,13 +481,15 @@ def exercise(engine, work, host, source, kit):
     check_events(engine, result, menu=menu)
     if menu:
         report("PASS WKWebView: native menu owner access and observer refusal")
+        if (host / "deploy/macos/window/DiagnosticSave.swift").is_file():
+            report("PASS WKWebView: save dialog cancelled, TXT bytes and conflicts checked")
     report(f"PASS {engine}: device, recovery, center, owner, panel, reactivation and login")
     if engine == "WebView2":
         report("PASS WebView2: theme, renderer restart, port change and observer denial")
     else:
         report("PASS WKWebView: zoom, resize, focus, theme, port change and observer denial")
         report("PASS WKWebView: AppKit key events, Tab focus and native file dialog cancellation")
-        report("NOT TESTED in WKWebView: selecting a file and system save dialogs")
+        report("NOT TESTED in WKWebView: choosing a file or completing a save from the panel")
         report("PASS WKWebView recovery after a simulated termination callback")
         report("NOT TESTED in WKWebView: actual WebKit process crash, Finder and Dock")
     return True
