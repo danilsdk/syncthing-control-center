@@ -4,11 +4,13 @@ import base64
 import ipaddress
 import json
 import secrets
+import select
 import socket
 import socketserver
 import ssl
 import threading
 import time
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
@@ -152,34 +154,62 @@ def exchange(endpoint, payload, pinned=None):
             return fingerprint(cert), json.loads(receive(channel))
 
 
+def _queries(stack, isolated, pinned):
+    destination = "127.0.0.1" if isolated else "255.255.255.255"
+    query = HELLO + (bytes.fromhex(pinned) if pinned else b"")
+    sockets = []
+    # A VPN can take the default route while the LAN still has a usable address.
+    for source in addresses(isolated)[:8] or [None]:
+        try:
+            sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            if source:
+                sock.bind((source, 0))
+            sock.setblocking(False)
+            sock.sendto(query, (destination, DISCOVERY_PORT))
+            sockets.append(sock)
+        except OSError:
+            # One interface may have gone away since enumeration.
+            continue
+    return sockets
+
+
 def discover(isolated, pinned=None):
     results = []
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        destination = "127.0.0.1" if isolated else "255.255.255.255"
-        query = HELLO + (bytes.fromhex(pinned) if pinned else b"")
-        sock.sendto(query, (destination, DISCOVERY_PORT))
+    with ExitStack() as stack:
+        sockets = _queries(stack, isolated, pinned)
         end = time.monotonic() + 1
-        while len(results) < 8 and time.monotonic() < end:
-            sock.settimeout(max(0.001, end - time.monotonic()))
-            try:
-                reply, (host, port) = sock.recvfrom(128)
-            except TimeoutError:
+        while sockets:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
                 break
-            if (
-                len(reply) != len(HELLO) + 38
-                or not reply.startswith(HELLO)
-                or port != DISCOVERY_PORT
-                or not local(host, isolated)
-            ):
-                continue
-            tcp = int.from_bytes(reply[-38:-36])
-            tag, pin = reply[-36:-32].hex(), reply[-32:].hex()
-            if tcp < 1024 or (pinned and pinned != pin) or (not pinned and tag == "00000000"):
-                continue
-            item = code(host, tcp, tag)
-            if item not in results:
-                results.append(item)
+            ready, _, _ = select.select(sockets, [], [], remaining)
+            if not ready:
+                break
+            for sock in ready:
+                try:
+                    reply, (host, port) = sock.recvfrom(128)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    sockets.remove(sock)
+                    continue
+                if (
+                    len(reply) != len(HELLO) + 38
+                    or not reply.startswith(HELLO)
+                    or port != DISCOVERY_PORT
+                    or not local(host, isolated)
+                ):
+                    continue
+                tcp = int.from_bytes(reply[-38:-36])
+                tag, pin = reply[-36:-32].hex(), reply[-32:].hex()
+                if tcp < 1024 or (pinned and pinned != pin) or (not pinned and tag == "00000000"):
+                    continue
+                item = code(host, tcp, tag)
+                if item not in results:
+                    results.append(item)
+                    if len(results) == 8:
+                        return results
     return results
 
 

@@ -253,18 +253,28 @@ class Device(FileClient):
         return wire.AgentOffer.model_validate(response["data"])
 
     def rediscover(self):
+        previous = self.record["locator"]
+        _, tag = decode(previous, self.isolated)
         for locator in discover(self.isolated, self.record["pin"]):
-            endpoint, _ = decode(locator, self.isolated)
-            _, tag = decode(self.record["locator"], self.isolated)
             # A discovery response is only a hint. Prove the saved certificate over TLS.
             if self.stop.is_set():
                 return
             try:
-                exchange(endpoint, {"op": "ping"}, self.record["pin"])
+                endpoint, _ = decode(locator, self.isolated)
+                _, answer = exchange(endpoint, {"op": "ping"}, self.record["pin"])
             except (OSError, ValueError):
                 continue
-            self.record["locator"] = code(*endpoint, tag)
-            self.save()
+            if answer != {"status": "ok"}:
+                continue
+            current = code(*endpoint, tag)
+            if self.stop.is_set() or current == previous:
+                return
+            self.record["locator"] = current
+            try:
+                self.save()
+            except OSError:
+                self.record["locator"] = previous
+                raise
             return
 
     def run(self):
