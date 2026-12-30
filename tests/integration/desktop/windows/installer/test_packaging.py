@@ -1,0 +1,127 @@
+"""Checks for the disposable Windows preview builder, including non-Windows CI."""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[5] / "scripts/build_windows_installer.py"
+spec = importlib.util.spec_from_file_location("windows_builder", SCRIPT)
+builder = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(builder)
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        "",
+        "/x",
+        "./x",
+        "x//file",
+        "x/.",
+        "x/..",
+        "../outside",
+        "x:y",
+        "c:/test",
+        "x\\y",
+        "x/",
+        "AUX.ini",
+        "aux",
+        "test/LPT2",
+        "Com1",
+        "nul.bin",
+        "core/.. ",
+        "tail.",
+        "x/ file",
+        "tab\t",
+        "𝔸",
+        "q?",
+        "a" * 181,
+    ],
+)
+def test_bad_names(part):
+    with pytest.raises(ValueError):
+        builder.validate_name(part)
+
+
+def test_refuse_runtime_before_powershell(tmp_path):
+    runtime = tmp_path / builder.RUNTIME
+    runtime.write_bytes(b"unknown runtime")
+    with pytest.raises(ValueError, match="Unexpected Microsoft"):
+        builder.prepare_runtime(runtime, tmp_path / "unknown", tmp_path / "icon")
+
+
+def test_deterministic_inventory(tmp_path):
+    a = tmp_path / "alpha"
+    b = tmp_path / "beta"
+    a.write_bytes(b"A")
+    b.write_bytes(b"B")
+    index = tmp_path / "expected"
+    builder.index(index, {"file 2": b, "dir/file 1": a})
+    assert (
+        index.read_bytes()
+        == f"{builder.digest(a)} dir/file 1\n{builder.digest(b)} file 2\n".encode()
+    )
+    with pytest.raises(FileExistsError):
+        builder.index(index, {})
+
+
+@pytest.mark.parametrize(
+    "error", ["duplicate", "changed", "outside", "wrong-system", "missing", "protocol", "lab"]
+)
+def test_verify_before_packaging(tmp_path, error, monkeypatch):
+    core = tmp_path / "Core"
+    core.mkdir()
+    required = (
+        "launcher.py",
+        "library/desktop/channel.py",
+        "ui/index.html",
+        "python/pythonw.exe",
+        "postgres/bin/postgres.exe",
+        "syncthing/syncthing.exe",
+    )
+    files = {}
+    for name in required:
+        path = core / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("demo")
+        files[name] = builder.digest(path)
+    metadata = {
+        "platform": "Windows",
+        "arch": "AMD64",
+        "compatibility": {"kind": "core", "host": 1, "protocol": 1, "profile": 1},
+        "files": files,
+        "versions": {},
+    }
+    if error == "duplicate":
+        files["LAUNCHER.py"] = files["launcher.py"]
+    elif error == "outside":
+        files["../outside"] = "invalid"
+    elif error == "changed":
+        (core / "launcher.py").write_text("different")
+    elif error == "wrong-system":
+        metadata["platform"] = "Darwin"
+    elif error == "missing":
+        del files["ui/index.html"]
+    elif error == "protocol":
+        metadata["compatibility"]["host"] = 4
+    elif error == "lab":
+        for name in builder.APP:
+            (tmp_path / name).write_bytes(b"ProbeExchange" + "SCC Preview A45".encode("utf-16le"))
+        monkeypatch.setattr(builder, "LIBRARIES", {})
+    (core / "manifest.json").write_text(json.dumps(metadata))
+    with pytest.raises(ValueError):
+        builder.sources(core, tmp_path)
+
+
+def test_paths_listed_in_inventory_must_not_be_symlinks(tmp_path):
+    file = tmp_path / "a"
+    file.write_bytes(b"a")
+    link = tmp_path / "b"
+    try:
+        link.symlink_to(file)
+    except OSError:
+        pytest.skip("Symlink creation unavailable")
+    with pytest.raises(ValueError):
+        builder.plain(link)
