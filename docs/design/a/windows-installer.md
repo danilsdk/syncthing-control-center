@@ -34,9 +34,10 @@ Windows ARM и изменённые образы без штатных комп�
 ## Происхождение и повторная сборка
 
 Инструкции ниже предназначены для разработчика. В тестовой поставке
-склеиваются исходники разных PR. Нужен собранный комплект [A42](https://github.com/danilsdk/syncthing-control-center/pull/183)
-или совместимый комплект [A47](https://github.com/danilsdk/syncthing-control-center/pull/195)
-с React. Для оболочки использовать `deploy/windows/build-app.ps1 -Preview`
+склеиваются исходники разных PR. Нужен комплект [A47](https://github.com/danilsdk/syncthing-control-center/pull/195)
+с React и описью совместимости ядра, профиля и оболочки.
+В [A42](https://github.com/danilsdk/syncthing-control-center/pull/183) без A47
+этой описи ещё нет. Сборщик отклоняет такой вход. Для оболочки использовать `deploy/windows/build-app.ps1 -Preview`
 из [A45](https://github.com/danilsdk/syncthing-control-center/blob/32069a3e30c6ec483e79d2bf68538f2118e2daa6/deploy/windows/build-app.ps1).
 Обычная версия и диагностические сборки не поддерживаются. Для сборки
 требуется доверенная Windows x64 с CPython 3.12 x64 (`msilib`),

@@ -125,3 +125,24 @@ def test_paths_listed_in_inventory_must_not_be_symlinks(tmp_path):
         pytest.skip("Symlink creation unavailable")
     with pytest.raises(ValueError):
         builder.plain(link)
+
+
+def test_empty_windows_stage_with_short_name(tmp_path):
+    import ctypes
+    import sys
+
+    if sys.platform != "win32":
+        pytest.skip("Windows short path")
+    directory = tmp_path / "long name for installer test"
+    directory.mkdir()
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetShortPathNameW(str(directory), buffer, len(buffer))
+    if not 0 < length < len(buffer) or Path(buffer.value) == directory:
+        pytest.skip("Short filenames not enabled on this volume")
+    alias = Path(buffer.value)
+    root = alias.resolve(strict=True)
+    assert not list(root.iterdir())
+    (root / "app.bin").write_bytes(b"fixture")
+    with pytest.raises(ValueError):
+        builder.plain(alias / "app.bin")
+    assert builder.plain(root / "app.bin") == directory.resolve() / "app.bin"

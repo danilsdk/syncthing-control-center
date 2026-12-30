@@ -306,11 +306,23 @@ parser.add_argument("--host", type=Path, required=True)
 args = parser.parse_args()
 try:
     with tempfile.TemporaryDirectory(prefix="scc-installer-") as work:
-        run(args.kit.resolve(strict=True), args.host.resolve(strict=True), Path(work))
+        # Hosted Windows can return an 8.3 alias for TEMP. Canonicalize only
+        # our new empty directory, before adding any inputs or programs.
+        stage = Path(work).resolve(strict=True)
+        require(not any(stage.iterdir()), "Expected an unused temporary directory")
+        run(args.kit.resolve(strict=True), args.host.resolve(strict=True), stage)
 except Exception as failure:
     import traceback
 
-    frame = traceback.extract_tb(failure.__traceback__)[-1]
+    frames = traceback.extract_tb(failure.__traceback__)
+    for frame in frames[:-1]:
+        if Path(frame.filename).name in {
+            "build_windows_installer.py",
+            "check_setup.py",
+            "check_runner.py",
+        }:
+            print(f"FAIL installer RuntimeError at line {frame.lineno}", flush=True)
+    frame = frames[-1]
     reason = type(failure).__name__
     if isinstance(failure, RuntimeError) and str(failure).startswith("MSI failure "):
         reason = str(failure)
