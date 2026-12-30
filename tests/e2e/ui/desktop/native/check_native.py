@@ -115,7 +115,7 @@ def require_order(lines, expected):
             raise CheckFailed(f"Missing or out-of-order event: {label}")
 
 
-def check_events(engine, output):
+def check_events(engine, output, *, menu=False):
     events = []
     timings = {}
     for line in output.splitlines():
@@ -129,6 +129,15 @@ def check_events(engine, output):
             if event[1] in ("window", "reactivated"):
                 timings.setdefault(event[1], []).append(int(event[2]))
     require_order(events, WINDOWS if engine == "WebView2" else MAC)
+    if menu:
+        require_order(
+            events,
+            ("theme-saved", "menu-owner", "reactivated", "observer-denied", "menu-observer-denied"),
+        )
+        if engine != "WKWebView" or any(
+            events.count(label) != 1 for label in ("menu-owner", "menu-observer-denied")
+        ):
+            raise CheckFailed("Invalid menu authorization evidence")
     if len(timings["window"]) != 6:
         raise CheckFailed("Unexpected number of native window launches")
     if engine == "WebView2":
@@ -219,7 +228,9 @@ def diagnostic(output):
     locations = []
     for line in output.splitlines():
         if match := re.search(
-            r"[/\\](Main|Channel|Lab)\.swift:([0-9]{1,5}):([0-9]{1,4}): error:", line
+            r"[/\\](Main|Channel|Lab|DesktopSystem|RequestNotice|LoginSetting|"
+            r"SystemAccess|SystemLab)\.swift:([0-9]{1,5}):([0-9]{1,4}): error:",
+            line,
         ):
             locations.append(f"{match[1]}.swift:{match[2]}:{match[3]}")
         elif match := re.search(
@@ -418,6 +429,25 @@ def compile_host(engine, work, source, sdk):
     report(f"PASS {engine} release and lab compilation")
 
 
+def attach_system_menu(host):
+    if host != ROOT / ".scc-mac" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise CheckFailed("Menu integration requires the temporary Mac checkout")
+    for path in (
+        "deploy/macos/window/DesktopSystem.swift",
+        "deploy/macos/window/LoginSetting.swift",
+        "deploy/macos/window/SystemAccess.swift",
+        "deploy/macos/window/RequestNotice.swift",
+        "tests/e2e/ui/macos/system/SystemLab.swift",
+    ):
+        source = ROOT / ".scc-menu" / path
+        target = host / path
+        if source.resolve() != source or target.resolve() != target:
+            raise CheckFailed("Expected plain Swift source files")
+        target.parent.mkdir(exist_ok=True, parents=True)
+        with target.open("xb") as file:
+            file.write(source.read_bytes())
+
+
 def exercise(engine, work, host, source, kit):
     runtime = source / "tests/integration/desktop/runtime"
     core = run("desktop runtime", sys.executable, runtime / "check_runtime.py", kit)
@@ -446,7 +476,10 @@ def exercise(engine, work, host, source, kit):
         script = host / "tests/e2e/ui/macos/window/check_window.py"
         args = [app]
     result = run(engine, sys.executable, script, *args, timeout=1000, runtime=runtime)
-    check_events(engine, result)
+    menu = engine == "WKWebView" and (host / "deploy/macos/window/DesktopSystem.swift").is_file()
+    check_events(engine, result, menu=menu)
+    if menu:
+        report("PASS WKWebView: native menu owner access and observer refusal")
     report(f"PASS {engine}: device, recovery, center, owner, panel, reactivation and login")
     if engine == "WebView2":
         report("PASS WebView2: theme, renderer restart, port change and observer denial")
@@ -463,6 +496,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", choices=ENGINES.values(), required=True)
     parser.add_argument("--preview-on-runner", action="store_true")
+    parser.add_argument("--menu-on-runner", action="store_true")
     parser.add_argument("--kit", type=Path, help="Local full lab kit instead of a fresh CI build")
     parser.add_argument("--runtime", type=Path, default=ROOT)
     parser.add_argument("--host", type=Path, default=ROOT)
@@ -479,6 +513,10 @@ def main():
         report("NOT TESTED in this job: Windows file dialogs, OS scaling and keyboard navigation")
     with tempfile.TemporaryDirectory(prefix="scc-native-") as directory:
         work = Path(directory).resolve()
+        if args.menu_on_runner:
+            if engine != "WKWebView":
+                raise CheckFailed("Menu extension requires WKWebView")
+            attach_system_menu(host)
         compile_host(engine, work, host, args.sdk)
         kit = args.kit.resolve(strict=True) if args.kit else build_kit(engine, work, source)
         with (kit / "manifest.json").open("rb") as stream:

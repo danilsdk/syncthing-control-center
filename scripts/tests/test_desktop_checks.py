@@ -140,6 +140,16 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(native.diagnostic(private),
                          "Main.swift:120:4, check_runtime.py:197, RuntimeError, event owner")
 
+    def test_menu_extension_requires_two_distinct_real_session_events(self):
+        with patch.object(native, "report"):
+            output = stream(native.MAC)
+            with self.assertRaises(native.CheckFailed):
+                native.check_events("WKWebView", output, menu=True)
+            data = output.replace("reactivated ", "menu-owner 1ms\nreactivated ", 1)
+            native.check_events("WKWebView", data + "\nmenu-observer-denied 3ms", menu=True)
+            with self.assertRaises(native.CheckFailed):
+                native.check_events("WKWebView", data + "\nmenu-owner 2ms", menu=True)
+
     def test_preview_requires_all_events_and_a_disposable_runner(self):
         with patch.object(native.os, "environ", {"RUNNER_ENVIRONMENT": "self-hosted"}), \
                 patch.object(native, "run") as run:

@@ -152,8 +152,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: 8f77ab926e4f33076bd047eb09e1bdc0bddb84dc
+          ref: cf1c5cb96dd8166c4c03cc94a75d20137b546808
           path: .scc-mac
+      - name: Mac system menu from PR 197
+        id: menu
+        if: steps.mac.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: 55855b2c82789ca4876bcc7ffe59bfab11683588
+          path: .scc-menu
       # Exercise the installer only on an ephemeral Windows image of the B35 PR.
       - name: Preview host from PR 191
         id: preview
@@ -178,7 +186,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: bfc6a0cdcd689ec0c3639ee19e3dac9ea73c0c00
+          ref: 4d82a60dfc8a3b2bdd1261cf2c761ea4aaedefea
           path: .scc-setup
       - name: Identify available native sources
         id: sources
@@ -220,8 +228,12 @@ jobs:
           HOST: ${{ steps.sources.outputs.host }}
           ENGINE: ${{ matrix.engine }}
           SETUP_JOB: ${{ steps.setup.outcome }}
+          MENU_JOB: ${{ steps.menu.outcome }}
         run: |
           flags=()
+          if [[ "$MENU_JOB" == success ]]; then
+            flags+=(--menu-on-runner)
+          fi
           if [[ "$SETUP_JOB" == success ]]; then
             flags+=(--preview-on-runner)
           fi
