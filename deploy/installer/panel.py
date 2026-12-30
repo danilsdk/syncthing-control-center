@@ -79,6 +79,10 @@ def create_panel(state, stop):
             return Response(status_code=409)
         if not path.startswith("/setup/"):
             response = await call_next(request)
+            if (getattr(state, "desktop", None) is not None
+                    and path in {"/api/auth/login", "/api/auth/logout"}
+                    and 200 <= response.status_code < 300):
+                imports.invalidate()
             if path in {"/api/auth/login", "/api/auth/me"} and response.status_code == 200:
                 response.headers["X-SCC-Local-Center"] = "1"
                 if desktop is not None:
@@ -169,12 +173,14 @@ def create_panel(state, stop):
         return state.maintenance
 
     if getattr(state, "desktop", None) is not None:
+        from desktop.imports import mount as mount_imports
         from desktop.preferences import mount
 
         from desktop.wizard import Picker, status as desktop_status
 
         picker = Picker()
         mount(panel, state, link_lock)
+        imports = mount_imports(panel, state, authorize, link_lock)
 
         @panel.get("/_desktop/status")
         async def background(response: Response):
