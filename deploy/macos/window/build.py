@@ -70,7 +70,9 @@ def compile_host(dest, lab=False):
         ],
         check=True,
     )
-    subprocess.run(["/usr/bin/lipo", "-verify_arch", "arm64", dest], check=True)
+    arches = subprocess.check_output(["/usr/bin/lipo", "-archs", dest], text=True)
+    if arches.split() != ["arm64"]:
+        raise ValueError("Expected a native arm64 executable")
 
 
 def build(kit, output, lab):
