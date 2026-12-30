@@ -111,6 +111,36 @@ def check_events(engine, output):
     require_order(events, WINDOWS if engine == "WebView2" else MAC)
 
 
+def diagnostic(output):
+    """Reconstruct locations from an allowlist. No arbitrary child output in CI."""
+    locations = []
+    for line in output.splitlines():
+        if match := re.search(
+            r"[/\\](Main|Channel|Lab)\.swift:([0-9]{1,5}):([0-9]{1,4}): error:", line
+        ):
+            locations.append(f"{match[1]}.swift:{match[2]}:{match[3]}")
+        elif match := re.search(
+            r'[/\\](check_runtime|check_restart|check_window|check_pairing|build)\.py", '
+            r"line ([0-9]{1,5})\b",
+            line,
+        ):
+            locations.append(f"{match[1]}.py:{match[2]}")
+        elif match := re.match(
+            r"^(AssertionError|RuntimeError|TimeoutError|PermissionError|FileNotFoundError|"
+            r"UnicodeEncodeError|UnicodeDecodeError|ModuleNotFoundError|OSError)(?::|$)",
+            line,
+        ):
+            locations.append(match[1])
+        elif line in CORE:
+            locations.append(f"core step {CORE.index(line) + 1} passed")
+        elif match := re.fullmatch(
+            r"(?:(?:device|broken|center|observer|reconnect) )?([\w-]+) \d+ms", line
+        ):
+            if match[1] in WINDOWS + MAC:
+                locations.append(f"event {match[1]}")
+    return ", ".join(locations[-10:])
+
+
 def run(label, *command, timeout=600, runtime=None):
     report(f"RUN {label}")
     env = dict(os.environ)
@@ -129,10 +159,13 @@ def run(label, *command, timeout=600, runtime=None):
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise CheckFailed(f"{label} failed ({type(error).__name__})") from None
+    output = result.stdout.decode("utf-8", errors="replace")
     if result.returncode:
-        raise CheckFailed(f"{label} exited with code {result.returncode}")
+        detail = diagnostic(output)
+        suffix = f" ({detail})" if detail else ""
+        raise CheckFailed(f"{label} exited with code {result.returncode}{suffix}")
     # Never print the child log. It can contain a profile path or a test session.
-    return result.stdout.decode("utf-8", errors="replace")
+    return output
 
 
 def download(url, target, algorithm, expected):

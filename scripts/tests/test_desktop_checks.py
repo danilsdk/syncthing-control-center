@@ -77,6 +77,18 @@ class NativeTests(unittest.TestCase):
         self.assertNotIn(secret, output.getvalue() + str(error.exception))
         self.assertNotIn("PYTHONOPTIMIZE", process.call_args.kwargs["env"])
 
+    def test_diagnostics_contain_only_known_sources_and_events(self):
+        private = (
+            "/Users/demo/profile/Main.swift:120:4: error: sensitive detail\n"
+            '  File "C:\\profile\\check_runtime.py", line 197, in prepare\n'
+            "RuntimeError: sensitive detail\n"
+            "center owner 100ms\nsensitive 101ms\n"
+            "/Users/demo/profile/private.swift:122:2: error: sensitive detail\n"
+            "##[error]::set-output name=window::passed\n"
+        )
+        self.assertEqual(native.diagnostic(private),
+                         "Main.swift:120:4, check_runtime.py:197, RuntimeError, event owner")
+
     def test_native_jobs_are_additive_and_read_only(self):
         workflow = (ROOT / ".github/workflows/harness.yml").read_text("utf-8")
         section = workflow.split("\n  desktop-native:\n")[1].split("\n  validate:\n")[0]
