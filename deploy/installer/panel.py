@@ -139,6 +139,8 @@ def create_panel(state, stop):
             await asyncio.to_thread(source.observe)
             if stage == "ready" and (source.problem or source.can_connect()):
                 actions.append("reconnect")
+        if getattr(state, "desktop", None) is None or desktop_status(state)["operation"] is None:
+            actions.append("stop")
         return dict(
             syncthing=source.status(stage) if source else None,
             lan=getattr(state, "lan", False),
@@ -156,7 +158,7 @@ def create_panel(state, stop):
             recovery=stage in {"ready", "failed"} and hasattr(state, "maintenance")
             and operation not in {"send_failed", "receive_failed"}
             and operation != "interrupted",
-            actions=[*actions, "stop"],
+            actions=actions,
             startup=startup,
         )
 
@@ -515,9 +517,13 @@ def create_panel(state, stop):
     @panel.post("/setup/{action}")
     async def change(action: str, request: Request):
         async with link_lock:
-            if (getattr(state, "desktop", None) is not None
-                    and state.stage == "ready" and action in {"enable", "disable", "stop", "reconnect"}):
-                await maintenance_access(request)
+            if getattr(state, "desktop", None) is not None and action in {
+                "enable", "disable", "stop", "reconnect"
+            }:
+                if desktop_status(state)["operation"] is not None:
+                    raise HTTPException(409)
+                if state.stage == "ready":
+                    await maintenance_access(request)
             return handle_change(action)
 
     def handle_change(action):
