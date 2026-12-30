@@ -89,24 +89,24 @@ class ProvisioningAdapter(HttpSyncthingAdapter):
                 raise WriteAborted()
             if expected.conflicts or not expected.steps:
                 raise ConfigurationChanged()
-            if self.restart_required():
-                raise ConfigurationChanged()
-            current = self.local_inventory()
 
-            def unchanged():
-                return (
-                    inspect_local(
-                        current,
-                        expected.selection,
-                        expected.counterpart,
-                        expected.folder_id,
-                        directory,
-                    )
-                    == expected
+            def read_state():
+                if self.restart_required():
+                    raise ConfigurationChanged()
+                return self.local_inventory()
+
+            def check_state(inventory) -> None:
+                observed = inspect_local(
+                    inventory,
+                    expected.selection,
+                    expected.counterpart,
+                    expected.folder_id,
+                    directory,
                 )
+                if observed != expected:
+                    raise ConfigurationChanged()
 
-            if not unchanged():
-                raise ConfigurationChanged()
+            check_state(read_state())
             method, path, body = self._change(expected, directory)
             if self._authorize_write:
                 self._authorize_write()
@@ -114,8 +114,16 @@ class ProvisioningAdapter(HttpSyncthingAdapter):
             def guard() -> bool:
                 if not permitted():
                     return False
-                if not unchanged():
+                # The connection may outlive the review. Read the device and folder
+                # configuration again, even for POSTs that add a device or folder.
+                current = read_state()
+                # PATCH replaces association metadata not included in the preview.
+                if method == "PATCH" and self._change(expected, directory)[2] != body:
                     raise ConfigurationChanged()
+                if not permitted():
+                    return False
+                # The selected directory can also change while permission is checked.
+                check_state(current)
                 return True
 
             response = self._transport.request(

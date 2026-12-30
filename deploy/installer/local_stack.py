@@ -24,6 +24,9 @@ from app.syncthing_adapter import HttpAdapterFactory
 from sqlalchemy import text
 
 ROOT = Path(__file__).resolve().parent
+# Login items always point to the original, stable portable launcher.
+ENTRY = ROOT
+DESKTOP = False
 WIN = sys.platform == "win32"
 LOOPBACK = "127.0.0.1"
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -67,7 +70,9 @@ def autostart():
     if WIN:
         directory = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup"
         file = directory / "Syncthing Control Center.cmd"
-        args = f'"{ROOT / "python/pythonw.exe"}" -I -B -S "{ROOT / "launcher.py"}" --background'
+        args = f'"{ENTRY / "python/pythonw.exe"}" -I -B -S "{ENTRY / "launcher.py"}" --background'
+        if DESKTOP:
+            args += " --desktop"
         data = (
             '@echo off\r\nchcp 65001 >nul\r\nstart "" ' + args.replace("%", "%%") + "\r\n"
         ).encode()
@@ -77,12 +82,13 @@ def autostart():
             {
                 "Label": "local.scc.launcher",
                 "ProgramArguments": [
-                    str(ROOT / "python/bin/python3.12"),
+                    str(ENTRY / "python/bin/python3.12"),
                     "-I",
                     "-B",
                     "-S",
-                    str(ROOT / "launcher.py"),
+                    str(ENTRY / "launcher.py"),
                     "--background",
+                    *(["--desktop"] if DESKTOP else []),
                 ],
                 "RunAtLoad": True,
             }
@@ -143,12 +149,20 @@ def pg_run(*args):
 
 class Cluster:
     def __init__(self, home):
+        self.profile = home
         self.home = home
         self.data = home / "database"
         self.key = home / "database.key"
         self.owned = False
 
     def init(self):
+        if WIN:
+            from desktop.windows_paths import postgres_home
+
+            # Resolve lazily. Device-only profiles do not use PostgreSQL.
+            self.home = postgres_home(self.profile)
+            self.data = self.home / "database"
+            self.key = self.home / "database.key"
         if self.data.exists():
             if not (self.data / "PG_VERSION").is_file() or not self.key.is_file():
                 raise RuntimeError("Cannot initialize over an existing profile")

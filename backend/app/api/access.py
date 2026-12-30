@@ -1,6 +1,7 @@
 """Scoped folder discovery and administrator-managed operators and grants."""
 
 from contextlib import contextmanager
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
@@ -12,11 +13,14 @@ from app.api.auth import CSRF_PARAMETER, ORIGIN_PARAMETER
 from app.api.dependencies import Limit, Offset
 from app.contracts import dto
 from app.contracts.errors import AppError
-from app.models import AccessAudit, AppUser, Folder, FolderGrant
+from app.contracts.types import DTO
+from app.models import AccessAudit, AppUser, Folder, FolderGrant, ManagedNode
 from app.notifications.queue import cancel_pending
+from app.registry.authentication import LocalObserverSessions
 from app.registry.security import PasswordHasher
 
 router = APIRouter(prefix="/access", tags=["folder-access"])
+local_observers = APIRouter(prefix="/access", tags=["local-observers"])
 management = APIRouter(prefix="/access", tags=["folder-access"])
 ERRORS = {code: {"model": dto.Error} for code in (401, 403, 404, 422, 503)}
 MUTATION = {"parameters": [ORIGIN_PARAMETER, CSRF_PARAMETER]}
@@ -133,7 +137,10 @@ def create_operator(request: Request, payload: dto.OperatorCreate):
     with _admin_change(request, "operator_create", identifier) as db:
         password_hash = PasswordHasher().hash(payload.password.get_secret_value())
         query = insert(AppUser).values(
-            id=identifier, login=payload.login, password_hash=password_hash
+            id=identifier,
+            login=payload.login,
+            password_hash=password_hash,
+            is_active=not getattr(request.app.state, "local_observers", False),
         )
         created = db.scalar(
             query.on_conflict_do_nothing(index_elements=["login"]).returning(AppUser)
@@ -153,9 +160,14 @@ def create_operator(request: Request, payload: dto.OperatorCreate):
 def change_operator(request: Request, user_id: UUID, payload: dto.OperatorState):
     with _admin_change(request, "operator_state", user_id) as db:
         row = _operator(db, user_id, lock=True)
+        if payload.is_active and getattr(request.app.state, "local_observers", False):
+            raise AppError(409, "review_required", "Confirm local access with the folder")
         row.is_active = payload.is_active
         if not payload.is_active:
             cancel_pending(db, row.id, request.app.state.clock.now_utc())
+            if getattr(request.app.state, "local_observers", False):
+                # The row lock serializes new logins. Re-enabling cannot revive old cookies.
+                request.app.state.auth.local_sessions.close(row.id)
         return dto.OperatorAccount.model_validate(row, from_attributes=True)
 
 
@@ -201,6 +213,111 @@ def change_grant(request: Request, user_id: UUID, folder_id: UUID, rights: dto.F
         if not rights.view_status:
             cancel_pending(db, user_id, request.app.state.clock.now_utc(), folder_id)
     return rights
+
+
+class Assignment(DTO):
+    folder_id: UUID
+    label: str
+    device: str
+    permissions: dto.FolderPermissions
+
+
+class ObserverReview(DTO):
+    account: dto.OperatorAccount
+    assignments: list[Assignment]
+
+
+class ObserverChoice(DTO):
+    action: Literal["allow", "revoke"]
+    expected: ObserverReview
+
+
+def prepare_local_observers(state):
+    """Quarantine active accounts prepared before the local login feature existed."""
+    with state.database.session() as db:
+        owner = db.scalar(select(AppUser.id).where(AppUser.role == "administrator"))
+        enrolled = select(AccessAudit.object_id).where(
+            AccessAudit.action == "local_login_enabled",
+            AccessAudit.actor_id == owner,
+            AccessAudit.result == "succeeded",
+        )
+        legacy = db.scalars(
+            select(AppUser)
+            .where(AppUser.role == "operator", AppUser.is_active, AppUser.id.not_in(enrolled))
+            .with_for_update()
+        ).all()
+        for row in legacy:
+            row.is_active = False
+            cancel_pending(db, row.id, state.clock.now_utc())
+            if owner is not None:
+                audit(db, state.clock, owner, "local_login_blocked", row.id)
+        db.commit()
+    state.auth.local_sessions = LocalObserverSessions()
+    state.local_observers = True
+    state.auth.operators_enabled = True
+
+
+def _review(db, operator):
+    assignments = db.execute(
+        select(FolderGrant, Folder.label, ManagedNode.display_name)
+        .join(Folder, Folder.id == FolderGrant.folder_id)
+        .join(ManagedNode, ManagedNode.id == Folder.node_id)
+        .where(FolderGrant.user_id == operator.id)
+        .order_by(FolderGrant.folder_id)
+    )
+    return ObserverReview(
+        account=dto.OperatorAccount.model_validate(operator, from_attributes=True),
+        assignments=[
+            Assignment(
+                folder_id=grant.folder_id,
+                label=label,
+                device=name,
+                permissions=dto.FolderPermissions.model_validate(grant, from_attributes=True),
+            )
+            for grant, label, name in assignments
+        ],
+    )
+
+
+@local_observers.get("/operators/{user_id}/review", response_model=ObserverReview)
+def observer_review(request: Request, user_id: UUID):
+    with _page_session(request) as db:
+        return _review(db, _operator(db, user_id))
+
+
+@local_observers.put(
+    "/operators/{user_id}/folders/{folder_id}/observation",
+    status_code=204,
+    openapi_extra=MUTATION,
+)
+def change_observation(request: Request, user_id: UUID, folder_id: UUID, choice: ObserverChoice):
+    state = request.app.state
+    actor = request.state.user_session.user.id
+    with _admin_change(request, "folder_grant", folder_id, subject_id=user_id) as db:
+        # A17 takes this same lock for account changes and all four independent grants.
+        operator = _operator(db, user_id, lock=True)
+        if _review(db, operator) != choice.expected:
+            raise AppError(409, "access_changed", "Operator access changed during review")
+        folder = db.get(Folder, folder_id)
+        if folder is None or (not folder.present and choice.action == "allow"):
+            raise hidden_folder()
+        grant = db.get(FolderGrant, (user_id, folder_id))
+        if choice.action == "allow":
+            if not operator.is_active:
+                operator.is_active = True
+                audit(db, state.clock, actor, "operator_state", user_id)
+                audit(db, state.clock, actor, "local_login_enabled", user_id)
+            if grant is None:
+                grant = FolderGrant(user_id=user_id, folder_id=folder_id, **NO_RIGHTS.model_dump())
+                db.add(grant)
+            grant.view_status = True
+        else:
+            if grant is not None:
+                if grant.read_files or grant.upload_files or grant.manage_folder:
+                    grant.view_status = False
+                else:
+                    db.delete(grant)
+            cancel_pending(db, user_id, state.clock.now_utc(), folder_id)
 
 
 @management.get(

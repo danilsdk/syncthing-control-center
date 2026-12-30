@@ -252,6 +252,121 @@ def test_new_membership_between_confirmation_and_write_is_not_overwritten(bench)
     assert len(bench.one.writes) == 1 and not bench.two.writes
 
 
+@pytest.mark.parametrize("change", ["path", "mode", "membership"])
+def test_group_changed_during_connect_stops_before_adding_device(bench, change):
+    bench.one.devices.append(device(C))
+    bench.one.folders = [folder(bench.source.directory, A, C)]
+    bench.plan = bench.approved = bench.choose()
+    assert bench.plan.reviewed.source.steps[0] == "add_device"
+
+    def edit():
+        group = bench.one.folders[0]
+        if change == "path":
+            group["path"] = str(bench.source.directory.parent / "moved")
+        elif change == "mode":
+            group["type"] = "sendonly"
+        else:
+            group["devices"].pop()
+
+    bench.one.before_send = edit
+    assert bench.run().status == "review"
+    assert not bench.one.writes and not bench.two.writes
+    assert [row.status for row in bench.rows()] == ["changed"]
+    bench.one.before_send = None
+    assert bench.run().status == "review"
+    assert not bench.one.writes and not bench.two.writes
+
+
+@pytest.mark.parametrize("change", ["path", "peer", "restart"])
+def test_new_conflict_during_connect_stops_folder_creation(bench, change):
+    bench.one.devices.append(device(B))
+    bench.two.devices.append(device(A))
+    bench.plan = bench.approved = bench.choose()
+    assert bench.plan.reviewed.source.steps == ("create_folder",)
+
+    def edit():
+        if change == "path":
+            bench.one.folders = [dict(folder(bench.source.directory, A), id="another")]
+        elif change == "peer":
+            bench.one.devices[-1]["paused"] = True
+        else:
+            bench.one.requires_restart = True
+
+    bench.one.before_send = edit
+    assert bench.run().status == "review"
+    assert not bench.one.writes and not bench.two.writes
+    assert [row.status for row in bench.rows()] == ["changed"]
+
+
+def test_directory_replaced_while_checking_consent_blocks_write(bench):
+    reread = False
+
+    def mark_read(_):
+        nonlocal reread
+        reread = True
+
+    def connected():
+        bench.one.after_read = mark_read
+
+    def approve(_):
+        # Rechecking permission can involve another computer.
+        if reread:
+            path = bench.source.directory
+            path.rename(path.with_name("old"))
+            path.mkdir()
+        return True
+
+    bench.one.before_send = connected
+    bench.source = replace(bench.source, authorized=approve)
+    assert bench.run().status == "review"
+    assert reread and not bench.one.writes and not bench.two.writes
+
+
+def test_revocation_during_final_read_blocks_post(bench):
+    def revoke(_):
+        bench.approved = None
+
+    def connected():
+        bench.one.after_read = revoke
+
+    bench.one.before_send = connected
+    assert bench.run().status == "denied"
+    assert not bench.one.writes and not bench.two.writes
+    assert [row.status for row in bench.rows()] == ["rejected"]
+
+
+@pytest.mark.parametrize("change", ["membership", "metadata"])
+def test_folder_changed_after_connect_requires_fresh_consent_before_patch(bench, change):
+    bench.one.devices.extend([device(B), device(C)])
+    bench.two.devices.append(device(A))
+    bench.one.folders = [folder(bench.source.directory, A)]
+    bench.plan = bench.approved = bench.choose()
+
+    def edit():
+        group = folder(bench.source.directory, A, C)
+        if change == "metadata":
+            group = folder(bench.source.directory, A)
+            group["devices"][0]["introducedBy"] = C
+        bench.one.folders = [group]
+
+    bench.one.before_send = edit
+    assert bench.run().status == "review"
+    assert not bench.one.writes and not bench.two.writes
+    assert [row.status for row in bench.rows()] == ["changed"]
+    bench.one.before_send = None
+    assert bench.run().status == "review"
+    assert not bench.one.writes
+    bench.plan = bench.choose()
+    assert bench.run().status == "denied"
+    bench.approved = bench.plan
+    assert bench.run().status == "verified"
+    members = bench.one.folders[0]["devices"]
+    if change == "membership":
+        assert {d["deviceID"] for d in members} == {A, B, C}
+    else:
+        assert members[0]["introducedBy"] == C
+
+
 def test_transport_does_not_permit_arbitrary_or_unguarded_posts():
     transport = HttpTransport(connection())
     with pytest.raises(ValueError):

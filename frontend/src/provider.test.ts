@@ -433,3 +433,56 @@ it("isolates file targets but shares session expiry across screens", async () =>
   await provider.setRuleEnabled({ id: "rule-id", version: 3 } as Rule, false);
   expect(fetch.mock.calls[4][1].headers.has("X-CSRF-Token")).toBe(false);
 });
+
+describe("Desktop identity", () => {
+  for (const [url, local, desktop, expected] of [
+    ["http://127.0.0.1:53211/", true, true, true],
+    ["http://127.0.0.1:53112/", true, false, false],
+    ["http://127.0.0.1:53112/", false, true, false],
+    ["https://service.invalid/", true, true, false],
+  ] as const) {
+    it("requires the local authenticated desktop response at " + url + [local, desktop], async () => {
+      vi.stubGlobal("location", new URL(url));
+      const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(session), {
+        headers: { "X-SCC-Local-Center": local ? "1" : "0", "X-SCC-Desktop": desktop ? "1" : "0" },
+      })).mockResolvedValueOnce(json({theme: "light"}));
+      vi.stubGlobal("fetch", fetch);
+      const provider = new ApiProvider();
+      await provider.login("demo", "demo");
+      expect(provider.desktop).toBe(expected);
+      const change = provider.desktopPreferences(new AbortController().signal, { theme: "light" });
+      if (!expected) {
+        await expect(change).rejects.toMatchObject({code: "setup_required"});
+        expect(fetch).toHaveBeenCalledTimes(1);
+      } else {
+        await change;
+        const [path, req] = fetch.mock.calls[1];
+        expect(path).toBe("/_desktop/preferences");
+        expect(req.method).toBe("PUT");
+        expect(req.headers.get("X-CSRF-Token")).toBe(session.csrf_token);
+        expect(req.redirect).toBe("error");
+        expect(req.body).toBe(JSON.stringify({theme: "light"}));
+      }
+    });
+  }
+});
+
+it("binds a desktop start to a single folder picker request", async () => {
+  vi.stubGlobal("location", new URL("http://127.0.0.1:53211/"));
+  const ticket = { v: 1, id: "a".repeat(32), action: "pick", purpose: "folder" };
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(session), {
+    headers: { "X-SCC-Local-Center": "1", "X-SCC-Desktop": "1" },
+  })).mockResolvedValueOnce(json(ticket))
+    .mockResolvedValueOnce(json({ phase: "idle", source_node_id: null }))
+    .mockResolvedValueOnce(json({ ...ticket, purpose: "move" }));
+  vi.stubGlobal("fetch", fetch);
+  const api = new ApiProvider();
+  await api.login("demo", "demo");
+  const change = { action: "start", agent: "11111111-2222-3333-4444-555555555555" } as const;
+  await api.changeShare(change);
+  expect(fetch.mock.calls[1][0]).toBe("/setup/share/picker");
+  expect(fetch.mock.calls[1][1].headers.has("X-SCC-Picker")).toBe(false);
+  expect(fetch.mock.calls[2][1].headers.get("X-SCC-Picker")).toBe(ticket.id);
+  await expect(api.changeShare(change)).rejects.toMatchObject({ code: "invalid_response" });
+  expect(fetch).toHaveBeenCalledTimes(4);
+});

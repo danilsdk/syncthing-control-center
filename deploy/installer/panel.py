@@ -10,13 +10,14 @@ from app.contracts.errors import AppError
 from app.registry.admin import create_administrator
 from app.registry.security import COOKIE_NAME
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from local_stack import LOOPBACK, ROOT, autostart, set_autostart
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 PROGRESS = {
     "choose": 0,
     "starting": 5,
+    "checkpoint": 6,
     "source": 8,
     "connecting": 10,
     "database": 15,
@@ -64,14 +65,46 @@ def create_panel(state, stop):
         if not request.client or request.client.host != LOOPBACK:
             return Response(status_code=403)
         path = request.url.path
+        desktop = getattr(state, "desktop", None)
+        if desktop is not None:
+            decision = desktop.guard(request, state)
+            if decision is not None:
+                return decision
+        if getattr(state, "operation", None) == "removing" and path != "/setup/state":
+            if path != "/_desktop/status":
+                return Response(status_code=409)
+        if getattr(state, "operation", None) in {"recovering", "updating", "transferring"} and path not in {
+            "/setup/state", "/_desktop/status", "/health/ready", "/setup/stop", *("/setup/" + a for a in ASSETS)
+        }:
+            return Response(status_code=409)
         if not path.startswith("/setup/"):
-            return await call_next(request)
+            response = await call_next(request)
+            if (getattr(state, "desktop", None) is not None
+                    and path in {"/api/auth/login", "/api/auth/logout"}
+                    and 200 <= response.status_code < 300):
+                imports.invalidate()
+            if path in {"/api/auth/login", "/api/auth/me"} and response.status_code == 200:
+                response.headers["X-SCC-Local-Center"] = "1"
+                if desktop is not None:
+                    response.headers["X-SCC-Desktop"] = "1"
+            return response
         if request.method != "GET" or path[7:] not in ASSETS:
             keys = request.headers.getlist("x-scc-setup")
             if len(keys) != 1 or not hmac.compare_digest(keys[0].encode(), state.token.encode()):
                 return Response(status_code=403)
             if request.method != "GET" and request.headers.getlist("origin") != [state.origin]:
                 return Response(status_code=403)
+            token = request.cookies.get(COOKIE_NAME)
+            if token and state.stage == "ready":
+                try:
+                    current = await asyncio.to_thread(state.api.state.auth.authenticate, token)
+                except AppError as error:
+                    # Setup uses its own key even before login and after a restart.
+                    if error.status_code != 401:
+                        return Response(status_code=error.status_code)
+                else:
+                    if current.user.role == "operator":
+                        return Response(status_code=403, headers={"X-SCC-Observer": "1"})
         result = await call_next(request)
         result.headers["Cache-Control"] = "no-store"
         result.headers["Referrer-Policy"] = "no-referrer"
@@ -82,12 +115,16 @@ def create_panel(state, stop):
 
     @panel.get("/setup/")
     async def page():
+        if getattr(state, "desktop", None) is not None:
+            html = (ROOT / ASSETS[""]).read_text(encoding="utf-8")
+            return HTMLResponse(html.replace("<head>", '<head><meta name="scc-desktop" content="1">', 1))
         return FileResponse(ROOT / ASSETS[""])
 
     @panel.get("/setup/state")
     async def status():
         state.observe()
-        stage = state.stage
+        operation = getattr(state, "operation", None)
+        stage = operation if operation in {"recovering", "updating", "transferring"} else state.stage
         actions = {
             "choose": ["center", "device"],
             "owner": ["owner"],
@@ -108,15 +145,184 @@ def create_panel(state, stop):
             syncthing=source.status(stage) if source else None,
             lan=getattr(state, "lan", False),
             link=state.device.status if stage in ("paired", "verify") else None,
+            device_summary=state.device.summary() if stage == "paired"
+            and getattr(state, "desktop", None) is not None else None,
             proof=state.device.proof if stage in ("verify", "paired") else None,
             link_error=getattr(state, "link_error", None),
             role=state.role,
+            removal_pending=getattr(state, "removal_pending", False),
             stage=stage,
             progress=PROGRESS.get(stage, 0),
             failure=state.failure,
+            operation=operation,
+            recovery=stage in {"ready", "failed"} and hasattr(state, "maintenance")
+            and operation not in {"send_failed", "receive_failed"}
+            and operation != "interrupted",
             actions=[*actions, "stop"],
             startup=startup,
         )
+
+    async def maintenance_access(request):
+        state.observe()
+        if state.stage != "ready" or state.role != "center":
+            raise HTTPException(409)
+        api = state.api
+        await asyncio.to_thread(authorize, request)
+        if state.stage != "ready" or state.api is not api:
+            raise HTTPException(409)
+        return state.maintenance
+
+    if getattr(state, "desktop", None) is not None:
+        from desktop.imports import mount as mount_imports
+        from desktop.preferences import mount
+
+        from desktop.wizard import Picker, status as desktop_status
+
+        picker = Picker()
+        mount(panel, state, link_lock)
+        imports = mount_imports(panel, state, authorize, link_lock)
+
+        @panel.get("/_desktop/status")
+        async def background(response: Response):
+            response.headers["Cache-Control"] = "no-store"
+            return desktop_status(state)
+
+    @panel.get("/setup/maintenance")
+    async def maintenance_status(request: Request):
+        service = await maintenance_access(request)
+        try:
+            await asyncio.to_thread(state.db.check_ready)
+            status = await asyncio.to_thread(service.status)
+        except Exception:
+            raise HTTPException(503) from None
+        state.observe()
+        if state.stage != "ready" or state.maintenance is not service:
+            raise HTTPException(409)
+        return dict(status, database_ready=True, worker_alive=True, alerts_alive=True)
+
+    @panel.post("/setup/maintenance/backup")
+    async def schedule_backup(request: Request):
+        service = await maintenance_access(request)
+        try:
+            # One atomic flag under the same event loop as start/reconnect.
+            service.request()
+        except OSError:
+            raise HTTPException(503) from None
+        return Response(status_code=202)
+
+    @panel.post("/setup/update/{action}")
+    async def offline_update(request: Request, action: str):
+        from recovery import NoSpace
+        from update import LIMIT, package, prepare
+
+        async with link_lock:
+            service = await maintenance_access(request)
+            try:
+                if action not in {"check", "apply"}:
+                    raise ValueError
+                length = int(request.headers["content-length"])
+                if not 0 < length <= LIMIT:
+                    raise ValueError
+                data = await request.body()
+                target = request.headers["x-scc-build"] if action == "apply" else None
+                if len(data) != length or (target is not None and len(target) != 64):
+                    raise ValueError
+                result = await asyncio.to_thread(package, state.home, ROOT, data, target)
+            except NoSpace:
+                raise HTTPException(507) from None
+            except Exception:
+                raise HTTPException(400) from None
+            if service is not state.maintenance or state.stage != "ready":
+                raise HTTPException(409)
+            if action == "check":
+                return result
+            if state.task and not state.task.done():
+                raise HTTPException(409)
+
+            async def install():
+                await asyncio.to_thread(prepare, state, result)
+                stop()
+
+            state.operation = "updating"
+            state.stage = "updating"
+            state.task = asyncio.create_task(install())
+            return Response(status_code=202)
+
+    async def recovery_access(request):
+        if getattr(state, "operation", None) in {"send_failed", "receive_failed"}:
+            raise HTTPException(409)
+        if state.stage == "ready":
+            return await maintenance_access(request)
+        if state.stage != "failed" or state.role != "center" or not hasattr(state, "maintenance"):
+            raise HTTPException(409)
+        return state.maintenance
+
+    @panel.get("/setup/recovery/list")
+    async def recovery_choices(request: Request):
+        from recovery import choices
+
+        service = await recovery_access(request)
+        return await asyncio.to_thread(choices, service)
+
+    @panel.post("/setup/recovery/apply")
+    async def recovery_apply(request: Request):
+        async with link_lock:
+            service = await recovery_access(request)
+            try:
+                payload = await request.json()
+                kind, sha, password = (payload[k] for k in ("kind", "sha256", "password"))
+                if not isinstance(password, str) or not 1 <= len(password) <= 1024:
+                    raise ValueError
+                if payload["confirm"] is not True or service.state["copies"][kind]["sha256"] != sha:
+                    raise ValueError
+            except (TypeError, ValueError, KeyError):
+                raise HTTPException(400) from None
+            if (state.task and not state.task.done()) or state.operation == "interrupted":
+                raise HTTPException(409)
+            if state.maintenance is not service or state.stage not in {"ready", "failed"}:
+                raise HTTPException(409)
+            state.restore((kind, sha, password))
+            return Response(status_code=202)
+
+    @panel.post("/setup/transfer/{action}")
+    async def transfer_action(request: Request, action: str):
+        from transfer import LIMIT, begin, decode_key, export_center, import_center, receive_code
+
+        async with link_lock:
+            if not state.lan or (state.task and not state.task.done()):
+                raise HTTPException(409)
+            try:
+                if action == "code" and state.stage == "choose":
+                    return dict(code=receive_code(state))
+                if action == "send" and state.stage == "ready":
+                    service = await maintenance_access(request)
+                    payload = await request.json()
+                    if payload["retire"] is not True or service is not state.maintenance:
+                        raise ValueError
+                    key = decode_key(payload["code"])
+                    if state.stage != "ready":
+                        raise HTTPException(409)
+                    begin(state, export_center, key)
+                    return Response(status_code=202)
+                if action == "download" and state.stage == "retired":
+                    from maintenance import check
+
+                    path = state.home / "outgoing.sccmove"
+                    check(path)
+                    return FileResponse(path, filename="SCC.sccmove",
+                                        media_type="application/octet-stream")
+                if action == "receive" and state.stage == "choose":
+                    size = int(request.headers["content-length"])
+                    if not 28 < size <= LIMIT or request.headers.get("x-scc-receive") != "confirm":
+                        raise ValueError
+                    data = await request.body()
+                    if state.stage != "choose" or len(data) != size:
+                        raise HTTPException(409)
+                    begin(state, import_center, data)
+                    return Response(status_code=202)
+            except (ValueError, KeyError, TypeError, AttributeError, OSError):
+                raise HTTPException(400) from None
+            raise HTTPException(409)
 
     @panel.post("/setup/source/{choice}")
     async def select_source(choice: str):
@@ -184,15 +390,20 @@ def create_panel(state, stop):
     def share(request, action, fields):
         if not isinstance(fields, dict) or not state.lan:
             raise ValueError
+        desktop = getattr(state, "desktop", None)
         if state.stage == "paired" and state.device:
             device = state.device
+            if desktop is not None and action in {"picker", "choose"}:
+                ticket = picker.request(desktop, request, action, fields, device)
+                if action == "picker":
+                    return ticket
             if action in ("pause-allow", "pause-deny") and set(fields) == {"operation"}:
                 device.pauses.decide(action, fields["operation"])
                 action = "status"
             if action == "stop-control" and set(fields) == {"operation"}:
                 device.controls.stop(fields["operation"])
                 action = "status"
-            result = device.receiver.action(action, fields)
+            result = device.receiver.action(action, fields, request=request)
             return dict(
                 result,
                 controls=device.controls.view(device.record["agent_id"]),
@@ -202,6 +413,10 @@ def create_panel(state, stop):
             raise ValueError
         hub = state.hub
         owner = authorize(request).id
+        if desktop is not None and (action == "picker" or (action == "start" and "folder" not in fields)):
+            ticket = picker.request(desktop, request, action, fields, hub, owner)
+            if action == "picker":
+                return ticket
         if action in ("pause-request", "pause-status", "pause-stop"):
             return hub.pauses.action(action, fields)
 
@@ -210,6 +425,7 @@ def create_panel(state, stop):
                 state.hub is hub
                 and state.stage == "ready"
                 and hub.listener is not None
+                and (desktop is None or desktop.authorized(request))
                 and authorize(request).id == owner
             )
 
@@ -259,9 +475,51 @@ def create_panel(state, stop):
             state.stage = "ready"
             return {"stage": "ready"}
 
-    @panel.post("/setup/{action}")
-    async def change(action: str):
+    @panel.post("/setup/removal/{action}")
+    async def uninstall(action: str, request: Request):
+        from removal import begin, fingerprint, plan
+
         async with link_lock:
+            if state.task and not state.task.done():
+                raise HTTPException(409)
+            role, stage = state.role, state.stage
+            if role == "center":
+                await maintenance_access(request)
+            elif role != "device" or stage not in {"paired", "device", "invitation"}:
+                raise HTTPException(409)
+            try:
+                payload = await request.json()
+                if payload["role"] != role or action not in {"check", "apply"}:
+                    raise ValueError
+                job = await asyncio.to_thread(plan, state)
+                state.observe()
+                if state.stage != stage or state.role != role:
+                    raise ValueError
+                stamp = fingerprint(job)
+                if action == "check":
+                    return dict(stamp=stamp, startup=job["enabled"],
+                                files=sum(map(len, job["builds"].values())))
+                if payload["confirm"] is not True or payload["stamp"] != stamp:
+                    raise ValueError
+                if role == "center":
+                    await maintenance_access(request)
+                state.stage, state.operation = "removing", "removing"
+                port = await asyncio.to_thread(begin, state, job)
+            except HTTPException:
+                raise
+            except Exception:
+                if state.stage == "removing":
+                    state.stage, state.operation = stage, None
+                raise HTTPException(409, "removal_blocked") from None
+            stop()
+            return dict(port=port)
+
+    @panel.post("/setup/{action}")
+    async def change(action: str, request: Request):
+        async with link_lock:
+            if (getattr(state, "desktop", None) is not None
+                    and state.stage == "ready" and action in {"enable", "disable", "stop", "reconnect"}):
+                await maintenance_access(request)
             return handle_change(action)
 
     def handle_change(action):
@@ -318,6 +576,7 @@ def serve(state, sock, url):
             if self.started and url:
                 await asyncio.to_thread(webbrowser.open, url)
 
+    state.exit_server = stop
     config = uvicorn.Config(
         create_panel(state, stop),
         access_log=False,

@@ -61,8 +61,30 @@ footer { justify-content: space-between; font-size: 13px; margin: 16px 3px }
 
 #permissions, #startup-hint { display: block; font-size: 13px; line-height: 1.5; color: var(--muted) }
 #permissions { margin: 18px 0 0; border-top: 1px solid #ffffff24; padding-top: 14px }
+#uninstall { margin-top: 20px; font-size: 14px; overflow-wrap: anywhere }
+#uninstall summary { cursor: pointer; font-weight: 650; color: #ffab8d; margin-bottom: 12px }
+#uninstall p { margin-bottom: 12px }
+#removal-consent { width: auto }
 #startup-hint { margin: 6px 0 0 24px }
 #connection .overline, #wizard[data-failed] .overline { color: #ffab8d }
+
+#receive-center, #send-center { margin-top: 16px; font-size: 14px; overflow-wrap: anywhere }
+#receive-center summary, #send-center summary { font-weight: 650; cursor: pointer; margin-bottom: 12px }
+#transfer-code { display: block; font: bold 17px/1.6 monospace; margin: 10px 0; user-select: all }
+#transfer-file { width: 100%; min-width: 0; font-size: 14px }
+#send-consent { width: auto }
+#recovery { margin-top: 16px; font-size: 14px; overflow-wrap: anywhere }
+#recovery summary { cursor: pointer; font-weight: 650; padding: 8px 0 }
+#restore-copy { width: 100%; min-width: 0; padding: 9px; font: inherit; border-radius: 8px }
+#restore { min-width: 0 }
+#recovery-result { color: var(--ink) }
+#updates { padding: 14px; margin-top: 16px; border-radius: 12px; box-shadow: none }
+#updates h2 { margin: 0 0 10px; font-size: 18px }
+#update-file { max-width: 100%; min-width: 0; font-size: 14px }
+#maintenance { margin-top: 20px; font-size: 14px; overflow-wrap: anywhere }
+#maintenance summary { cursor: pointer; font-weight: 650; color: var(--ink); padding: 8px 0 }
+#maintenance p { white-space: pre-line; margin: 8px 0 }
+#copy-status { color: var(--ink) }
 
 #sharing { border-top: 1px solid #ffffff24; margin-top: 22px; padding-top: 20px; overflow-wrap: anywhere }
 #share-heading { margin: 0 0 6px; font-size: 19px }

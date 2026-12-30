@@ -102,9 +102,36 @@ def bundle(package, archive):
     print("SCC with Syncthing. Manifest SHA-256:", digest(manifest_path))
 
 
+def sign_update(package, private_key, output):
+    import sys
+
+    sys.path.insert(0, str(package / "tls"))
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    key = Ed25519PrivateKey.from_private_bytes(private_key.read_bytes())
+    raw = (package / "manifest.json").read_bytes()
+    manifest = json.loads(raw)
+    if key.public_key().public_bytes_raw().hex() != manifest["updates"]["publisher"]:
+        raise ValueError("Unexpected signing key")
+    with ZipFile(output, "x", compression=8, compresslevel=4) as archive:
+        archive.writestr("publisher.sig", key.sign(raw))
+        archive.writestr("manifest.json", raw)
+        for name, sha in manifest["files"].items():
+            path = package / name
+            if not path.resolve().is_relative_to(package.resolve()) or digest(path) != sha:
+                raise ValueError("Changed package")
+            archive.write(path, name)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path)
     parser.add_argument("archive", type=Path)
+    parser.add_argument("--signing-key", type=Path)
+    parser.add_argument("--update", type=Path)
     args = parser.parse_args()
+    if bool(args.signing_key) != bool(args.update):
+        parser.error("Provide both signing key and new update path")
     bundle(args.package, args.archive)
+    if args.update:
+        sign_update(args.package, args.signing_key, args.update)

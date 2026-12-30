@@ -27,6 +27,22 @@ export interface FolderPermissions {
   manage_folder: boolean;
 }
 
+export interface ObserverAccount {
+  id: string;
+  login: string;
+  is_active: boolean;
+}
+
+export interface ObserverReview {
+  account: ObserverAccount;
+  assignments: {
+    folder_id: string;
+    label: string;
+    device: string;
+    permissions: FolderPermissions;
+  }[];
+}
+
 export interface ScopedFolder {
   id: string;
   node_id: string;

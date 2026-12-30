@@ -1,0 +1,37 @@
+{
+  "id": "B30",
+  "role": "B",
+  "title": "Объединить обзор, настройки и обслуживание в интерфейсе приложения",
+  "branch": "codex/b30-desktop-panel",
+  "depends_on": [],
+  "baseline": "c59924e0a59153adc0ffeac7cf07d0b51d011c7c",
+  "allow": [
+    "frontend/src/App.tsx",
+    "frontend/src/chrome.tsx",
+    "frontend/src/navigation.tsx",
+    "frontend/src/identity.tsx",
+    "frontend/src/provider.ts",
+    "frontend/src/provider.test.ts",
+    "frontend/src/types.ts",
+    "frontend/src/mock.ts",
+    "frontend/src/overview.tsx",
+    "frontend/src/devices.tsx",
+    "frontend/src/agents/AgentSetup.tsx",
+    "frontend/src/setup/**",
+    "frontend/src/maintenance/**",
+    "frontend/src/desktop/**",
+    "frontend/src/styles.css",
+    "frontend/e2e/desktop-panel.spec.ts",
+    "tests/e2e/ui/desktop/panel/**",
+    "docs/design/b/desktop-panel.md",
+    "docs/agent-log/b/B30.md"
+  ],
+  "deny": [],
+  "spec": "docs/agent-tasks.md#b30",
+  "acceptance": [
+    "В обзоре показать ближайшее действие или проблему, состояние центра, связь и время последней сверки раздельно. Дать видимый вход в настройки, обслуживание и возврат из мастера. На настроенном центре не повторять выбор роли.",
+    "Для настольного режима убрать инструкции с терминалом, адресами и вкладками. Развести локальное приглашение, отдельный серверный режим, выход из аккаунта и завершение приложения. Ограничить действия наблюдателя независимо от перехода по ссылке.",
+    "После входа через корневой экран сохранять локальные функции по подтверждённому контексту. Привязать предпочтения к профилю и пользователю. Проверить смену порта и выход без переноса чужих предпочтений и прав.",
+    "Проверить доступность клавиатурой, фокус после возврата, масштабирование, светлую и тёмную тему, читабельные причины отказа. Устаревший статус и отсутствие проверки отличимы от успеха."
+  ]
+}

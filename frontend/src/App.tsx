@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { hasLocalSetup, SetupNextStep } from "./setup/SetupNextStep";
+import { DesktopOverview, DesktopPreferences, DesktopSettings } from "./desktop/Desktop";
+import { MaintenancePanel } from "./maintenance/MaintenancePanel";
 import { ShareDialog } from "./sharing/ShareDialog";
 import { folderPath } from "./identity";
+import { ObserverAccess } from "./access/ObserverAccess";
 import { OperatorWorkspace } from "./access/OperatorWorkspace";
 import { NotificationForm } from "./alerts/NotificationForm";
 import { Devices } from "./devices";
@@ -60,7 +63,7 @@ function Login({
             <PaperFront />
             <div className="folder-head">
               <Icon name="folder" />
-              Панель администратора
+              Панель управления
             </div>
             <div className="folder-body">
               <div className="login-wordmark">
@@ -122,7 +125,7 @@ function Login({
             <div className="login-foot">
               {mode === "mock"
                 ? "Демонстрационные данные · пароль не проверяется"
-                : "Вход администратора · Backend API"}
+                : "Войдите под своей учётной записью SCC"}
             </div>
           </section>
         </div>
@@ -212,24 +215,20 @@ export default function App() {
         }}
       />
     );
-  if (session.user.role === "operator" && provider instanceof ApiProvider)
-    return (
-      <OperatorWorkspace
-        key={session.csrf_token}
-        user={session.user.login}
-        provider={provider}
-        onFailure={invalidate}
-        onLogout={() => setSession(null)}
-      />
-    );
   return (
-    <Workspace
-      key={session.csrf_token}
-      provider={provider}
-      session={session}
-      onFailure={invalidate}
-      onLogout={() => setSession(null)}
-    />
+    <DesktopPreferences key={session.csrf_token} provider={provider}>
+      {session.user.role === "operator" && provider instanceof ApiProvider ? (
+        <OperatorWorkspace
+          user={session.user.login}
+          provider={provider}
+          onFailure={invalidate}
+          onLogout={() => setSession(null)}
+        />
+      ) : (
+        <Workspace provider={provider} session={session}
+          onFailure={invalidate} onLogout={() => setSession(null)} />
+      )}
+    </DesktopPreferences>
   );
 }
 function Workspace({
@@ -257,7 +256,7 @@ function Workspace({
   const localSetup =
     provider instanceof ApiProvider &&
     (session.user.role ?? "administrator") === "administrator" &&
-    hasLocalSetup();
+    (provider.desktop ? provider.hasLocalSetup() : hasLocalSetup());
   const [loggingOut, setLoggingOut] = useState(false);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
@@ -420,7 +419,9 @@ function Workspace({
                   <Icon name="move"/> Поделиться папкой
                 </button>
               )}
-            {localSetup ? (
+            {localSetup && provider instanceof ApiProvider && provider.desktop ? (
+              <DesktopSettings logout={() => void logout()} busy={loggingOut} />
+            ) : localSetup ? (
               <a className="text-link" href="/setup/">Настройка центра</a>
             ) : (
               <span className="source-label">
@@ -471,9 +472,18 @@ function Workspace({
         {["overview", "folders", "rules"].includes(view) && (
           <ResourceNotice resource={rules} onRetry={reload} />
         )}
+        {localSetup && view === "overview" && !route.id && provider instanceof ApiProvider && provider.desktop &&
+          <DesktopOverview provider={provider} nodes={nodes} folders={folderItems} revision={revision}
+            onFailure={onFailure} />}
+        {view === "overview" && !route.id && provider instanceof ApiProvider &&
+          provider.localCenter && location.protocol === "http:" && location.hostname === "127.0.0.1" &&
+          (session.user.role ?? "administrator") === "administrator" && (
+            <MaintenancePanel provider={provider} revision={revision} onFailure={onFailure}
+              nodes={nodes} refresh={reload} />
+          )}
         {localSetup && view === "overview" && !route.id &&
           nodes.data && !nodes.error && nodes.data.length < 2 && (
-            <SetupNextStep />
+            <SetupNextStep desktop={provider instanceof ApiProvider && provider.desktop} />
           )}
         <div className="route-enter" key={route.path}>
           {checkingTarget ? (
@@ -567,6 +577,15 @@ function WorkspaceScreen({
             f={folder}
             n={data.nodes.find((n) => n.id === folder.node_id)}
           />
+          {data.provider instanceof ApiProvider && data.provider.localCenter && (
+            <ObserverAccess
+              key={folder.id}
+              folder={folder}
+              device={data.nodes.find((n) => n.id === folder.node_id)?.display_name}
+              provider={data.provider}
+              onFailure={data.onFailure}
+            />
+          )}
           {data.provider instanceof ApiProvider && folder.present && (
             <NotificationForm
               key={folder.id}
