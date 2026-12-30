@@ -140,6 +140,23 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(native.diagnostic(private),
                          "Main.swift:120:4, check_runtime.py:197, RuntimeError, event owner")
 
+    def test_preview_requires_all_events_and_a_disposable_runner(self):
+        with patch.object(native.os, "environ", {"RUNNER_ENVIRONMENT": "self-hosted"}), \
+                patch.object(native, "run") as run:
+            with self.assertRaises(native.CheckFailed):
+                native.preview_on_runner(Path("kit"))
+            run.assert_not_called()
+        with patch.object(native.os, "environ", {"RUNNER_ENVIRONMENT": "github-hosted"}), \
+                patch.object(native, "run", return_value="\n".join(native.SETUP[:-1])):
+            with self.assertRaises(native.CheckFailed):
+                native.preview_on_runner(Path("kit"))
+
+    def test_preview_diagnostics_omit_untrusted_runner_text(self):
+        data = "\n".join([native.SETUP[1], "FAIL installer MSI failure 1603 at line 211",
+                          "FAIL installer SecretError at line 83", "private path"])
+        self.assertEqual(native.diagnostic(data),
+                         "setup step 2 passed, MSI failure 1603 at line 211, installer error at line 83")
+
     def test_native_jobs_are_additive_and_read_only(self):
         workflow = (ROOT / ".github/workflows/harness.yml").read_text("utf-8")
         section = workflow.split("\n  desktop-native:\n")[1].split("\n  validate:\n")[0]

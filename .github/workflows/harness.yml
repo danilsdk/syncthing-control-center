@@ -154,6 +154,25 @@ jobs:
           persist-credentials: false
           ref: 8f77ab926e4f33076bd047eb09e1bdc0bddb84dc
           path: .scc-mac
+      # Exercise the installer only on an ephemeral Windows image of the B35 PR.
+      - name: Preview host from PR 191
+        id: preview
+        if: >-
+          matrix.engine == 'WebView2' && github.head_ref == 'codex/b35-desktop-ci' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: 32069a3e30c6ec483e79d2bf68538f2118e2daa6
+          path: .scc-preview
+      - name: Windows setup from PR 196
+        id: setup
+        if: steps.preview.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: bfc6a0cdcd689ec0c3639ee19e3dac9ea73c0c00
+          path: .scc-setup
       - name: Identify available native sources
         id: sources
         env:
@@ -193,9 +212,14 @@ jobs:
         env:
           HOST: ${{ steps.sources.outputs.host }}
           ENGINE: ${{ matrix.engine }}
+          SETUP_JOB: ${{ steps.setup.outcome }}
         run: |
+          flags=()
+          if [[ "$SETUP_JOB" == success ]]; then
+            flags+=(--preview-on-runner)
+          fi
           python -I -X utf8 tests/e2e/ui/desktop/native/check_native.py \
-            --engine "$ENGINE" --host "$HOST"
+            --engine "$ENGINE" --host "$HOST" "${flags[@]}"
       - name: Confirm the native window evidence
         if: steps.lab.outputs.window == 'passed'
         run: echo "Native window evidence verified"

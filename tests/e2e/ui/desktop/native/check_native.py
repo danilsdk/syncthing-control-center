@@ -153,6 +153,37 @@ def check_events(engine, output):
         )
 
 
+SETUP = (
+    "PASS installer resources and image",
+    "PASS installer UI, cancel, Apps and Start menu registration",
+    "PASS installer ownership refusal and real MSI rollback",
+    "PASS installer upgrade and downgrade refusal",
+    "PASS installer uninstall, foreign file and profile preservation, reinstall",
+    "PASS installer Start menu shortcut launched installed SCC with WebView2",
+)
+
+
+def preview_on_runner(kit):
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise CheckFailed("Installer checks require a fresh hosted runner")
+    output = run(
+        "Windows installer",
+        sys.executable,
+        "-I",
+        "-X",
+        "utf8",
+        ROOT / ".scc-setup/tests/integration/desktop/windows/installer/check_runner.py",
+        "--kit",
+        kit,
+        "--host",
+        ROOT / ".scc-preview",
+        timeout=1100,
+    )
+    require_order(output.splitlines(), SETUP)
+    for event in SETUP:
+        report(event)
+
+
 def diagnostic(output):
     """Reconstruct locations from an allowlist. No arbitrary child output in CI."""
     locations = []
@@ -173,6 +204,27 @@ def diagnostic(output):
             line,
         ):
             locations.append(match[1])
+        elif line in SETUP:
+            locations.append(f"setup step {SETUP.index(line) + 1} passed")
+        elif match := re.fullmatch(
+            r"FAIL installer (RuntimeError|MSI failure \d{1,8}|[A-Za-z]+Error) at line (\d{1,5})",
+            line,
+        ):
+            reason = match[1]
+            if reason not in {
+                "RuntimeError",
+                "ValueError",
+                "FileNotFoundError",
+                "PermissionError",
+                "CalledProcessError",
+                "OSError",
+                "TypeError",
+                "URLError",
+                "HTTPError",
+                "TimeoutError",
+            } and not reason.startswith("MSI failure "):
+                reason = "installer error"
+            locations.append(f"{reason} at line {match[2]}")
         elif line in CORE:
             locations.append(f"core step {CORE.index(line) + 1} passed")
         elif match := re.fullmatch(
@@ -380,6 +432,7 @@ def exercise(engine, work, host, source, kit):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", choices=ENGINES.values(), required=True)
+    parser.add_argument("--preview-on-runner", action="store_true")
     parser.add_argument("--kit", type=Path, help="Local full lab kit instead of a fresh CI build")
     parser.add_argument("--runtime", type=Path, default=ROOT)
     parser.add_argument("--host", type=Path, default=ROOT)
@@ -402,6 +455,10 @@ def main():
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         report(f"{engine} kit manifest SHA-256: {digest}")
         passed = exercise(engine, work, host, source, kit)
+        if args.preview_on_runner:
+            if engine != "WebView2" or not passed or args.kit or host != ROOT or source != ROOT:
+                raise CheckFailed("Require a fresh Windows build with a working window")
+            preview_on_runner(kit)
         if output := os.environ.get("GITHUB_OUTPUT"):
             with Path(output).open("a", encoding="utf-8") as stream:
                 stream.write(f"window={'passed' if passed else 'skipped'}\n")
