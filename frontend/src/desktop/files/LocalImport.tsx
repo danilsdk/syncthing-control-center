@@ -6,6 +6,7 @@ import { available, published, selected, type Available, type Group, type Select
 
 type Props = {
   provider: ApiProvider; copy: string; storage: StorageSettings; folderId: string;
+  checks: (version: DeliveryVersion) => { safe: boolean };
   agents?: DeviceAgent[]; versions?: DeliveryVersion[]; refresh: () => void; onOpen: (id: string) => void;
 };
 
@@ -35,7 +36,7 @@ function failure(error: unknown) {
     "Добавление недоступно. Проверьте подключение, состав папки и разрешения на этом компьютере.";
 }
 
-function ImportForm({ provider, group, versions, refresh, onOpen }: Props & { group: Group }) {
+function ImportForm({ provider, group, versions, refresh, onOpen, checks }: Props & { group: Group }) {
   const { copy, source, peer } = group;
   const [scope, setScope] = useState<Available>();
   const [ticket, setTicket] = useState<Selection>();
@@ -43,9 +44,11 @@ function ImportForm({ provider, group, versions, refresh, onOpen }: Props & { gr
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | undefined>(undefined);
+  const reading = useRef<AbortController | undefined>(undefined);
 
   async function act(action: "status" | "pick" | "publish" | "cancel") {
     if (pending.current || (action === "publish" && !agree)) return;
+    reading.current?.abort();
     const controller = new AbortController();
     const signal = controller.signal;
     pending.current = controller;
@@ -72,7 +75,7 @@ function ImportForm({ provider, group, versions, refresh, onOpen }: Props & { gr
       } else if (ticket && action === "publish") {
         const result = await provider.localImport(copy, { action, id: ticket.id, confirm_write: true }, signal);
         if (!published(result, group, ticket) || !scope) throw new Error();
-        setScope({ ...scope, last: result });
+        setScope({ ...scope, last: result, progress: null });
         refresh();
       }
     } catch (error) {
@@ -116,8 +119,36 @@ function ImportForm({ provider, group, versions, refresh, onOpen }: Props & { gr
   }, [ticket]);
 
   const last = scope?.last;
-  const version = last && versions?.find(item => !item.ended_at && item.filename === last.filename &&
-    item.size === last.size && item.sha256 === last.sha256);
+  const progress = scope?.progress;
+  // A receipt can outlive the file. Refresh only the read-only status while the panel is open.
+  useEffect(() => {
+    if (!last || ticket || busy) return;
+    const controller = new AbortController();
+    reading.current = controller;
+    const timer = setTimeout(async () => {
+      const current = await provider.localImport(copy, { action: "status" }, controller.signal)
+        .catch(() => undefined);
+      if (controller.signal.aborted) return;
+      if (available(current, group)) setScope(current);
+      else {
+        setScope(undefined);
+        setMessage("Не удалось обновить сведения о файле. Проверьте доступ к папке.");
+      }
+    }, progress === null ? 1500 : 10000);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [provider, copy, last, ticket, busy, progress]);
+  const version = last && (!progress || progress.observation === "observed") &&
+    versions?.find(item => !item.ended_at && item.filename === last.filename &&
+      item.size === last.size && item.sha256 === last.sha256 && (!progress || progress.version === item.id));
+  const checked = !!version && progress?.independent && checks(version).safe;
+  const detail = progress?.local === "changed" ?
+    "После добавления файл изменился. Откройте новую версию в истории." :
+    progress?.local === "unknown" ? "Сейчас файл в папке не подтверждён." :
+    peer.status === "offline" ? "Ждём устройство · " + peer.display_name :
+    checked ? "Содержимое совпало на обоих устройствах." :
+    progress?.observation === "unavailable" ? "Сверка недоступна. Проверьте правила .stignore." :
+    version ? "Ждём сверку содержимого на обоих устройствах." :
+    "Текущая версия в истории пока не подтверждена. Проверьте папку, связь и правила исключений.";
   return <section className="storage-panel desktop-files local-import" aria-label="Добавление на этом компьютере">
     <h3>Добавить на этом компьютере</h3>
     {scope && <p>Папка «{scope.directory}» · {source.display_name}. Участник обмена · {peer.display_name}.</p>}
@@ -142,9 +173,9 @@ function ImportForm({ provider, group, versions, refresh, onOpen }: Props & { gr
     <span role="status">{busy ? "Ждём ответ приложения…" : message}</span>
     {last && !ticket && <div>
       <strong>Добавлено здесь · {last.filename}</strong>
-      {version ? <button type="button" className="btn" onClick={() => onOpen(version.id)}>
-        Открыть проверку копий</button> :
-        <p>Текущая версия в истории пока не подтверждена. Проверьте папку, связь и правила исключений.</p>}
+      <p aria-live="polite">{detail}</p>
+      {version && <button type="button" className="btn" onClick={() => onOpen(version.id)}>
+        Открыть проверку копий</button>}
     </div>}
   </section>;
 }

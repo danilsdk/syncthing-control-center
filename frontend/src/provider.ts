@@ -307,21 +307,6 @@ export class ApiProvider implements Provider {
   get desktop() {
     return this.session.desktop && !!this.currentUser;
   }
-  async localImport(copy: string, command: { action: "status" | "pick" } |
-    { action: "cancel"; id: string } | { action: "publish"; id: string; confirm_write: true },
-    signal: AbortSignal) {
-    const owner = this.currentUser;
-    if (!this.desktop || !owner || (owner.role !== undefined && owner.role !== "administrator") ||
-        !this.session.csrfToken)
-      throw new ProviderError("Войдите как владелец центра.", "setup_required");
-    const { action, ...fields } = command;
-    const result = await this.request<unknown>("/_desktop/import/" + action, {
-      ...this.maintenanceOptions(), method: "POST", signal, body: JSON.stringify({ copy, ...fields }),
-    }, action === "pick" ? 190_000 : 25_000);
-    if (!this.desktop || this.currentUser !== owner)
-      throw new ProviderError("Сеанс изменился.", "setup_required");
-    return result;
-  }
   async desktopPreferences(signal: AbortSignal, value?: import("./identity").Settings) {
     if (!this.desktop || !this.session.csrfToken)
       throw new ProviderError("Войдите в приложение.", "setup_required");
@@ -626,6 +611,21 @@ export class ApiProvider implements Provider {
     return this.request<StorageSettings>(`${directPath(folderId)}/storage`, {
       method: "PUT", body: JSON.stringify(input), signal,
     });
+  }
+  async localImport(copy: string, command: { action: "status" | "pick" } |
+    { action: "cancel"; id: string } | { action: "publish"; id: string; confirm_write: true },
+    signal: AbortSignal) {
+    const owner = this.currentUser;
+    if (!this.desktop || !owner || (owner.role !== undefined && owner.role !== "administrator") ||
+        !this.session.csrfToken)
+      throw new ProviderError("Войдите как владелец центра.", "setup_required");
+    const { action, ...fields } = command;
+    const result = await this.request<unknown>("/_desktop/import/" + action, {
+      ...this.maintenanceOptions(), method: "POST", signal, body: JSON.stringify({ copy, ...fields }),
+    }, action === "pick" ? 190_000 : 25_000);
+    if (!this.desktop || this.currentUser !== owner)
+      throw new ProviderError("Сеанс изменился.", "setup_required");
+    return result;
   }
   directUpload(folderId: string, input: { name: string; size: number; sha256: string }, signal: AbortSignal) {
     return this.request<TransferTicket>(`${directPath(folderId)}/uploads`, {

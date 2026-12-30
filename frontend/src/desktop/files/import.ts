@@ -6,7 +6,12 @@ type Target = {
 export type Addition = Target & { id: string; filename: string; size: number; sha256: string };
 export type Selection = Addition & { state: "selected"; expires_in: number };
 export type Receipt = Addition & { state: "published"; observation: "pending"; verified: false };
-export type Available = Target & { state: "available"; last: Receipt | null };
+export type Progress = {
+  local: "current" | "changed" | "unknown";
+  observation: "pending" | "unavailable" | "observed";
+  independent: boolean; version?: string;
+};
+export type Available = Target & { state: "available"; last: Receipt | null; progress?: Progress | null };
 export type Group = { copy: string; source: DeviceAgent; peer: DeviceAgent };
 
 function name(value: unknown): value is string {
@@ -43,8 +48,22 @@ export function published(value: unknown, group: Group, expected?: Selection): v
         row.ignore_rules === expected.ignore_rules));
 }
 
+function validProgress(value: Progress | null | undefined) {
+  if (value == null) return true;
+  if (value.observation === "observed") {
+    return value.local === "current" && typeof value.independent === "boolean" &&
+      typeof value.version === "string" && name(value.version);
+  }
+  if (value.independent !== false || value.version !== undefined) return false;
+  return (value.local === "current" && value.observation === "pending") ||
+    (value.observation === "unavailable" &&
+      (value.local === "unknown" || value.local === "changed" || value.local === "current"));
+}
+
 export function available(value: unknown, group: Group): value is Available {
   const row = value as Available;
   return target(value, group) && row.state === "available" &&
-    (row.last === null || (published(row.last, group) && row.last.directory === row.directory));
+    (row.last === null ? row.progress == null : (published(row.last, group) &&
+      row.last.directory === row.directory && row.last.ignore_rules === row.ignore_rules &&
+      validProgress(row.progress)));
 }

@@ -9,7 +9,7 @@ async function desktop(page: Page) {
   const state = {
     peer: "online", transfer: false, mismatch: false, stale: false, supported: true,
     changed: false, owner: true, conflict: false, writes: [] as string[], outside: [] as string[],
-    selection: "normal", saved: false, loseReply: false, reads: 0,
+    selection: "normal", saved: false, loseReply: false, reads: 0, progress: "observed",
   };
   await page.clock.setFixedTime(new Date(now));
   await page.route("**/*", route => {
@@ -32,7 +32,11 @@ async function desktop(page: Page) {
       const receipt = {...file, state: "published", verified: false, observation: "pending"};
       if (path.endsWith("/status")) {
         expect(body).toEqual({copy: folder});
-        return route.fulfill({ json: {...target, state: "available", last: state.saved ? receipt : null} });
+        const progress = state.changed ? {local: "changed", observation: "unavailable", independent: false} :
+          { local: "current", observation: state.progress, independent: state.progress === "observed",
+            ...(state.progress === "observed" ? {version: "original"} : {}) };
+        return route.fulfill({ json: {...target, state: "available", last: state.saved ? receipt : null,
+          progress: state.saved ? progress : null} });
       }
       if (path.endsWith("/pick")) {
         expect(body).toEqual({copy: folder});
@@ -202,9 +206,21 @@ for (const width of [390, 1366]) {
     await page.reload();
     await expect(section).toContainText("Добавлено здесь · " + title);
     await expect(section.getByRole("button", {name: "Открыть проверку копий"})).toBeVisible();
+    await expect(section).toContainText("Содержимое совпало на обоих устройствах");
+    state.peer = "offline";
+    await page.reload();
+    await expect(section).toContainText("Ждём устройство · Ноутбук");
+    await expect(section).not.toContainText("Содержимое совпало");
+    state.peer = "online";
+    state.progress = "unavailable";
+    await page.reload();
+    await expect(section).toContainText("Сверка недоступна");
+    await expect(section.getByRole("button", {name: "Открыть проверку копий"})).toHaveCount(0);
+    state.progress = "observed";
     state.changed = true;
     await page.reload();
-    await expect(section).toContainText("Текущая версия в истории пока не подтверждена");
+    await expect(section).toContainText("После добавления файл изменился");
+    await expect(section.getByRole("button", {name: "Открыть проверку копий"})).toHaveCount(0);
     expect(state.writes.filter(p => p.endsWith("/publish"))).toHaveLength(1);
     expect(state.outside).toEqual([]);
   });

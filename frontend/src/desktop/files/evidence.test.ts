@@ -31,6 +31,15 @@ describe("Разрешение на локальную запись", () => {
       { filename: "../demo.txt" }, { directory: "D:\\demo" }, { size: 15 * 1024 * 1024 + 1 }])
       expect(selected({ ...ticket, ...change }, group)).toBe(false);
   });
+  it("сверка требует текущего файла и идентификатора наблюдаемой версии", () => {
+    const status = { ...scope, state: "available", last: receipt };
+    const progress = {local: "current", observation: "observed", independent: true, version: "first"};
+    expect(available({...status, progress}, group)).toBe(true);
+    for (const change of [{local: "changed"}, {observation: "pending"}, {version: ""},
+      {version: undefined}, {independent: 1}, {observation: "unavailable"}])
+      expect(available({...status, progress: {...progress, ...change}}, group)).toBe(false);
+    expect(available({...status, last: null, progress}, group)).toBe(false);
+  });
   it("квитанция относится только к выбранным байтам и не подтверждает доставку", () => {
     expect(published(receipt, group, ticket)).toBe(true);
     for (const change of [{ id: "2".repeat(32) }, { sha256: "b".repeat(64) }, { verified: true }])

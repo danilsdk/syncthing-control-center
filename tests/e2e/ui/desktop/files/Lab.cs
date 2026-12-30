@@ -119,6 +119,8 @@ namespace SCC {
                     await Until(core, @"return document.querySelector('.local-import')?.innerText
                         .includes('Добавлено здесь · desktop-check.txt') &&
                         !document.querySelector('.local-import input[type=checkbox]');", "receipt", 15000);
+                    await Until(core, @"return document.querySelector('.local-import')?.innerText
+                        .includes('Содержимое совпало на обоих устройствах.');", "independent", 45000);
                     await Click(core, "Открыть проверку копий", "history");
                 }
                 string condition = stage == "archive" ?

@@ -86,7 +86,7 @@ export function DirectFiles({ folderId, provider, folders, revision, onFailure, 
           (provider.currentUser.role === undefined || provider.currentUser.role === "administrator") &&
           <LocalImport key={folderId + "/" + storage.revision} provider={provider} copy={folderId}
             agents={agents.data} folderId={folder.syncthing_folder_id} storage={storage}
-            versions={history.data?.items} refresh={refreshHistory} onOpen={openVersion} />}
+            versions={history.data?.items} refresh={refreshHistory} onOpen={openVersion} checks={copies} />}
         <ResourceNotice resource={agents} onRetry={refreshAgents} />
       </> : <section className="file-scope storage-panel">
         <h2>Только на устройствах</h2>
