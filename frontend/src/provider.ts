@@ -587,6 +587,11 @@ export class ApiProvider implements Provider {
   listAgents(signal?: AbortSignal) {
     return this.all<DeviceAgent>("/api/agents", signal);
   }
+  agentStatus(id: string, signal: AbortSignal) {
+    return this.request<DeviceAgent>(`/api/agents/${encodeURIComponent(id)}`, {
+      signal, mode: "same-origin", redirect: "error", cache: "no-store",
+    });
+  }
   inviteAgent(input: AgentInvitationRequest) {
     return this.request<AgentInvitation>("/api/agents", {
       method: "POST", body: JSON.stringify(input),

@@ -236,3 +236,51 @@ test("Подмена участника при выборе не даёт раз
   await expect(section.getByRole("checkbox")).toHaveCount(0);
   expect(state.writes).toEqual(["/_desktop/import/pick"]);
 });
+
+test("После отмены доступ проверяется только у выбранного компьютера без повторной команды", async ({ page }) => {
+  await page.setViewportSize({width: 390, height: 844});
+  const state = await desktop(page);
+  const target = "b9de661d-620c-44ac-9946-77284c11f261";
+  const agent = "a22ad90e-6034-4a05-ac97-d1528332e155";
+  const read: string[] = [];
+  let response = "offline";
+  await page.route("**/setup/share/status", route => {
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({ json: {
+      phase: "cancelled", source_node_id: folder, target_node_id: target,
+      operation: "aa320bb1-fea0-4bdb-bd1f-5cd443d52b55", agent_id: agent,
+      peer: "Ноутбук", peer_id: "DEVICE1", syncthing_folder_id: "shared",
+      path: "/demo", label: "Проекты", others: [], mode: "sendreceive",
+      confirmation: null, target: "empty", source: "configured",
+      steps: ["add_member"], peer_steps: ["create_folder"], outcomes: [], expires: 0,
+    }});
+  });
+  await page.route("**/api/agents/" + agent, route => {
+    read.push(route.request().method());
+    expect(route.request().headers()["x-scc-setup"]).toBeUndefined();
+    if (response === "offline") return route.abort();
+    return route.fulfill({json: {
+      agent_id: agent, node_id: response === "other" ? folder : target, status: "revoked",
+    }});
+  });
+  await page.goto("/#/folders");
+  await page.getByRole("button", {name: "Поделиться папкой"}).click();
+  const dialog = page.locator("dialog.share-dialog");
+  const check = dialog.getByRole("button", {name: "Проверить доступ"});
+  await expect(dialog).toContainText("Запрос отменён");
+  await expect(dialog).toContainText("Не удалось проверить доступ");
+  const initial = read.length;
+  response = "other";
+  await check.click();
+  await expect.poll(() => read.length).toBe(initial + 1);
+  await expect(check).toBeVisible();
+  await expect(dialog).not.toContainText("Доступ второго компьютера отозван");
+  response = "revoked";
+  await check.click();
+  await expect(dialog).toContainText("Доступ второго компьютера отозван");
+  await expect(check).toHaveCount(0);
+  await expect(dialog.getByRole("button", {name: "Подтвердить обмен"})).toHaveCount(0);
+  expect(read).toEqual(Array(initial + 2).fill("GET"));
+  expect(state.writes).toEqual([]);
+  expect(state.outside).toEqual([]);
+});
