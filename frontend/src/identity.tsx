@@ -17,10 +17,29 @@ export type Appearance = {
   glyph?: keyof typeof choices;
   symbol?: string;
 };
-type Settings = { featured?: string; folders?: Record<string, Appearance> };
+export type Settings = {
+  theme?: "system" | "light" | "dark";
+  featured?: string;
+  folders?: Record<string, Appearance>;
+  hintDismissed?: boolean;
+};
 const key = "scc-folder-appearance-v1";
 const changed = "scc-appearance";
+// Desktop settings are scoped by the authenticated core. Never fall back to
+// another account's appearance or to an origin left by an earlier port owner.
+let desktopStore: { value: string; save: (value: Settings) => void } | undefined;
+
+export function bindPreferences(value: Settings, save: (value: Settings) => void) {
+  const store = { value: JSON.stringify(value), save };
+  desktopStore = store;
+  window.dispatchEvent(new Event(changed));
+  return () => {
+    if (desktopStore === store) desktopStore = undefined;
+  };
+}
+
 function read() {
+  if (desktopStore) return desktopStore.value;
   try {
     return localStorage.getItem(key) || "{}";
   } catch {
@@ -49,7 +68,13 @@ export function saveAppearance(id: string, value?: Appearance) {
   const settings = parse(read());
   if (value) settings.folders = { ...settings.folders, [id]: value };
   else settings.featured = id;
-  localStorage.setItem(key, JSON.stringify(settings));
+  saveSettings(settings);
+}
+export function saveSettings(settings: Settings) {
+  if (desktopStore) {
+    desktopStore.value = JSON.stringify(settings);
+    desktopStore.save(settings);
+  } else localStorage.setItem(key, JSON.stringify(settings));
   window.dispatchEvent(new Event(changed));
 }
 export function folderName(f: Folder, settings: Settings) {
