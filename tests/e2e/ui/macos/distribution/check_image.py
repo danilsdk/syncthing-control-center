@@ -4,8 +4,10 @@ import argparse
 import importlib.util
 import os
 import platform
+import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[5] / "deploy/macos/distribution/image.py"
@@ -23,6 +25,90 @@ def hosted():
         and os.environ.get("GITHUB_REPOSITORY") == "danilsdk/syncthing-control-center"
         and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
     )
+
+
+def clean_profile(home):
+    parent = home / "Library/Application Support"
+    if parent.resolve(strict=True) != parent:
+        raise ValueError("Unexpected system path")
+    for name in ("SCC Local", "Syncthing"):
+        if os.path.lexists(parent / name):
+            raise ValueError("Expected a fresh runner account")
+    return parent / "SCC Local"
+
+
+def window_event(output):
+    match = re.fullmatch(rb"WINDOW ([1-9][0-9]{0,9}) ([1-9][0-9]{0,9})\n", output)
+    if not match:
+        raise ValueError("Expected exactly one visible window")
+    return int(match[1]), int(match[2])
+
+
+def exercise(probe, runtime, profile):
+    # First observe the real app without taking its single window session.
+    pid, window = window_event(probe("open", 0))
+    record = runtime.wait_for(lambda: runtime.descriptor(profile), timeout=55)
+    print("PASS macOS installed app and desktop descriptor", flush=True)
+    time.sleep(3)
+    if window_event(probe("open", pid)) != (pid, window) or runtime.descriptor(profile) != record:
+        raise ValueError("Reactivation replaced the window or service")
+    print("PASS macOS reopened same window and service", flush=True)
+
+    # Only now take over the disposable pre-owner session for inspection and shutdown.
+    client = runtime.Native(record).connect()
+    if client.state()["stage"] != "choose" or runtime.descriptor(profile) != record:
+        raise ValueError("Expected first-run state")
+    client.change("stop")
+    runtime.wait_for(lambda: not os.path.lexists(profile / "desktop.json"), timeout=30)
+    # The window monitors a disconnected channel every two seconds.
+    time.sleep(3)
+    if probe("quit", pid) != b"STOPPED\n" or os.path.lexists(profile / "desktop.json"):
+        raise ValueError("Application shutdown not confirmed")
+    if (profile / "desktop.id").read_text("ascii") != record["profile"]:
+        raise ValueError("Profile identity not preserved")
+
+
+def launch(installed):
+    if not hosted() or not __debug__:
+        raise ValueError("Only a clean disposable Apple Silicon runner may launch this app")
+    import pwd
+
+    account = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    if account != Path.home() or account.resolve(strict=True) != account:
+        raise ValueError("Expected the runner account")
+    profile = clean_profile(account)
+    runtime = image.load(
+        Path(os.environ["GITHUB_WORKSPACE"]) / "tests/integration/desktop/runtime/check_runtime.py"
+    )
+    tool = installed.parent.parent / "LaunchProbe"
+    subprocess.run(
+        [
+            "/usr/bin/xcrun",
+            "swiftc",
+            "-swift-version",
+            "5",
+            "-parse-as-library",
+            "-target",
+            "arm64-apple-macos13.0",
+            Path(__file__).with_name("LaunchProbe.swift"),
+            "-o",
+            tool,
+        ],
+        check=True,
+        timeout=120,
+    )
+
+    def probe(action, pid):
+        return subprocess.run(
+            [tool, action, installed, str(pid)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=55,
+        ).stdout
+
+    exercise(probe, runtime, profile)
 
 
 def check(kit, digest, window, finder_root):
@@ -74,6 +160,10 @@ def check(kit, digest, window, finder_root):
         finder.run(portable / finder.NATIVE[-1], "--version")
         finder.verify_payload(portable)
         print("PASS macOS copied bundle after eject", flush=True)
+        launch(installed)
+        finder.verify_app(installed)
+        finder.verify_payload(portable)
+        print("PASS macOS first-run state, shutdown and unchanged app", flush=True)
         index = portable / "ui/index.html"
         if index.is_symlink():
             raise ValueError("Unexpected UI link")

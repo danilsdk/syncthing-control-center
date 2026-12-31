@@ -163,3 +163,77 @@ def test_signing_refreshes_only_code_before_outer_signature(tmp_path, corrupt):
         image.seal(tools, app, original, 3, "-")
         assert signed == [binary, app]
         assert original["files"]["SCC"] != digest(binary)
+
+
+def test_launch_requires_disposable_host(monkeypatch, tmp_path):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    with pytest.raises(ValueError, match="disposable"):
+        check.launch(tmp_path)
+
+
+@pytest.mark.parametrize("existing", ["Syncthing", "SCC Local"])
+def test_conflicting_account_is_untouched(tmp_path, existing):
+    parent = tmp_path / "Library/Application Support"
+    parent.mkdir(parents=True)
+    assert check.clean_profile(tmp_path) == parent / "SCC Local"
+    conflict = parent / existing
+    conflict.mkdir()
+    with pytest.raises(ValueError, match="fresh"):
+        check.clean_profile(tmp_path)
+    assert list(parent.iterdir()) == [conflict]
+
+
+@pytest.mark.parametrize(
+    "event", [b"", b"WINDOW 0 1\n", b"WINDOW 4 2\nWINDOW 4 3\n", b"WINDOW 4 2 extra\n"]
+)
+def test_ambiguous_window(event):
+    with pytest.raises(ValueError, match="visible window"):
+        check.window_event(event)
+
+
+@pytest.mark.parametrize("case", ["pid", "window", "generation", "stage", "quit", "identity", "ok"])
+def test_launch_protocol(case, monkeypatch, tmp_path):
+    monkeypatch.setattr(check.time, "sleep", lambda delay: None)
+    descriptor = tmp_path / "desktop.json"
+    descriptor.write_text("test")
+    (tmp_path / "desktop.id").write_text("other" if case == "identity" else "test")
+    calls = []
+
+    def probe(action, pid):
+        calls.append((action, pid))
+        if action == "quit":
+            return b"" if case == "quit" else b"STOPPED\n"
+        if pid:
+            if case == "pid":
+                return b"WINDOW 2 70\n"
+            if case == "window":
+                return b"WINDOW 1 71\n"
+        return b"WINDOW 1 70\n"
+
+    def record(path):
+        assert path == tmp_path
+        return {"profile": "test", "generation": len(calls) if case == "generation" else 1}
+
+    def change(action):
+        assert action == "stop"
+        calls.append(("stop", 1))
+        descriptor.unlink()
+
+    client = SimpleNamespace(
+        state=lambda: {"stage": "ready" if case == "stage" else "choose"},
+        change=change,
+    )
+    runtime = SimpleNamespace(
+        descriptor=record,
+        Native=lambda data: SimpleNamespace(connect=lambda: client),
+        wait_for=lambda read, timeout: read(),
+    )
+    if case == "ok":
+        check.exercise(probe, runtime, tmp_path)
+        assert calls == [("open", 0), ("open", 1), ("stop", 1), ("quit", 1)]
+    else:
+        with pytest.raises(ValueError):
+            check.exercise(probe, runtime, tmp_path)
+        if case in {"pid", "window", "generation", "stage"}:
+            assert calls == [("open", 0), ("open", 1)]
+            assert descriptor.is_file()
