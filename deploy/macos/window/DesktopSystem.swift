@@ -69,6 +69,7 @@ final class DesktopSystem: NSObject, NSMenuDelegate {
 
     func prepare(_ config: WKWebViewConfiguration, connection: DesktopChannel) {
         DiagnosticBridge(self, origin: connection.origin).install(config.userContentController)
+        TransferBridge(self, origin: connection.origin).install(config.userContentController)
         // A setup checkbox from an older local core would install a second launcher.
         let script = """
         (() => {
@@ -289,6 +290,54 @@ final class DesktopSystem: NSObject, NSMenuDelegate {
             try target.publish(text)
             return "saved"
         } catch { return "denied" }
+    }
+
+    func saveTransfer(_ view: WKWebView) async -> String {
+        guard !busy, view === browser, window.isVisible, window.attachedSheet == nil,
+              let source = access, let page = view.url, page.path == "/setup" || page.path == "/setup/" else {
+            return "denied"
+        }
+        let current = revision
+        busy = true
+        updateMenu()
+        defer {
+            busy = false
+            savePanel = nil
+            if view === browser, window.isVisible, window.attachedSheet == nil { window.makeFirstResponder(view) }
+            updateMenu()
+        }
+        func connected() -> Bool {
+            revision == current && view === browser && source === access && view.url == page &&
+                !view.isLoading && window.isVisible && window.attachedSheet == nil
+        }
+        do {
+            let state = try await source.status()
+            guard state.stage == "retired", state.operation == nil else { throw SystemFailure.denied }
+            let permission = try await source.permission(state)
+            guard connected() else { return "cancelled" }
+            let archive = try TransferSource(home: home)
+            let panel = NSSavePanel()
+            panel.title = "Сохранить защищённый файл переноса"
+            panel.message = "Выберите новое имя. Оригинал останется на этом компьютере. Сохраните файл только для нового центра."
+            panel.nameFieldStringValue = "SCC.sccmove"
+            panel.canCreateDirectories = true
+            panel.allowedContentTypes = [UTType(filenameExtension: "sccmove") ?? .data]
+            savePanel = panel
+            guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url,
+                  connected() else { return "cancelled" }
+            let target = try TransferDestination(url, source: archive)
+            guard try await source.permission(state) == permission, connected() else { throw SystemFailure.changed }
+            try await Task.detached(priority: .userInitiated) { try target.stage(archive) }.value
+            guard try await source.permission(state) == permission, connected() else { throw SystemFailure.changed }
+            try target.commit(archive)
+            explain("Файл переноса сохранён и проверен. Откройте его в мастере на новом компьютере.")
+            return "saved"
+        } catch {
+            if connected() {
+                explain("Сохранение не подтверждено. Проверьте доступ и свободное место. Выберите новое имя или другую папку и повторите.")
+            }
+            return "denied"
+        }
     }
 
     func shouldTerminate() -> NSApplication.TerminateReply {

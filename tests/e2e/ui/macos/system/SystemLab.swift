@@ -20,7 +20,10 @@ func checkSystemAccess(_ window: NSWindow, owner: Bool) async throws {
           !LoginSetting.known(sample, kit: kit.appendingPathComponent("different")),
           LoginSetting.setting == .blocked else { throw SystemFailure.changed }
     try await delegate.system.probe(window, owner: owner)
-    if owner { try await checkSaveDialog(window) }
+    if owner {
+        try await checkSaveDialog(window)
+        try checkTransferPublication(laboratoryHome().resolvingSymlinksInPath())
+    }
 }
 
 @MainActor
@@ -84,5 +87,73 @@ private func checkSaveDialog(_ window: NSWindow) async throws {
         try replaced.publish(report)
         throw SystemFailure.denied
     } catch SystemFailure.changed {}
+}
+// File operations only. The bytes are synthetic and never enter a center profile.
+private func checkTransferPublication(_ root: URL) throws {
+    let manager = FileManager.default
+    let home = root.appendingPathComponent("sample-sender")
+    let exports = root.appendingPathComponent("sample-exports")
+    for folder in [home, exports] {
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false,
+                                    attributes: [.posixPermissions: 0o700])
+    }
+    let input = home.appendingPathComponent("outgoing.sccmove")
+    let output = exports.appendingPathComponent("Переезд 例.sccmove")
+    let data = Data(repeating: 0x93, count: 700001)
+    func write(_ bytes: Data) throws {
+        try bytes.write(to: input, options: .atomic)
+        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: input.path)
+    }
+    func denied(_ task: () throws -> Void) throws {
+        do { try task() } catch is SystemFailure { return }
+        throw SystemFailure.changed
+    }
+    try write(Data(count: 28))
+    try denied { _ = try TransferSource(home: home) }
+    try write(data)
+    let archive = try TransferSource(home: home)
+    try denied { _ = try TransferDestination(exports.appendingPathComponent("file.txt"), source: archive) }
+    try denied { _ = try TransferDestination(home.appendingPathComponent("copy.sccmove"), source: archive) }
+    do {
+        let target = try TransferDestination(output, source: archive)
+        try target.stage(archive)
+        guard !manager.fileExists(atPath: output.path) else { throw SystemFailure.changed }
+        try target.commit(archive)
+        try denied { try target.commit(archive) }
+    }
+    guard try Data(contentsOf: output) == data else { throw SystemFailure.changed }
+    try denied { _ = try TransferDestination(output, source: archive) }
+    let conflict = exports.appendingPathComponent("conflict.sccmove")
+    do {
+        let target = try TransferDestination(conflict, source: archive)
+        try target.stage(archive)
+        try Data([42]).write(to: conflict)
+        try denied { try target.commit(archive) }
+        guard try Data(contentsOf: conflict) == Data([42]) else { throw SystemFailure.changed }
+    }
+    let other = exports.appendingPathComponent("other.sccmove")
+    do {
+        let target = try TransferDestination(other, source: archive)
+        try target.stage(archive)
+        try write(Data(repeating: 0x75, count: data.count))
+        try denied { try target.commit(archive) }
+    }
+    let updated = try TransferSource(home: home)
+    let moved = root.appendingPathComponent("moved-exports")
+    do {
+        let target = try TransferDestination(other, source: updated)
+        try target.stage(updated)
+        try manager.moveItem(at: exports, to: moved)
+        try manager.createDirectory(at: exports, withIntermediateDirectories: false)
+        try denied { try target.commit(updated) }
+    }
+    let names = try manager.contentsOfDirectory(atPath: moved.path)
+    guard try manager.contentsOfDirectory(atPath: exports.path).isEmpty,
+          Set(names) == Set([output.lastPathComponent, conflict.lastPathComponent]) else {
+        throw SystemFailure.changed
+    }
+    try manager.removeItem(at: input)
+    try manager.createSymbolicLink(at: input, withDestinationURL: moved.appendingPathComponent(output.lastPathComponent))
+    try denied { _ = try TransferSource(home: home) }
 }
 #endif
