@@ -149,7 +149,11 @@ test("обзор показывает причину, а после восста
   await page.getByText("Уведомления о доставке", { exact: true }).click();
   const form = page.locator("form.alert-settings");
   const subscription = form.getByLabel("Подписаться на уведомления");
-  const local = form.getByLabel(/Показывать на этом компьютере/);
+  const local = form.getByRole("checkbox", {
+    name: "Показывать на этом компьютере, даже если окно SCC закрыто",
+    exact: true,
+  });
+  await expect(form.getByText(/вкладк/i)).toHaveCount(0);
   await expect(local).toBeDisabled();
   await subscription.check();
   await expect(local).not.toBeChecked();
