@@ -15,7 +15,8 @@ const sha256 = createHash("sha256").update(bytes).digest("hex");
 const first = "281c089c-8f32-4bd0-9e03-8c3ad29cf534";
 const second = "59ea5d88-4288-4620-93cd-31b7b568962c";
 
-async function backend(page: Page) {
+async function backend(page: Page, desktop = false, observer = false) {
+  if (desktop) await page.route("**/_desktop/preferences", route => route.fulfill({ json: {} }));
   const timestamp = new Date().toISOString();
   const expires = new Date(Date.now() + 600_000).toISOString();
   const source: DeviceAgent = {
@@ -33,6 +34,7 @@ async function backend(page: Page) {
     storage: server,
     changes: [] as StorageChange[],
     versions: [] as DeliveryVersion[],
+    peers: [] as DeviceAgent[],
     serverRequests: 0, wrongDevice: true, put: 0, tickets: 0, source,
   };
   function version(id: string, extra?: Partial<DeliveryVersion>): DeliveryVersion {
@@ -82,9 +84,12 @@ async function backend(page: Page) {
     const url = new URL(req.url());
     const respond = (json: unknown, status = 200) => route.fulfill({ json, status });
     const list = (items: unknown[]) => respond({ items, total: items.length, limit: 100, offset: 0 });
-    if (url.pathname === "/api/auth/me") return respond({
-      user: { id: "admin", login: "admin", role: "administrator" },
-      csrf_token: "scc-csrf", expires_at: expires,
+    if (url.pathname === "/api/auth/me") return route.fulfill({
+      headers: desktop ? { "X-SCC-Local-Center": "1", "X-SCC-Desktop": "1" } : {},
+      json: {
+        user: { id: "admin", login: "admin", role: observer ? "operator" : "administrator" },
+        csrf_token: "scc-csrf", expires_at: expires,
+      },
     });
     if (url.pathname === "/api/nodes") return list([{
       id: "vps", display_name: "Тестовый VPS", enabled: true, syncthing_device_id: "server",
@@ -92,7 +97,7 @@ async function backend(page: Page) {
     if (url.pathname === "/api/nodes/vps/folders") return list([folder]);
     if (url.pathname === "/api/demo-files/target") return respond({}, 404);
     if (url.pathname === "/api/agents") return list([
-      source,
+      source, ...state.peers,
       { ...source, agent_id: "other-folder", display_name: "Чужая папка",
         folders: [{ folder_id: "other", allow_files: true, allow_pause: false }] },
     ]);
@@ -217,3 +222,73 @@ for (const width of [390, 1280]) {
     await expect(page.getByText("SHA-256 совпал ранее · историческая сверка")).toBeVisible();
   });
 }
+
+test("В приложении достаточно выбрать компьютер без адреса службы", async ({ page }) => {
+  const { state } = await backend(page, true);
+  state.storage = { ...state.storage, mode: "server_copy", server_copy_configured: false, must_detach_server_copy: false };
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto(`/#/folders/${folder.id}`);
+  await page.getByRole("button", { name: "Настроить хранение" }).click();
+  await page.getByRole("checkbox", { name: /Локальный Mac/ }).check();
+  await expect(page.getByText("Участники сверки пока не выбраны.")).toBeVisible();
+  await expect(page.locator(".storage-panel")).not.toContainText("VPS");
+  await expect(page.getByRole("textbox", { name: /Адрес службы/ })).toHaveCount(0);
+  await expect(page.getByText(/адреса браузера|проверьте доступ из браузера/i)).toHaveCount(0);
+  await expect(page.getByText(/Источник для сверки · Локальный Mac/)).toBeVisible();
+  await page.getByRole("checkbox", { name: /Подтверждаю место/ }).check();
+  await page.getByRole("button", { name: "Сохранить настройки хранения" }).click();
+  await expect(page.getByRole("button", { name: "Сохранить настройки хранения" })).toHaveCount(0);
+  expect(state.changes).toEqual([{
+    mode: "device_only", expected_revision: 0, confirm: true, source_agent_id: "agent-a",
+    members: [{ agent_id: "agent-a", browser_origin: null }],
+  }]);
+  await page.getByRole("link", { name: /Имя и значок/ }).click();
+  await expect(page.getByText(/Настройки действуют в этом браузере/)).toHaveCount(0);
+  await expect(page.getByText(/Оформление меняется только в этой панели/)).toBeVisible();
+});
+
+test("Настроенную веб-передачу приложение не перезаписывает", async ({ page }) => {
+  const { state } = await backend(page, true);
+  state.storage = { ...state.storage, mode: "device_only", source_agent_id: "agent-a",
+    members: [{ agent_id: "agent-a", browser_origin: origin }] };
+  await page.goto(`/#/folders/${folder.id}`);
+  await expect(page.getByText(/уже настроена передача через веб-панель/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Настроить хранение" })).toHaveCount(0);
+  expect(state.changes).toEqual([]);
+});
+
+test("В приложении устаревшие сведения о службе не дают подтвердить обмен", async ({ page }) => {
+  const { state } = await backend(page, true);
+  state.source.observation_fresh = false;
+  await page.goto(`/#/folders/${folder.id}`);
+  await page.getByRole("button", { name: "Настроить хранение" }).click();
+  await page.getByLabel("Режим хранения").selectOption("device_only");
+  await page.getByRole("checkbox", { name: /Локальный Mac/ }).check();
+  await expect(page.getByRole("checkbox", { name: /Подтверждаю место/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Сохранить настройки хранения" })).toBeDisabled();
+  expect(state.changes).toEqual([]);
+});
+
+test("Наблюдатель с прямой ссылкой не меняет хранение", async ({ page }) => {
+  const { state } = await backend(page, true, true);
+  await page.goto(`/#/folders/${folder.id}`);
+  await expect(page.getByRole("button", { name: "Выйти", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Настроить хранение" })).toHaveCount(0);
+  expect(state.changes).toEqual([]);
+});
+
+test("Доступный участник не подменяет источник с устаревшей сверкой", async ({ page }) => {
+  const { state } = await backend(page, true);
+  state.peers.push({ ...state.source, agent_id: "agent-b", device_id: "device-b", display_name: "Другой ПК" });
+  state.source.observation_fresh = false;
+  state.storage = { ...state.storage, mode: "device_only", source_agent_id: "agent-a",
+    server_copy_configured: false, must_detach_server_copy: false,
+    members: ["agent-a", "agent-b"].map(agent_id => ({ agent_id, browser_origin: null })) };
+  await page.goto(`/#/folders/${folder.id}`);
+  await page.getByRole("button", { name: "Настроить хранение" }).click();
+  await expect(page.getByRole("checkbox", { name: /Другой ПК/ })).toBeChecked();
+  await expect(page.getByText(/Ждём свежих сведений от выбранного источника/)).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /Подтверждаю место/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Сохранить настройки хранения" })).toBeDisabled();
+  expect(state.changes).toEqual([]);
+});

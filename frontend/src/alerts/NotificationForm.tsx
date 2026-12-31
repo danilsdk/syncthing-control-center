@@ -209,7 +209,7 @@ function SettingsFields({
             disabled={busy || !enabled}
             onChange={(event) => setLocal(event.target.checked)}
           />
-          Показывать на этом компьютере при закрытой вкладке
+          Показывать на этом компьютере, даже если окно SCC закрыто
         </label>
       )}
       <p>
