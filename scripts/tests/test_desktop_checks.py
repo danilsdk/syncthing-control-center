@@ -215,6 +215,26 @@ class NativeTests(unittest.TestCase):
             native.image_on_runner(host, Path("kit"), "c" * 64)
         run.assert_not_called()
 
+    def test_image_requires_installed_launch_before_tampering(self):
+        host = ROOT / ".scc-mac"
+        stages = list(native.IMAGE)
+        first = stages.index("PASS macOS installed app and desktop descriptor")
+        self.assertEqual(stages[first + 1], "PASS macOS reopened same window and service")
+        self.assertEqual(stages[first + 2], "PASS macOS first-run state, shutdown and unchanged app")
+        checksums = ["Signed core manifest SHA-256: " + "c" * 64, "DMG SHA-256: " + "d" * 64]
+        with patch.object(native.os, "environ", {"RUNNER_ENVIRONMENT": "github-hosted"}), \
+                patch.object(native, "run") as run:
+            for i in range(first, first + 3):
+                for events in [stages[:i] + stages[i + 1:], stages[:i + 1] + stages[i:],
+                               stages[:i] + [stages[i + 1], stages[i]] + stages[i + 2:]]:
+                    run.return_value = "\n".join([*events, *checksums])
+                    with self.assertRaises(native.CheckFailed):
+                        native.image_on_runner(host, Path("kit"), "c" * 64)
+        self.assertEqual(native.diagnostic("/private/LaunchProbe.swift:25:17: error: private data"),
+                         "LaunchProbe.swift:25:17")
+        self.assertEqual(native.diagnostic("/hidden/TransferSave.swift:72:13: error: private data"),
+                         "TransferSave.swift:72:13")
+
     def test_native_jobs_are_additive_and_read_only(self):
         workflow = (ROOT / ".github/workflows/harness.yml").read_text("utf-8")
         section = workflow.split("\n  desktop-native:\n")[1].split("\n  validate:\n")[0]

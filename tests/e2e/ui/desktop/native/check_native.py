@@ -209,6 +209,9 @@ IMAGE = (
     "AD HOC TEST ONLY",
     "PASS macOS test image built and verified",
     "PASS macOS copied bundle after eject",
+    "PASS macOS installed app and desktop descriptor",
+    "PASS macOS reopened same window and service",
+    "PASS macOS first-run state, shutdown and unchanged app",
     "PASS macOS changed UI rejected by signature and manifest",
 )
 
@@ -232,7 +235,8 @@ def image_on_runner(host, kit, digest):
         ROOT / ".scc-finder/deploy/macos",
         timeout=850,
     ).splitlines()
-    require_order(output, IMAGE)
+    if tuple(line for line in output if line in IMAGE) != IMAGE:
+        raise CheckFailed("Missing, repeated or out-of-order DMG stage")
     for prefix in ("Signed core manifest SHA-256: ", "DMG SHA-256: "):
         matches = [line for line in output if line.startswith(prefix)]
         if len(matches) != 1 or not re.fullmatch(r"[a-f0-9]{64}", matches[0][len(prefix) :]):
@@ -240,7 +244,7 @@ def image_on_runner(host, kit, digest):
         report(matches[0])
     for event in IMAGE:
         report(event)
-    report("NOT TESTED in this job: Developer ID, notarization, Gatekeeper and Finder launch")
+    report("NOT TESTED: Developer ID, notarization, Gatekeeper, clicks in Finder or Dock")
 
 
 def preview_on_runner(kit):
@@ -270,7 +274,8 @@ def diagnostic(output):
     for line in output.splitlines():
         if match := re.search(
             r"[/\\](Main|Channel|Lab|DesktopSystem|RequestNotice|LoginSetting|"
-            r"SystemAccess|SystemLab|DiagnosticSave)\.swift:([0-9]{1,5}):([0-9]{1,4}): error:",
+            r"SystemAccess|SystemLab|DiagnosticSave|"
+            r"LaunchProbe|TransferSave)\.swift:([0-9]{1,5}):([0-9]{1,4}): error:",
             line,
         ):
             locations.append(f"{match[1]}.swift:{match[2]}:{match[3]}")
@@ -479,6 +484,7 @@ def attach_system_menu(host):
     for path in (
         "deploy/macos/window/DesktopSystem.swift",
         "deploy/macos/window/DiagnosticSave.swift",
+        "deploy/macos/window/TransferSave.swift",
         "deploy/macos/window/LoginSetting.swift",
         "deploy/macos/window/SystemAccess.swift",
         "deploy/macos/window/RequestNotice.swift",
@@ -527,6 +533,8 @@ def exercise(engine, work, host, source, kit):
         report("PASS WKWebView: native menu owner access and observer refusal")
         if (host / "deploy/macos/window/DiagnosticSave.swift").is_file():
             report("PASS WKWebView: save dialog cancelled, TXT bytes and conflicts checked")
+        if (host / "deploy/macos/window/TransferSave.swift").is_file():
+            report("PASS macOS file test: synthetic transfer bytes, conflicts and changed folders")
     report(f"PASS {engine}: device, recovery, center, owner, panel, reactivation and login")
     if engine == "WebView2":
         report("PASS WebView2: theme, renderer restart, port change and observer denial")

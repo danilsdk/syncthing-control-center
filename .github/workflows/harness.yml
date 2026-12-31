@@ -160,7 +160,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: b4787373b8220654c9a7c766da5f4a4935832386
+          ref: 94445533d14503e14066554efcb321e4a674d080
           path: .scc-menu
       - name: Finder packaging helpers from PR 157
         id: finder
@@ -177,7 +177,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: 3fa99eed3fee7d4fd9809cc0f1ad92f4876defd9
+          ref: d5e50378ac51271ab4f305c431f3f891a061a1b3
           path: .scc-distribution
           sparse-checkout: |
             deploy/macos/distribution
@@ -206,7 +206,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: 36726a036dc913657a50a2baf5f7f946027cbda0
+          ref: dbbf0ddb2ed7208d3a2523559f7420e4731a7175
           path: .scc-setup
       - name: Identify available native sources
         id: sources
