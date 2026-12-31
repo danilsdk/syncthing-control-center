@@ -186,7 +186,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: 64a4f4e94657b4c85412d8666964d95d44e6d5fb
+          ref: 36726a036dc913657a50a2baf5f7f946027cbda0
           path: .scc-setup
       - name: Identify available native sources
         id: sources
