@@ -1,0 +1,165 @@
+"""Cross-platform checks for the image policy. No Apple tools or credentials."""
+
+import hashlib
+import importlib.util
+import json
+import plistlib
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+SPEC = importlib.util.spec_from_file_location("check_image", HERE / "check_image.py")
+check = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(check)
+image = check.image
+DEVELOPER = "Developer ID Application: Example (AB12345678)"
+
+
+def manifest():
+    return {
+        "platform": "Darwin",
+        "arch": "arm64",
+        "compatibility": image.COMPATIBILITY,
+        "updates": {"publisher": "a" * 64, "sequence": 3},
+    }
+
+
+@pytest.mark.parametrize("build", [True, -3, 0, "3", 10000])
+def test_bad_version(build):
+    with pytest.raises(ValueError):
+        image.settings(manifest(), build, "-", None)
+
+
+@pytest.mark.parametrize(
+    "identity,profile",
+    [("-", "keychain"), (DEVELOPER, None), ("Mac Developer", "lab"), (DEVELOPER, "--help")],
+)
+def test_invalid_signing_mode(identity, profile, monkeypatch):
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    with pytest.raises(ValueError):
+        image.settings(manifest(), 3, identity, profile)
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("platform", "Windows"),
+        ("arch", "x86_64"),
+        ("compatibility", {"host": 2}),
+        ("updates", {"publisher": "a" * 64, "sequence": 2}),
+        ("updates", {"publisher": "untrusted", "sequence": 3}),
+    ],
+)
+def test_wrong_release_input(key, value, monkeypatch):
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    with pytest.raises(ValueError):
+        image.settings({**manifest(), key: value}, 3, DEVELOPER, "lab")
+
+
+def test_no_release_in_ci_or_from_legacy_kit(monkeypatch):
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    candidate = manifest()
+    assert image.settings(candidate, 3, DEVELOPER, "lab")
+    monkeypatch.setenv("CI", "true")
+    with pytest.raises(ValueError):
+        image.settings(candidate, 3, DEVELOPER, "lab")
+    monkeypatch.delenv("CI")
+    del candidate["compatibility"]
+    assert not image.settings(candidate, 1, "-", None)
+    with pytest.raises(ValueError):
+        image.settings(candidate, 3, DEVELOPER, "lab")
+
+
+def test_no_mount_outside_disposable_apple_runner(monkeypatch, tmp_path):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    with pytest.raises(ValueError, match="disposable"):
+        check.check(tmp_path, "0" * 64, tmp_path, tmp_path)
+
+
+def bundle(tmp_path):
+    app = tmp_path / "SCC.app"
+    (app / "Contents").mkdir(parents=True)
+    (app / "Contents/Info.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "CFBundleIdentifier": image.IDENTIFIER,
+                "CFBundleExecutable": "SCC",
+                "CFBundlePackageType": "APPL",
+                "CFBundleVersion": "3",
+                "LSMinimumSystemVersion": "13.0",
+            }
+        )
+    )
+    return app
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("CFBundleIdentifier", "lab"),
+        ("LSUIElement", True),
+        ("CFBundleVersion", "1"),
+        ("CFBundleExecutable", "Launcher"),
+    ],
+)
+def test_not_the_expected_foreground_window(tmp_path, key, value):
+    app = bundle(tmp_path)
+    p = app / "Contents/Info.plist"
+    p.write_bytes(plistlib.dumps({**plistlib.loads(p.read_bytes()), key: value}))
+    with pytest.raises(ValueError):
+        image.verify_window(app, 3)
+
+
+@pytest.mark.parametrize("corrupt", [True, False])
+def test_signing_refreshes_only_code_before_outer_signature(tmp_path, corrupt):
+    app = bundle(tmp_path)
+    root = app / "Contents/Resources/Portable"
+    root.mkdir(parents=True)
+    binary, panel, index = root / "SCC", root / "panel", root / "manifest.json"
+    binary.write_bytes(b"native")
+    panel.write_bytes(b"original")
+    signed = []
+
+    def digest(p):
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+
+    def hashes(path):
+        return {p.name: digest(p) for p in path.iterdir() if p != index}
+
+    def sign(path, identity, *, executable):
+        assert identity == "-" and executable
+        if path == binary:
+            binary.write_bytes(b"signed")
+            if corrupt:
+                panel.write_bytes(b"changed")
+        else:
+            assert path == app
+            assert json.loads(index.read_bytes())["files"] == hashes(root)
+        signed.append(path)
+
+    original = {**manifest(), "files": hashes(root)}
+    index.write_text(json.dumps(original))
+    tools = SimpleNamespace(
+        PORTABLE=root.relative_to(app),
+        NATIVE=("SCC",),
+        digest=digest,
+        hashes=hashes,
+        sign=sign,
+        run=lambda *args: None,
+        verify_app=lambda path: None,
+        native_files=lambda directory: [binary],
+        verify_payload=lambda path: json.loads(index.read_bytes()),
+    )
+    if corrupt:
+        with pytest.raises(ValueError, match="Unexpected change"):
+            image.seal(tools, app, original, 3, "-")
+        assert signed == [binary]
+    else:
+        image.seal(tools, app, original, 3, "-")
+        assert signed == [binary, app]
+        assert original["files"]["SCC"] != digest(binary)
