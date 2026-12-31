@@ -280,7 +280,7 @@ def diagnostic(output):
         ):
             locations.append(f"{match[1]}.swift:{match[2]}:{match[3]}")
         elif match := re.search(
-            r"[/\\](check_runtime|check_restart|check_window|check_pairing|build|"
+            r"[/\\](check_runtime|check_restart|check_input|check_window|check_pairing|build|"
             r'check_image|image|package)\.py", '
             r"line ([0-9]{1,5})\b",
             line,
@@ -292,6 +292,13 @@ def diagnostic(output):
             line,
         ):
             locations.append(match[1])
+        elif match := re.fullmatch(
+            r"check_native.CheckFailed: WebView2 input stopped after "
+            r"(startup|choose|narrow|zoom|restore|initial-focus|tab|reverse|refocus|"
+            r"denied|host-denied|enter)",
+            line,
+        ):
+            locations.append(f"input after {match[1]}")
         elif line in IMAGE:
             locations.append(f"image step {IMAGE.index(line) + 1} passed")
         elif line in SETUP:
@@ -453,6 +460,25 @@ def graphical(engine):
     return True
 
 
+INPUT_PASS = "PASS WebView2 input, Tab and Shift+Tab, Enter, zoom, resize and notification denial"
+
+
+def check_input(kit, sdk):
+    output = run(
+        "WebView2 keyboard and permission",
+        sys.executable,
+        "-I",
+        "-B",
+        Path(__file__).with_name("check_input.py"),
+        kit,
+        *(["--sdk", sdk] if sdk else []),
+        timeout=300,
+    )
+    if output.splitlines().count(INPUT_PASS) != 1:
+        raise CheckFailed("Missing or repeated WebView2 input result")
+    report(INPUT_PASS)
+
+
 def compile_host(engine, work, source, sdk):
     if engine == "WebView2":
         build = source / "deploy/windows/build-app.ps1"
@@ -592,7 +618,7 @@ def main():
         report("INTEGRATION BUILD using separate source revisions, not a standalone release")
     report("NOT TESTED automatically: physical keyboard, OS permissions, sleep and OS login")
     if engine == "WebView2":
-        report("NOT TESTED in this job: Windows file dialogs, OS scaling and keyboard navigation")
+        report("NOT TESTED in this job: Windows file dialogs, OS scaling and physical keyboard")
     with native_workspace(engine) as work:
         if args.menu_on_runner:
             if engine != "WKWebView":
@@ -609,6 +635,11 @@ def main():
             # Keep the distribution input separate from runtime-created bytecode.
             pristine = shutil.copytree(kit, work / "image-input", symlinks=True)
         passed = exercise(engine, work, host, source, kit)
+        if engine == "WebView2" and passed:
+            if host == ROOT:
+                check_input(kit, args.sdk)
+            else:
+                report("NOT TESTED: keyboard and permissions on an alternate WebView2 host")
         if args.image_on_runner:
             if not passed:
                 raise CheckFailed("Image tests require a working native Mac window")

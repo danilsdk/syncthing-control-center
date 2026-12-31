@@ -235,6 +235,21 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(native.diagnostic("/hidden/TransferSave.swift:72:13: error: private data"),
                          "TransferSave.swift:72:13")
 
+    def test_keyboard_probe_requires_one_explicit_pass(self):
+        with patch.object(native, "run") as run, patch.object(native, "report") as log:
+            for output in ["", native.INPUT_PASS + " private", (native.INPUT_PASS + "\n") * 2]:
+                run.return_value = output
+                with self.assertRaises(native.CheckFailed):
+                    native.check_input(Path("kit"), None)
+            log.assert_not_called()
+            run.return_value = "sensitive path\n" + native.INPUT_PASS
+            native.check_input(Path("kit"), Path("sdk"))
+            self.assertEqual(run.call_args.args[-2:], ("--sdk", Path("sdk")))
+            log.assert_called_once_with(native.INPUT_PASS)
+        prefix = "check_native.CheckFailed: WebView2 input stopped after "
+        self.assertEqual(native.diagnostic(prefix + "denied"), "input after denied")
+        self.assertEqual(native.diagnostic(prefix + "denied private"), "")
+
     def test_native_jobs_are_additive_and_read_only(self):
         workflow = (ROOT / ".github/workflows/harness.yml").read_text("utf-8")
         section = workflow.split("\n  desktop-native:\n")[1].split("\n  validate:\n")[0]
