@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Проверки настольного SCC</title>
+  <style>
+    * { box-sizing: border-box }
+    :root {
+      color-scheme: light;
+      font: 16px/1.5 system-ui, sans-serif;
+      color: #172f42;
+      background: #f3f6f9;
+      --line: #d6e0e7;
+      --muted: #50667a;
+      --link: #075d80;
+    }
+    body,h1,h2,p,dl,dd { margin: 0 }
+    main,header div { width: min(100% - 48px, 1060px); margin: auto }
+    header { background: #102e43; color: white }
+    header div { display: flex; align-items: center; gap: 12px; min-height: 66px; font-size: 15px }
+    header svg { width: 35px; height: 35px; flex: none }
+    header span { margin-left: auto; font-size: 13px; color: #afe0df }
+    main { padding: 32px 0 }
+    h1 { font-size: clamp(24px, 4vw, 35px); letter-spacing: -.035em; line-height: 1.18 }
+    h2 { font-size: 21px; letter-spacing: -.015em }
+    .note, footer, #hint, dt { color: var(--muted) }
+    .note { margin: 8px 0 22px; max-width: 77ch }
+    #verdict { border-left: 4px solid #d59b27; background: #fff3d4; color: #674307; padding: 13px 17px; margin-bottom: 24px }
+    .box { background: white; border: 1px solid var(--line); border-radius: 14px; padding: 22px; margin: 16px 0 }
+    .filters { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 16px }
+    label { min-width: 0; font-size: 13px; color: var(--muted); font-weight: 600 }
+    select { display: block; font: 500 15px system-ui, sans-serif; color: #172f42; border: 1px solid #aebfcc; border-radius: 7px; background: white; padding: 9px; margin-top: 6px; width: 100%; min-height: 44px }
+    :focus-visible { outline: 3px solid #0a7196; outline-offset: 3px }
+    .bar, footer { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap }
+    #hint { font-size: 14px; margin-top: 5px }
+    .summary { color: #274c66; font-size: 14px; margin-top: 17px }
+    .totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 17px 0 }
+    .totals span { display: flex; flex-direction: column; border-radius: 8px; padding: 11px 16px; font-size: 14px }
+    .totals strong { font-size: 25px; line-height: 1.2; font-variant-numeric: tabular-nums }
+    .pass { color: #075747; background: #dff4e9 }
+    .partial { color: #794609; background: #ffefd5 }
+    .fail { color: #972e39; background: #fce8e7 }
+    .untested { color: #40596e; background: #ecf1f5 }
+    a { color: var(--link); text-underline-offset: 3px }
+    .bar a { font-size: 14px }
+    summary { cursor: pointer; color: var(--link); font-size: 14px; width: fit-content }
+    dl { display: grid; grid-template-columns: minmax(100px, 140px) minmax(0,1fr); gap: 6px; padding-top: 12px; font-size: 14px }
+    dd { overflow-wrap: anywhere }
+    code { font-size: 13px }
+    table { text-align: left; width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 15px }
+    th,td { padding: 12px 0; border-top: 1px solid var(--line) }
+    th { font-size: 13px; color: var(--muted); font-weight: 600 }
+    td:last-child, th:last-child { text-align: right; padding-left: 12px }
+    td span { display: inline-block; font-size: 13px; font-weight: 600; white-space: nowrap; border-radius: 6px; padding: 4px 10px }
+    #shown, footer { font-size: 13px; padding-top: 10px }
+    #shown { color: var(--muted) }
+    footer nav { display: flex; flex-wrap: wrap; gap: 16px }
+    @media (max-width: 740px) {
+      main,header div { width: calc(100% - 28px) }
+      header span { display: none }
+      .filters { grid-template-columns: 1fr 1fr; gap: 10px }
+      .filters label:nth-child(2) { grid-column: 1/-1; grid-row: 2 }
+      .totals { grid-template-columns: 1fr 1fr }
+      .box { padding: 15px }
+      .totals span { padding: 10px 12px }
+      .bar label { width: 100% }
+      dl { grid-template-columns: 1fr }
+      td { font-size: 14px }
+      td span { font-size: 12px; padding: 3px 6px }
+    }
+    @media print { body { background: white } .box { border: 0; padding: 0 } tr { break-inside: avoid } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <svg viewBox="0 0 40 40" fill="none" stroke="#77dfcd" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M5 22a15 15 0 0 1 27-11l2 4m0-9v9h-9M35 18A15 15 0 0 1 8 29l-2-4m0 9v-9h9"/>
+        <circle cx="20" cy="20" r="3" fill="white" stroke="none"/>
+      </svg>
+      <b>Syncthing Control Center</b>
+      <span>Отчёт об испытаниях</span>
+    </div>
+  </header>
+  <main>
+    <h1>Проверки настольного SCC</h1>
+    <p class="note">Выберите один комплект и роль компьютера. У каждого прогона свои результаты. Проверки разных сборок не складываются.</p>
+    <noscript>Для выбора прогона в этом отчёте требуется JavaScript.</noscript>
+    <div id="verdict"></div>
+    <div class="filters">
+      <label>Платформа<select id="platform"></select></label>
+      <label>Прогон<select id="run"></select></label>
+      <label>Роль<select id="role"></select></label>
+    </div>
+    <section class="box" aria-label="Сведения о прогоне">
+      <div class="bar"><h2 id="system"></h2><a id="source" target="_blank" rel="noopener noreferrer">Открыть подтверждение в GitHub ↗</a></div>
+      <p id="hint"></p>
+      <div class="totals" id="totals" aria-live="polite"></div>
+      <details>
+        <summary>Файл, коммит и SHA-256</summary>
+        <dl id="facts"></dl>
+      </details>
+    </section>
+    <section class="box" aria-label="Проверки выбранной роли">
+      <div class="bar">
+        <h2>Сценарии</h2>
+        <label>Показывать<select id="status"></select></label>
+      </div>
+      <div id="shown" role="status"></div>
+      <table>
+        <thead><tr><th scope="col">Что проверяли</th><th scope="col">Результат</th></tr></thead>
+        <tbody id="cases"></tbody>
+      </table>
+      <p class="summary">«Частично» означает, что подтверждены только отдельные этапы. «Не проверено» означает, что для этой роли в данном прогоне результата нет.</p>
+    </section>
+    <footer>
+      <span>Отчёт работает без сети. Ссылки на GitHub открываются по нажатию.</span>
+      <nav><a href="https://github.com/danilsdk/syncthing-control-center/issues/75">План развития</a>
+        <a href="https://github.com/danilsdk/syncthing-control-center/issues/179">Приёмка</a>
+        <a href="https://github.com/danilsdk/syncthing-control-center/issues/87">Два компьютера</a></nav>
+    </footer>
+  </main>
+  <script type="application/json" id="evidence">__EVIDENCE__</script>
+  <script>
+    "use strict";
+    const byId = id => document.getElementById(id);
+    const data = JSON.parse(byId("evidence").textContent);
+    const platform = byId("platform"), run = byId("run"), role = byId("role"), statusBox = byId("status");
+    const phases = {
+      "core-manifest": "Испытания ядра и окна",
+      "portable": "Комплект ZIP",
+      "installer-image": "Образ установщика",
+      "installed-vm": "Установка на виртуальной машине",
+      "installed-client": "Установка на клиентской ОС"
+    };
+    const hints = {
+      "core-manifest": "Хеш относится к описи входного ядра. Установка в систему проверяется отдельно.",
+      "portable": "Проверка переносимого комплекта без регистрации в системе.",
+      "installer-image": "Проверка образа до установки в систему и выбора роли.",
+      "installed-vm": "Результат относится к тестовой машине. Для приёмки нужна проверка на клиентской ОС.",
+      "installed-client": "Эта запись охватывает одну клиентскую систему."
+    };
+    const names = {pass:"Прошло", partial:"Частично", fail:"Сбой", untested:"Не проверено"};
+    const titles = {
+      "windows-setup": "Установщик EXE", "windows-zip": "Архив ZIP", "windows-webview2": "Окно WebView2",
+      "windows-vm-window": "Окно на Windows Server", "windows-vm-after-session-fix": "Повторный вход на сервере",
+      "windows-vm": "Окно и роли на сервере", "windows-vm-setup": "Установка и откат MSI",
+      "windows-vm-input": "Клавиатура на сервере", "windows-input": "Клавиатура и разрешения",
+      "windows-zip-sources": "Выбор внешнего Syncthing", "windows-resources": "Память и время запуска",
+      "windows-revocation": "Отзыв доступа", "macos-window-menu": "Окно и меню",
+      "macos-save-dialog": "Сохранение отчёта", "macos-menu": "Права системного меню",
+      "macos-dmg": "Проверка образа DMG", "macos-dmg-launch": "Запуск копии из DMG",
+      "macos-input": "Ввод и диалоги WKWebView"
+    };
+    function title(r) {
+      const match = r.id.match(/^(.*)-(0)(\d)(\d)$/);
+      const key = match ? match[1] : r.id.replace(/-dec31$/, "");
+      const suffix = match ? match.slice(2).join(".") : r.commit.slice(0,7);
+      return (titles[key] || phases[r.kind]) + " · " + suffix;
+    }
+    function element(tag, value) {
+      const node = document.createElement(tag);
+      node.textContent = value;
+      return node;
+    }
+    function setRun() {
+      const r = data.runs.find(item => item.id === run.value);
+      byId("system").textContent = r.os + " · " + phases[r.kind];
+      byId("source").href = r.source;
+      byId("hint").textContent = hints[r.kind];
+      const facts = byId("facts");
+      facts.replaceChildren();
+      for (const [label, value] of [["Прогон",r.id],["Платформа",r.target],["Файл",r.artifact],["Коммит",r.commit],["SHA-256",r.sha256]]) {
+        facts.append(element("dt",label),element("dd",value));
+      }
+      const entries = data.cases[role.value].map(([key,label]) => [label,r.results[role.value][key] || "untested"]);
+      const totals = byId("totals");
+      totals.replaceChildren();
+      for (const [status,label] of Object.entries(names)) {
+        const cell = element("span",label);
+        cell.className = status;
+        cell.prepend(element("strong",entries.filter(e => e[1] === status).length));
+        totals.append(cell);
+      }
+      const visible = entries.filter(([,status]) => statusBox.value === "all" ||
+        (statusBox.value === "known" ? status !== "untested" : status === statusBox.value));
+      byId("shown").textContent = visible.length ? "Показано " + visible.length + " из " + entries.length : "Для выбранного фильтра нет результатов. Выберите все сценарии.";
+      const body = byId("cases");
+      body.replaceChildren();
+      for (const [label,status] of visible) {
+        const tr = document.createElement("tr"), td = document.createElement("td");
+        const badge = element("span",names[status]);
+        badge.className = status;
+        td.append(badge);
+        tr.append(element("td",label),td);
+        body.append(tr);
+      }
+    }
+    function setPlatform() {
+      run.replaceChildren();
+      for (const item of data.runs.filter(r => r.target === platform.value)) {
+        run.add(new Option(title(item),item.id));
+      }
+      setRun();
+    }
+    byId("verdict").textContent = (data.covered
+      ? "В отчёте есть два полных прогона одной ревизии. Для решения о выпуске нужна отдельная приёмка."
+      : "Установка одной версии на обеих клиентских системах пока не подтверждена.")
+      + " Испытания на двух физических компьютерах учитываются отдельно.";
+    for (const [key,label] of [["windows-x64","Windows x64"],["macos-arm64","Apple Silicon"]]) {
+      if (data.runs.some(r => r.target === key)) platform.add(new Option(label,key));
+    }
+    role.add(new Option("Центр","center"));
+    role.add(new Option("Устройство","device"));
+    for (const [key,label] of Object.entries({known:"Есть результат",all:"Все сценарии",...names})) {
+      statusBox.add(new Option(label,key));
+    }
+    platform.onchange = setPlatform;
+    run.onchange = role.onchange = statusBox.onchange = setRun;
+    setPlatform();
+  </script>
+</body>
+</html>

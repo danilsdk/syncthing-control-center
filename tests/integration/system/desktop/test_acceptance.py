@@ -108,3 +108,37 @@ def test_check_artifact_binds_both_name_and_bytes(tmp_path):
     p.write_bytes(b"changed")
     with pytest.raises(ValueError):
         checks.check_artifact(p, [item])
+
+
+def report_data(path):
+    html = path.read_text(encoding="utf-8")
+    assert html.count('id="evidence">') == 1
+    return json.loads(html.split('id="evidence">', 1)[1].split("</script>", 1)[0])
+
+
+def test_html_has_both_roles_and_all_stages_without_combining_results(tmp_path):
+    runs = checks.read_report(checks.DEFAULT)
+    target = tmp_path / "report.html"
+    checks.write_html(target, runs)
+    data = report_data(target)
+    assert data["runs"] == list(reversed(runs))
+    assert data["covered"] == checks.covered(runs)
+    for role, labels in data["cases"].items():
+        assert dict(labels) == {case: checks.CASES[case] for case in checks.cases(role)}
+
+
+def test_html_preserves_existing_file(tmp_path):
+    target = tmp_path / "report.html"
+    target.write_bytes(b"existing")
+    with pytest.raises(FileExistsError):
+        checks.write_html(target, [run()])
+    assert target.read_bytes() == b"existing"
+
+
+def test_html_treats_metadata_as_text(tmp_path):
+    target = tmp_path / "report.html"
+    sample = run()
+    sample["artifact"] = "</script><script>unexpected()</script>"
+    checks.write_html(target, [sample])
+    assert sample["artifact"] not in target.read_text(encoding="utf-8")
+    assert report_data(target)["runs"] == [sample]

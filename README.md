@@ -15,7 +15,7 @@
 
 | Платформа | Что можно проверить сейчас |
 | --- | --- |
-| Windows x64 | В предварительной версии 0.1.4 распакуйте ZIP целиком и откройте `SCC/SCC.exe`. Для этого варианта нужен установленный WebView2. Проверка [полного установщика](https://github.com/danilsdk/syncthing-control-center/pull/196) с WebView2 продолжается. |
+| Windows x64 | В предварительной версии 0.1.5 распакуйте ZIP целиком и откройте `SCC/SCC.exe`. Для этого варианта нужен установленный WebView2. Проверка [полного установщика](https://github.com/danilsdk/syncthing-control-center/pull/196) с WebView2 продолжается. |
 | macOS на Apple Silicon | [Окно приложения](https://github.com/danilsdk/syncthing-control-center/pull/187) и [системное меню](https://github.com/danilsdk/syncthing-control-center/pull/197) проверены на Apple Silicon. Из [тестового образа](https://github.com/danilsdk/syncthing-control-center/pull/202) запущена копия приложения. Подписанный [комплект для Finder](https://github.com/danilsdk/syncthing-control-center/issues/176) пока не опубликован. |
 
 В Preview для Windows выберите «Этот компьютер — центр», подготовьте
@@ -27,7 +27,7 @@ ZIP и EXE Windows Preview используют один тестовый про
 сборки ограничена одним компьютером.
 
 [Матрица испытаний](docs/design/a/desktop-acceptance.md) разделяет запуск
-окна, установку и приёмку выпуска. Ниже описаны прежний локальный комплект,
+окна, установку и приёмку выпуска. В [автономном отчёте](docs/design/a/desktop-acceptance.md#как-открыть-автономный-отчёт) можно выбрать систему, комплект и роль. Ниже описаны прежний локальный комплект,
 серверный режим и стенды разработчика.
 
 ## С чего начать

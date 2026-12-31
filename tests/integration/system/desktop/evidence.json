@@ -474,6 +474,80 @@
         },
         "device": {}
       }
+    },
+    {
+      "id": "windows-setup-015",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "installer-image",
+      "artifact": "SCC-Windows-x64.exe",
+      "sha256": "5d3a77e983f88c69ed96096c3676923320b3847b684ed929d356a33afee3882f",
+      "commit": "dbbf0ddb2ed7208d3a2523559f7420e4731a7175",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/416b338758a291ae590445b5e7ea1a4658dd8a89/docs/agent-log/a/A48.md",
+      "results": {
+        "center": {
+          "distribution": "fail"
+        },
+        "device": {
+          "distribution": "fail"
+        }
+      }
+    },
+    {
+      "id": "windows-zip-015",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "portable",
+      "artifact": "SCC-Windows-x64-Desktop-Preview-0.1.5.zip",
+      "sha256": "ded3eb626c4f65ff1502d3117154e92459c6532d0c05f39f0e74a032234e8b56",
+      "commit": "dbbf0ddb2ed7208d3a2523559f7420e4731a7175",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/416b338758a291ae590445b5e7ea1a4658dd8a89/docs/agent-log/a/A48.md",
+      "results": {
+        "center": {
+          "distribution": "fail"
+        },
+        "device": {
+          "distribution": "fail"
+        }
+      }
+    },
+    {
+      "id": "windows-webview2-015",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "ffd2fe6b23d32e59e0f41753cfd0b89d318f8d222b6753bff9cf0808644d931e",
+      "commit": "dbbf0ddb2ed7208d3a2523559f7420e4731a7175",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/c47522b109619fe3b08db531d88073428a990ce2/docs/agent-log/a/A49.md",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "transfer": "pass",
+          "resources": "partial",
+          "share": "partial",
+          "external": "pass",
+          "profiles": "pass",
+          "refusal": "partial",
+          "local-session": "partial",
+          "pair": "partial",
+          "copy": "pass"
+        },
+        "device": {
+          "first-run": "partial",
+          "pair": "partial",
+          "notifications": "partial",
+          "window": "partial",
+          "resources": "partial",
+          "share": "partial",
+          "copy": "pass"
+        }
+      }
     }
   ]
 }

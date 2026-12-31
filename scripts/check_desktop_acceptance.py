@@ -163,6 +163,21 @@ def matrix(runs):
             yield "| " + " | ".join(values) + " |"
 
 
+def write_html(target, runs):
+    """Emit a standalone report. Only fixed labels and validated evidence leave the index."""
+    template = DEFAULT.with_name("report.html").read_text(encoding="utf-8")
+    payload = {
+        "runs": list(reversed(runs)),
+        "cases": {role: [(case, CASES[case]) for case in cases(role)] for role in ROLES},
+        "covered": covered(runs),
+    }
+    # Keep JSON inert in the script data block even if the allowed fields change.
+    data = json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c")
+    require(template.count("__EVIDENCE__") == 1, "Invalid HTML template")
+    with target.open("x", encoding="utf-8", newline="\n") as out:
+        out.write(template.replace("__EVIDENCE__", data))
+
+
 def covered(runs):
     # Avoid combining partial reports or comparing different release revisions.
     complete = {target: set() for target in TARGETS}
@@ -187,6 +202,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", type=Path, default=DEFAULT)
     parser.add_argument("--markdown", action="store_true")
+    parser.add_argument("--html", type=Path, help="Create a new standalone HTML report")
     parser.add_argument("--artifact", type=Path, action="append", default=[])
     parser.add_argument("--require-installed", action="store_true")
     args = parser.parse_args()
@@ -194,6 +210,10 @@ def main():
         runs = read_report(args.evidence)
         for path in args.artifact:
             print("Сверены имя и SHA-256 для", ", ".join(check_artifact(path, runs)))
+        if args.html:
+            write_html(args.html, runs)
+    except FileExistsError:
+        parser.error("Choose a new report file")
     except (ValueError, OSError, TypeError) as error:
         parser.error(
             str(error) if isinstance(error, ValueError) else "Cannot read evidence or artifact"
