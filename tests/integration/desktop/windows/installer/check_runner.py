@@ -237,11 +237,12 @@ def launch():
     os.startfile(MENU)
     script = r"""
 $ErrorActionPreference = 'Stop'
+$title = 'Syncthing Control Center · Тестовый профиль на этом компьютере'
 for ($i=0; $i -lt 100; $i++) {
     Start-Sleep -Milliseconds 500
     $p = Get-Process -Name SCC -ErrorAction SilentlyContinue | Where-Object Path -eq $env:SCC_HOST
     if (!$p) {continue}
-    if ($p.MainWindowHandle -ne 0 -and $p.MainWindowTitle -eq 'Syncthing Control Center' -and
+    if ($p.MainWindowHandle -ne 0 -and $p.MainWindowTitle -ceq $title -and
         $p.Path -eq $env:SCC_HOST) {
         $children=Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id)"
         if ($children.Name -contains 'msedgewebview2.exe') {exit 0}
