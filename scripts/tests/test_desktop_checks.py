@@ -26,6 +26,36 @@ def stream(events):
 
 
 class NativeTests(unittest.TestCase):
+    def test_cleanup_retries_only_windows_permission_errors(self):
+        for engine, error, calls in (("WebView2", PermissionError(), 2),
+                                     ("WKWebView", PermissionError(), 1),
+                                     ("WebView2", OSError(), 1)):
+            with self.subTest(engine=engine), patch.object(native.tempfile, "TemporaryDirectory") as ctor, \
+                    patch.object(native.time, "sleep") as sleep:
+                stage = ctor.return_value
+                stage.name = str(ROOT)
+                stage.cleanup.side_effect = [error, None]
+                expected = contextlib.nullcontext() if calls == 2 else self.assertRaises(native.CheckFailed)
+                with expected, native.native_workspace(engine) as work:
+                    self.assertEqual(work, ROOT)
+                self.assertEqual(stage.cleanup.call_count, calls)
+                self.assertEqual(sleep.call_count, calls - 1)
+
+    def test_cleanup_retains_the_original_failure_without_paths(self):
+        with patch.object(native.tempfile, "TemporaryDirectory") as ctor, \
+                patch.object(native.time, "sleep"), patch.object(native, "report") as log:
+            stage = ctor.return_value
+            stage.name = str(ROOT)
+            stage.cleanup.side_effect = PermissionError("private path")
+            with self.assertRaisesRegex(native.CheckFailed, "missing event"):
+                with native.native_workspace("WebView2"):
+                    raise native.CheckFailed("missing event")
+            self.assertEqual(stage.cleanup.call_count, 21)
+            log.assert_called_once_with("Native workspace cleanup failed (PermissionError)")
+            with self.assertRaisesRegex(native.CheckFailed, "cleanup failed"):
+                with native.native_workspace("WebView2"):
+                    pass
+
     def test_partial_or_wrong_engine_is_not_evidence(self):
         for engine, expected in (("WebView2", native.WINDOWS), ("WKWebView", native.MAC)):
             with patch.object(native, "report"):

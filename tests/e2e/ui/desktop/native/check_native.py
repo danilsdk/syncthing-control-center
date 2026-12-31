@@ -11,7 +11,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[5]
@@ -495,6 +497,32 @@ def exercise(engine, work, host, source, kit):
     return True
 
 
+@contextmanager
+def native_workspace(engine):
+    """Retry transient Windows file locks without replacing a failed test's diagnosis."""
+    stage = tempfile.TemporaryDirectory(prefix="scc-native-")
+    try:
+        yield Path(stage.name).resolve()
+    finally:
+        # A browser child can retain a DLL after the test host exits. Only retry
+        # our own staging directory. Never rerun a test or terminate processes.
+        failed = sys.exc_info()[0] is not None
+        attempts = 21 if engine == "WebView2" else 1
+        for attempt in range(attempts):
+            try:
+                stage.cleanup()
+                break
+            except OSError as error:
+                if isinstance(error, PermissionError) and attempt + 1 < attempts:
+                    time.sleep(0.5)
+                    continue
+                message = f"Native workspace cleanup failed ({type(error).__name__})"
+                if not failed:
+                    raise CheckFailed(message) from None
+                report(message)
+                break
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", choices=ENGINES.values(), required=True)
@@ -514,8 +542,7 @@ def main():
     report("NOT TESTED automatically: physical keyboard, OS permissions, sleep and OS login")
     if engine == "WebView2":
         report("NOT TESTED in this job: Windows file dialogs, OS scaling and keyboard navigation")
-    with tempfile.TemporaryDirectory(prefix="scc-native-") as directory:
-        work = Path(directory).resolve()
+    with native_workspace(engine) as work:
         if args.menu_on_runner:
             if engine != "WKWebView":
                 raise CheckFailed("Menu extension requires WKWebView")
