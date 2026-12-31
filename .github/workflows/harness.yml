@@ -162,6 +162,26 @@ jobs:
           persist-credentials: false
           ref: b4787373b8220654c9a7c766da5f4a4935832386
           path: .scc-menu
+      - name: Finder packaging helpers from PR 157
+        id: finder
+        if: steps.menu.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: 5e42484e9efe68a77fca00ee2439f191fb2b7b36
+          path: .scc-finder
+          sparse-checkout: deploy/macos
+      - name: Test-only DMG builder from B33
+        id: distribution
+        if: steps.finder.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: 3fa99eed3fee7d4fd9809cc0f1ad92f4876defd9
+          path: .scc-distribution
+          sparse-checkout: |
+            deploy/macos/distribution
+            tests/e2e/ui/macos/distribution
       # Exercise the installer only on an ephemeral Windows image of the B35 PR.
       - name: Preview host from PR 191
         id: preview
@@ -228,11 +248,15 @@ jobs:
           HOST: ${{ steps.sources.outputs.host }}
           ENGINE: ${{ matrix.engine }}
           SETUP_JOB: ${{ steps.setup.outcome }}
+          IMAGE_JOB: ${{ steps.distribution.outcome }}
           MENU_JOB: ${{ steps.menu.outcome }}
         run: |
           flags=()
           if [[ "$MENU_JOB" == success ]]; then
             flags+=(--menu-on-runner)
+          fi
+          if [[ "$IMAGE_JOB" == success ]]; then
+            flags+=(--image-on-runner)
           fi
           if [[ "$SETUP_JOB" == success ]]; then
             flags+=(--preview-on-runner)

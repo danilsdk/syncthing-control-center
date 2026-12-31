@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -204,6 +205,44 @@ def build_preview_kit(work):
     return kit
 
 
+IMAGE = (
+    "AD HOC TEST ONLY",
+    "PASS macOS test image built and verified",
+    "PASS macOS copied bundle after eject",
+    "PASS macOS changed UI rejected by signature and manifest",
+)
+
+
+def image_on_runner(host, kit, digest):
+    if host != ROOT / ".scc-mac" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise CheckFailed("DMG checks require a fresh hosted Mac checkout")
+    output = run(
+        "macOS desktop image",
+        sys.executable,
+        "-I",
+        "-B",
+        ROOT / ".scc-distribution/tests/e2e/ui/macos/distribution/check_image.py",
+        "--kit",
+        kit,
+        "--manifest-sha256",
+        digest,
+        "--window-root",
+        host / "deploy/macos",
+        "--finder-root",
+        ROOT / ".scc-finder/deploy/macos",
+        timeout=850,
+    ).splitlines()
+    require_order(output, IMAGE)
+    for prefix in ("Signed core manifest SHA-256: ", "DMG SHA-256: "):
+        matches = [line for line in output if line.startswith(prefix)]
+        if len(matches) != 1 or not re.fullmatch(r"[a-f0-9]{64}", matches[0][len(prefix) :]):
+            raise CheckFailed("Missing or ambiguous DMG checksum")
+        report(matches[0])
+    for event in IMAGE:
+        report(event)
+    report("NOT TESTED in this job: Developer ID, notarization, Gatekeeper and Finder launch")
+
+
 def preview_on_runner(kit):
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise CheckFailed("Installer checks require a fresh hosted runner")
@@ -236,7 +275,8 @@ def diagnostic(output):
         ):
             locations.append(f"{match[1]}.swift:{match[2]}:{match[3]}")
         elif match := re.search(
-            r'[/\\](check_runtime|check_restart|check_window|check_pairing|build)\.py", '
+            r"[/\\](check_runtime|check_restart|check_window|check_pairing|build|"
+            r'check_image|image|package)\.py", '
             r"line ([0-9]{1,5})\b",
             line,
         ):
@@ -247,6 +287,8 @@ def diagnostic(output):
             line,
         ):
             locations.append(match[1])
+        elif line in IMAGE:
+            locations.append(f"image step {IMAGE.index(line) + 1} passed")
         elif line in SETUP:
             locations.append(f"setup step {SETUP.index(line) + 1} passed")
         elif match := re.fullmatch(
@@ -528,6 +570,7 @@ def main():
     parser.add_argument("--engine", choices=ENGINES.values(), required=True)
     parser.add_argument("--preview-on-runner", action="store_true")
     parser.add_argument("--menu-on-runner", action="store_true")
+    parser.add_argument("--image-on-runner", action="store_true")
     parser.add_argument("--kit", type=Path, help="Local full lab kit instead of a fresh CI build")
     parser.add_argument("--runtime", type=Path, default=ROOT)
     parser.add_argument("--host", type=Path, default=ROOT)
@@ -552,7 +595,16 @@ def main():
         with (kit / "manifest.json").open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         report(f"{engine} kit manifest SHA-256: {digest}")
+        if args.image_on_runner:
+            if not args.menu_on_runner or args.kit or source != ROOT:
+                raise CheckFailed("Require a fresh Mac kit and the integrated system menu")
+            # Keep the distribution input separate from runtime-created bytecode.
+            pristine = shutil.copytree(kit, work / "image-input", symlinks=True)
         passed = exercise(engine, work, host, source, kit)
+        if args.image_on_runner:
+            if not passed:
+                raise CheckFailed("Image tests require a working native Mac window")
+            image_on_runner(host, pristine, digest)
         if args.preview_on_runner:
             if engine != "WebView2" or not passed or args.kit or host != ROOT or source != ROOT:
                 raise CheckFailed("Require a fresh Windows build with a working window")

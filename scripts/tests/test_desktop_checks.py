@@ -197,6 +197,24 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(native.diagnostic(data),
                          "setup step 2 passed, MSI failure 1603 at line 211, installer error at line 83")
 
+    def test_image_requires_checksums_eject_and_tamper_evidence(self):
+        host = ROOT / ".scc-mac"
+        lines = [*native.IMAGE, "Signed core manifest SHA-256: " + "a" * 64, "DMG SHA-256: " + "b" * 64]
+        with patch.object(native.os, "environ", {"RUNNER_ENVIRONMENT": "github-hosted"}), \
+                patch.object(native, "report") as log, patch.object(native, "run") as run:
+            run.return_value = "\n".join([*lines, "private path"])
+            native.image_on_runner(host, Path("kit"), "c" * 64)
+            self.assertNotIn("private path", str(log.call_args_list))
+            for invalid in [lines[:-1], lines[1:], lines[:2] + lines[3:], lines + lines[-1:],
+                            [*lines[:-1], lines[-1] + " private path"]]:
+                run.return_value = "\n".join(invalid)
+                with self.assertRaises(native.CheckFailed):
+                    native.image_on_runner(host, Path("kit"), "c" * 64)
+        with patch.object(native.os, "environ", {"RUNNER_ENVIRONMENT": "self-hosted"}), \
+                patch.object(native, "run") as run, self.assertRaises(native.CheckFailed):
+            native.image_on_runner(host, Path("kit"), "c" * 64)
+        run.assert_not_called()
+
     def test_native_jobs_are_additive_and_read_only(self):
         workflow = (ROOT / ".github/workflows/harness.yml").read_text("utf-8")
         section = workflow.split("\n  desktop-native:\n")[1].split("\n  validate:\n")[0]
