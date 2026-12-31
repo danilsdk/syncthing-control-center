@@ -82,6 +82,9 @@ def sources(kit, app):
         "library/desktop/channel.py",
         "ui/index.html",
         "python/pythonw.exe",
+        "python/Lib/urllib/__init__.py",
+        "python/Lib/email/mime/__init__.py",
+        "python/Lib/pydoc_data/__init__.py",
         "postgres/bin/postgres.exe",
         "syncthing/syncthing.exe",
     }

@@ -68,7 +68,20 @@ def test_deterministic_inventory(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "error", ["duplicate", "changed", "outside", "wrong-system", "missing", "protocol", "lab"]
+    "error",
+    [
+        "duplicate",
+        "changed",
+        "outside",
+        "wrong-system",
+        "missing",
+        "protocol",
+        "lab",
+        "missing-urllib",
+        "missing-email/mime",
+        "missing-pydoc_data",
+        "complete",
+    ],
 )
 def test_verify_before_packaging(tmp_path, error, monkeypatch):
     core = tmp_path / "Core"
@@ -78,6 +91,9 @@ def test_verify_before_packaging(tmp_path, error, monkeypatch):
         "library/desktop/channel.py",
         "ui/index.html",
         "python/pythonw.exe",
+        "python/Lib/urllib/__init__.py",
+        "python/Lib/email/mime/__init__.py",
+        "python/Lib/pydoc_data/__init__.py",
         "postgres/bin/postgres.exe",
         "syncthing/syncthing.exe",
     )
@@ -85,7 +101,7 @@ def test_verify_before_packaging(tmp_path, error, monkeypatch):
     for name in required:
         path = core / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("demo")
+        path.write_bytes(b"" if name.endswith("/__init__.py") else b"demo")
         files[name] = builder.digest(path)
     metadata = {
         "platform": "Windows",
@@ -94,6 +110,9 @@ def test_verify_before_packaging(tmp_path, error, monkeypatch):
         "files": files,
         "versions": {},
     }
+    for name in builder.APP:
+        (tmp_path / name).write_bytes("SCC Preview A45".encode("utf-16le"))
+    monkeypatch.setattr(builder, "LIBRARIES", {})
     if error == "duplicate":
         files["LAUNCHER.py"] = files["launcher.py"]
     elif error == "outside":
@@ -107,11 +126,21 @@ def test_verify_before_packaging(tmp_path, error, monkeypatch):
     elif error == "protocol":
         metadata["compatibility"]["host"] = 4
     elif error == "lab":
-        for name in builder.APP:
-            (tmp_path / name).write_bytes(b"ProbeExchange" + "SCC Preview A45".encode("utf-16le"))
-        monkeypatch.setattr(builder, "LIBRARIES", {})
+        (tmp_path / "SCC.exe").write_bytes(b"ProbeExchange" + "SCC Preview A45".encode("utf-16le"))
+    elif error.startswith("missing-"):
+        # Simulate the runtime distribution dropping even its empty package files
+        # before the manifest is created. All remaining hashes are still correct.
+        marker = f"python/Lib/{error.removeprefix('missing-')}/__init__.py"
+        (core / marker).unlink()
+        del files[marker]
     (core / "manifest.json").write_text(json.dumps(metadata))
-    with pytest.raises(ValueError):
+    if error == "complete":
+        paths, _ = builder.sources(core, tmp_path)
+        assert "Core/python/Lib/urllib/__init__.py" in paths
+        return
+    with pytest.raises(
+        ValueError, match="Incomplete core" if error.startswith("missing") else None
+    ):
         builder.sources(core, tmp_path)
 
 
