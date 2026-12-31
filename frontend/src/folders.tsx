@@ -267,13 +267,13 @@ export function FolderAppearance({ f }: { f: Folder }) {
               saveAppearance(f.id, { ...draft, label, symbol });
               leave();
             } catch {
-              setError("Браузер не смог сохранить оформление.");
+              setError("Не удалось сохранить оформление папки.");
             }
           }}
         >
           <h2>Имя и значок</h2>
           <p className="hint">
-            Настройки действуют в этом браузере. Folder ID —{" "}
+            Оформление меняется только в этой панели. Folder ID —{" "}
             {f.syncthing_folder_id}.
           </p>
           <label>
@@ -558,7 +558,7 @@ export function FolderDetail({
               try {
                 saveAppearance(f.id);
               } catch {
-                setError("Не удалось сохранить выбор в браузере.");
+                setError("Не удалось закрепить папку на обзоре.");
               }
             }}
           >
@@ -568,7 +568,7 @@ export function FolderDetail({
         </div>
       </section>
       {provider instanceof ApiProvider && (
-        <FolderStorage folder={f} provider={provider} revision={revision} onFailure={onFailure}
+        <FolderStorage key={f.id} folder={f} provider={provider} revision={revision} onFailure={onFailure}
           serverDeviceId={n?.syncthing_device_id} topology={topology.data}
           legacyAvailable={f.present && n?.enabled !== false} />
       )}
