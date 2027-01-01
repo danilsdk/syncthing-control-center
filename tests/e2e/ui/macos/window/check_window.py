@@ -38,6 +38,8 @@ EVENTS = {
     "resize",
     "focus",
     "theme-saved",
+    "isolated-store",
+    "previous-port-denied",
     "termination-callback",
     "view-restored",
     "new-port",
@@ -171,8 +173,16 @@ def check(app, scenario):
                         window.terminate()
                         window.wait(15)
                     observed = events(output.read_text("utf8"))
-                assert "termination-callback" in observed and "view-restored" in observed
-                assert "new-port" in observed
+                assert observed == [
+                    "window",
+                    "isolated-store",
+                    "termination-callback",
+                    "isolated-store",
+                    "view-restored",
+                    "previous-port-denied",
+                    "isolated-store",
+                    "new-port",
+                ], observed
 
         if scenario in ("observer", "reconnect"):
             if scenario == "observer":

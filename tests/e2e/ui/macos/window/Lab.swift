@@ -64,6 +64,42 @@ func laboratoryStarted(_ window: NSWindow) {
 }
 
 @MainActor
+private func checkWindowContext(_ view: WKWebView, origin: String, step: Int) async throws {
+    // Read the current descriptor without opening a second window session.
+    let active = try DesktopChannel(home: laboratoryHome())
+    defer { active.close() }
+    guard active.origin == origin, !view.configuration.websiteDataStore.isPersistent,
+          active.allows(view.url, navigation: true),
+          active.allows(URL(string: origin + "/setup/"), navigation: true),
+          !active.allows(URL(string: origin + "/_desktop/context"), navigation: true),
+          !active.allows(URL(string: origin + "/?page=other"), navigation: true),
+          !active.allows(URL(string: "about:blank"), navigation: true),
+          !active.allows(URL(string: "file:///"), navigation: true)
+    else { exit(16) }
+    if step == 3 {
+        guard let old = firstOrigin, old != origin,
+              !active.allows(URL(string: old + "/"), navigation: true)
+        else { exit(17) }
+        record("previous-port-denied")
+    }
+
+    // Step 2 has the same origin as step 1. Changing the port alone cannot
+    // explain a missing localStorage marker or the loss of this test cookie.
+    let isolated = try await view.evaluateJavaScript("""
+        (() => {
+            const key = 'scc_lab_window';
+            const marked = () => document.cookie.split(';').some(c => c.trim().startsWith(key+'='));
+            if (localStorage.getItem(key) !== null || marked()) return false;
+            localStorage.setItem(key, 'active');
+            document.cookie = key + '=active; Path=/; SameSite=Strict';
+            return localStorage.getItem(key) === 'active' && marked();
+        })()
+        """)
+    guard isolated as? Bool == true else { exit(18) }
+    record("isolated-store")
+}
+
+@MainActor
 func laboratoryCheck(_ view: WKWebView, _ window: NSWindow) {
     connections += 1
     let step = connections
@@ -108,6 +144,7 @@ func laboratoryCheck(_ view: WKWebView, _ window: NSWindow) {
                 guard window.contentView === view, window.isVisible,
                       let origin = try await view.evaluateJavaScript("location.origin") as? String
                 else { exit(10) }
+                try await checkWindowContext(view, origin: origin, step: step)
                 if step == 1 {
                     // Exercise the real delegate recovery path without killing any shared WebKit process.
                     firstOrigin = origin
