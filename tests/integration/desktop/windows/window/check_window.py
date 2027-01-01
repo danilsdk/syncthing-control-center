@@ -15,6 +15,23 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 
+def remove_profile(root):
+    def handle_error(_function, path, error):
+        # On Python 3.12 a renderer can drop a cache entry between scandir and
+        # unlink. Only a missing child is harmless, never a missing test root.
+        if not isinstance(error, FileNotFoundError) or Path(path) == root:
+            raise error
+
+    for attempt in range(20):
+        try:
+            shutil.rmtree(root, onexc=handle_error)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.25)
+
+
 def check(exe, kit, mode):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runtime"))
     from check_runtime import Native, descriptor, launch, prepare, wait_for
@@ -164,14 +181,7 @@ def check(exe, kit, mode):
         stop()
         if not any(home.rglob("postmaster.pid")):
             # Browser subprocesses can hold files briefly after window disposal.
-            for attempt in range(20):
-                try:
-                    shutil.rmtree(root)
-                    break
-                except PermissionError:
-                    if attempt == 19:
-                        raise
-                    time.sleep(0.25)
+            remove_profile(root)
 
 
 if __name__ == "__main__":

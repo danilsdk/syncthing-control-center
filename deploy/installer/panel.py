@@ -79,6 +79,11 @@ def create_panel(state, stop):
             return Response(status_code=409)
         if not path.startswith("/setup/"):
             response = await call_next(request)
+            if (getattr(state, "desktop", None) is not None
+                    and path in {"/api/auth/login", "/api/auth/logout"}
+                    and 200 <= response.status_code < 300):
+                imports.invalidate()
+                await asyncio.to_thread(state.outbox.invalidate)
             if path in {"/api/auth/login", "/api/auth/me"} and response.status_code == 200:
                 response.headers["X-SCC-Local-Center"] = "1"
                 if desktop is not None:
@@ -169,12 +174,16 @@ def create_panel(state, stop):
         return state.maintenance
 
     if getattr(state, "desktop", None) is not None:
+        from desktop.imports import mount as mount_imports
+        from desktop.peer_panel import mount as mount_peer
         from desktop.preferences import mount
 
         from desktop.wizard import Picker, status as desktop_status
 
         picker = Picker()
         mount(panel, state, link_lock)
+        imports = mount_imports(panel, state, authorize, link_lock)
+        mount_peer(panel, state, imports)
 
         @panel.get("/_desktop/status")
         async def background(response: Response):
@@ -402,6 +411,7 @@ def create_panel(state, stop):
                 result,
                 controls=device.controls.view(device.record["agent_id"]),
                 pauses=device.pauses.view(),
+                direct=state.inbox.view(device, request) if desktop is not None else None,
             )
         if state.stage != "ready" or not state.hub:
             raise ValueError
@@ -433,6 +443,7 @@ def create_panel(state, stop):
             control_agents=sorted(set(hub.control.agent_ids()) | hub.pauses.agents()),
             control_folders=hub.control.copies(),
             self_agent=hub.control.data.get("agent"),
+            direct=state.outbox.status(request) if desktop is not None else None,
         )
 
     @panel.get("/setup/share/status")
