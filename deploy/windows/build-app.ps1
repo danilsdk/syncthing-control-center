@@ -3,7 +3,9 @@
 param(
     [Parameter(Mandatory=$true)][string]$Output,
     [string]$WebViewPackage,
-    [switch]$Lab
+    [switch]$Lab,
+    [switch]$SystemLab,
+    [switch]$Preview
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -42,13 +44,22 @@ try {
 
     $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'app') -File -Filter '*.cs' |
         Sort-Object Name | ForEach-Object { $_.FullName })
-    $flags = @('/nologo','/target:winexe','/platform:x64','/optimize+','/warnaserror+','/utf8output',
+    & (Join-Path $PSScriptRoot 'app\Create-ApplicationIcon.ps1') -Destination "$stage\SCC.ico"
+    $flags = @("/win32icon:$stage\SCC.ico",'/nologo','/target:winexe','/platform:x64','/optimize+','/warnaserror+','/utf8output',
         '/codepage:65001','/r:System.Drawing.dll','/r:System.Windows.Forms.dll',
         '/r:System.Security.dll','/r:System.Web.Extensions.dll',
         "/r:$stage\Microsoft.Web.WebView2.Core.dll","/r:$stage\Microsoft.Web.WebView2.WinForms.dll",
         "/win32manifest:$PSScriptRoot\app\app.manifest","/out:$stage\SCC.exe")
+    if (($SystemLab -and $Lab) -or ($Preview -and ($Lab -or $SystemLab))) {
+        throw 'Choose one build mode'
+    }
+    if ($Preview) { $flags += '/define:SCC_PREVIEW' }
+    if ($SystemLab) {
+        $flags += '/define:SCC_LAB;SCC_SYSTEM_TEST'
+        $files += (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\tests\integration\desktop\windows\system\Lab.cs')).Path
+    }
     if ($Lab) {
-        $flags += '/define:SCC_LAB'
+        $flags += '/define:SCC_LAB;SCC_WINDOW_TEST'
         $files += (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\tests\integration\desktop\windows\window\Lab.cs')).Path
     }
     & $compiler @flags @files
