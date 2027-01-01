@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -14,7 +15,7 @@ import tarfile
 import tempfile
 import time
 import urllib.request
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[5]
@@ -268,6 +269,19 @@ def preview_on_runner(kit):
         report(event)
 
 
+def check_peer_evidence(output):
+    rows = [line for line in output.splitlines() if line.startswith("peer-")]
+    center = (
+        "login folder source choose preview request written done list "
+        "version fetch directory accept saved restored passed"
+    )
+    device = "offer allow written read receipt passed"
+    expected = [f"peer-center {event}" for event in center.split()]
+    expected += [f"peer-device {event}" for event in device.split()]
+    if rows != [*expected, "peer-readback 756000"]:
+        raise CheckFailed("Missing or repeated paired WKWebView evidence")
+
+
 def diagnostic(output):
     """Reconstruct locations from an allowlist. No arbitrary child output in CI."""
     locations = []
@@ -279,8 +293,17 @@ def diagnostic(output):
             line,
         ):
             locations.append(f"{match[1]}.swift:{match[2]}:{match[3]}")
+        elif match := re.fullmatch(
+            r"peer-(center|device) ((?:timeout-)?(?:login|folder|source|choose|preview|request|"
+            r"written|done|list|version|fetch|directory|accept|saved|restored|passed|offer|"
+            r"allow|read|receipt))",
+            line,
+        ):
+            locations.append(f"{match[1]} {match[2]}")
         elif match := re.search(
             r"[/\\](check_runtime|check_restart|check_input|check_window|check_pairing|build|"
+            r"check_peer_windows|check_direct|check_peer_tls|check_peer|peer_dialogs|"
+            r"check_windows_picker|check_save_picker|"
             r'check_image|image|package)\.py", '
             r"line ([0-9]{1,5})\b",
             line,
@@ -371,7 +394,7 @@ def download(url, target, algorithm, expected):
         raise CheckFailed("Archive checksum mismatch")
 
 
-def build_kit(engine, work, source):
+def build_kit(engine, work, source, bundles):
     label, checksum = PG[engine]
     archive = work / "pg.tgz"
     report("RUN verify PostgreSQL and Syncthing archives")
@@ -396,7 +419,7 @@ def build_kit(engine, work, source):
     runtimes = work / "python"
     run("portable CPython", "uv", "python", "install", "--no-bin", "-i", runtimes, "3.12.16")
     (python,) = (p for p in runtimes.glob("cpython-3.12.16-*") if not p.is_symlink())
-    kit = work / "kit"
+    kit = bundles / "kit"
     options = []
     if engine == "WebView2":
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -525,6 +548,129 @@ def attach_system_menu(host):
             file.write(source.read_bytes())
 
 
+def windows_sdk(work):
+    # Share one verified SDK between the normal builds and the two lab hosts.
+    # build-app.ps1 independently verifies the archive and each DLL signature.
+    sdk = work / "webview.nupkg"
+    version = "1.0.4402.50"
+    download(
+        "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/"
+        f"{version}/microsoft.web.webview2.{version}.nupkg",
+        sdk,
+        "sha256",
+        bytes.fromhex("CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B"),
+    )
+    return sdk
+
+
+def build_windows_lab(work, sdk, script, label):
+    source = ROOT / "deploy/windows"
+    target = work / "deploy/windows"
+    shutil.copytree(source / "app", target / "app")
+    shutil.copyfile(source / "build-app.ps1", target / "build-app.ps1")
+    test = work / "tests/integration/desktop/windows/window"
+    test.mkdir(parents=True)
+    shutil.copyfile(script, test / "Lab.cs")
+    run(
+        label,
+        "pwsh.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        target / "build-app.ps1",
+        "-Output",
+        work / "host",
+        "-Lab",
+        *(["-WebViewPackage", sdk] if sdk else []),
+    )
+    return work / "host/SCC.exe"
+
+
+WINDOWS_PAIR = (
+    "Paired on loopback. Observation alone cannot open a transfer.",
+    "New two-party folder and inventory consent OK",
+    "WebView2 files, both dialogs, cancel, HTTPS, readback and restored receipt OK",
+)
+
+
+def windows_files(stage, kit, sdk):
+    files = ROOT / "tests/e2e/ui/desktop/files"
+    exe = build_windows_lab(stage, sdk, files / "Lab.cs", "WebView2 paired host")
+    result = run(
+        "WebView2 paired files",
+        sys.executable,
+        "-I",
+        "-B",
+        files / "check_peer.py",
+        kit,
+        "--windows-exe",
+        exe,
+        "--webview-package",
+        sdk,
+        timeout=600,
+    )
+    if tuple(line for line in result.splitlines() if line in WINDOWS_PAIR) != WINDOWS_PAIR:
+        raise CheckFailed("Missing or repeated paired WebView2 evidence")
+    report(
+        "PASS WebView2 pair: system dialogs, cancel, HTTPS both ways, restored receipt and bytes"
+    )
+
+
+def mac_files(stage, kit, host):
+    native = ROOT / "tests/e2e/ui/desktop/native"
+    target = stage / "deploy/macos/window"
+    target.mkdir(parents=True)
+    for name in ("Main.swift", "Channel.swift", "build.py"):
+        original = host / "deploy/macos/window" / name
+        if original.resolve() != original:
+            raise CheckFailed("Expected plain B29 host sources")
+        shutil.copyfile(original, target / name)
+    lab = stage / "tests/e2e/ui/macos/window/Lab.swift"
+    lab.parent.mkdir(parents=True)
+    shutil.copyfile(native / "PeerLab.swift", lab)
+    app = stage / "Peers.app"
+    run(
+        "WKWebView paired host",
+        sys.executable,
+        target / "build.py",
+        "--kit",
+        kit,
+        "--output",
+        app,
+        "--lab",
+    )
+    result = run(
+        "WKWebView paired files",
+        sys.executable,
+        native / "check_peer_windows.py",
+        ROOT,
+        app,
+        timeout=600,
+    )
+    check_peer_evidence(result)
+    report("PASS WKWebView pair: HTTPS both ways, restored receipt, three 756000-byte files")
+    report("NOT TESTED in paired WKWebView windows: system pickers")
+
+
+def paired_files(engine, work, kit, digest, host, sdk):
+    if host != ROOT and not (
+        engine == "WKWebView"
+        and host == ROOT / ".scc-mac"
+        and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+    ):
+        raise CheckFailed("Unexpected paired window host")
+    if hashlib.sha256((kit / "manifest.json").read_bytes()).hexdigest() != digest:
+        raise CheckFailed("Paired windows require the original manifest")
+    stage = work / "peer"
+    stage.mkdir()
+    report(f"{engine} paired kit manifest SHA-256: {digest}")
+    if engine == "WebView2":
+        windows_files(stage, kit, sdk)
+    else:
+        mac_files(stage, kit, host)
+    report("NOT TESTED in paired windows: installed apps or a physical network")
+
+
 def exercise(engine, work, host, source, kit):
     runtime = source / "tests/integration/desktop/runtime"
     core = run("desktop runtime", sys.executable, runtime / "check_runtime.py", kit)
@@ -574,11 +720,25 @@ def exercise(engine, work, host, source, kit):
 
 
 @contextmanager
-def native_workspace(engine):
+def native_workspace(engine, *, windows_kit=False):
     """Retry transient Windows file locks without replacing a failed test's diagnosis."""
-    stage = tempfile.TemporaryDirectory(prefix="scc-native-")
+    if windows_kit:
+        if os.name != "nt" or engine != "WebView2":
+            raise CheckFailed("Unexpected Windows kit destination")
+        # Windows initdb drops elevated privileges. Its DLLs need the same inherited
+        # user access as installed files. Only disposable bundles go here. The test
+        # signing key stays in the private workspace. Never adjust existing ACLs.
+        root = Path(tempfile.gettempdir()).resolve() / ("scc-native-kit-" + secrets.token_hex(16))
+        root.mkdir()
+
+        def cleanup():
+            shutil.rmtree(root)
+    else:
+        stage = tempfile.TemporaryDirectory(prefix="scc-native-")
+        root = Path(stage.name).resolve()
+        cleanup = stage.cleanup
     try:
-        yield Path(stage.name).resolve()
+        yield root
     finally:
         # A browser child can retain a DLL after the test host exits. Only retry
         # our own staging directory. Never rerun a test or terminate processes.
@@ -586,7 +746,7 @@ def native_workspace(engine):
         attempts = 21 if engine == "WebView2" else 1
         for attempt in range(attempts):
             try:
-                stage.cleanup()
+                cleanup()
                 break
             except OSError as error:
                 if isinstance(error, PermissionError) and attempt + 1 < attempts:
@@ -616,16 +776,35 @@ def main():
     host, source = args.host.resolve(strict=True), args.runtime.resolve(strict=True)
     if host != ROOT or source != ROOT:
         report("INTEGRATION BUILD using separate source revisions, not a standalone release")
+    # A full build always exercises the panel and runtime from this checkout.
+    # Prebuilt kits and unrelated local host revisions can predate peer transfers.
+    pair = not args.kit and source == ROOT and host in (ROOT, ROOT / ".scc-mac")
+    if not pair:
+        report("NOT TESTED: paired file transfer requires a full build of this revision")
     report("NOT TESTED automatically: physical keyboard, OS permissions, sleep and OS login")
     if engine == "WebView2":
-        report("NOT TESTED in this job: Windows file dialogs, OS scaling and physical keyboard")
-    with native_workspace(engine) as work:
+        report("NOT TESTED in this job: OS scaling and physical keyboard")
+        if not pair:
+            report("NOT TESTED in this job: Windows file dialogs")
+    with (
+        native_workspace(engine) as work,
+        (
+            native_workspace(engine, windows_kit=True)
+            if engine == "WebView2" and not args.kit
+            else nullcontext(work)
+        ) as bundles,
+    ):
+        sdk = args.sdk
+        if pair and engine == "WebView2" and not sdk:
+            sdk = windows_sdk(work)
         if args.menu_on_runner:
             if engine != "WKWebView":
                 raise CheckFailed("Menu extension requires WKWebView")
             attach_system_menu(host)
-        compile_host(engine, work, host, args.sdk)
-        kit = args.kit.resolve(strict=True) if args.kit else build_kit(engine, work, source)
+        compile_host(engine, work, host, sdk)
+        kit = (
+            args.kit.resolve(strict=True) if args.kit else build_kit(engine, work, source, bundles)
+        )
         with (kit / "manifest.json").open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         report(f"{engine} kit manifest SHA-256: {digest}")
@@ -634,16 +813,23 @@ def main():
                 raise CheckFailed("Require a fresh Mac kit and the integrated system menu")
             # Keep the distribution input separate from runtime-created bytecode.
             pristine = shutil.copytree(kit, work / "image-input", symlinks=True)
+        if pair:
+            # Keep app packaging separate from runtime-created bytecode and DMG signing.
+            pair_kit = shutil.copytree(kit, bundles / "peer-input", symlinks=True)
         passed = exercise(engine, work, host, source, kit)
         if engine == "WebView2" and passed:
             if host == ROOT:
-                check_input(kit, args.sdk)
+                check_input(kit, sdk)
             else:
                 report("NOT TESTED: keyboard and permissions on an alternate WebView2 host")
         if args.image_on_runner:
             if not passed:
                 raise CheckFailed("Image tests require a working native Mac window")
             image_on_runner(host, pristine, digest)
+        if pair and passed:
+            paired_files(engine, work, pair_kit, digest, host, sdk)
+        elif pair:
+            report(f"SKIPPED {engine} pair: no working native window")
         if args.preview_on_runner:
             if engine != "WebView2" or not passed or args.kit or host != ROOT or source != ROOT:
                 raise CheckFailed("Require a fresh Windows build with a working window")
