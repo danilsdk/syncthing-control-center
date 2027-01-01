@@ -27,22 +27,29 @@ export function FolderStorage({ folder, provider, serverDeviceId, topology, lega
   const load = useCallback((signal: AbortSignal) => provider.storageMode(folder.id, signal), [provider, folder.id]);
   const resource = useResource(load, revision + reload, onFailure, true);
   const mode = resource.data;
+  // The unconfigured backend defaults to server_copy without creating a copy.
+  const unconfigured = provider.desktop && mode?.mode === "server_copy" && !mode.server_copy_configured;
+  // A web origin requires its own live probe. Do not silently drop it on a desktop edit.
+  const webTransfer = provider.desktop && mode?.members.some(member => !!member.browser_origin);
+  const canEdit = !webTransfer && (!provider.desktop || provider.hasLocalSetup());
   return (
     <section className="panel storage-panel">
       <h2>Хранение файлов</h2>
-      <p>{mode ? storageLabels[mode.mode] : resource.loading ? "Проверяем режим…" : "Режим хранения неизвестен."}</p>
-      {mode?.mode === "server_copy" && !mode.server_copy_configured && <p>Файловый шлюз для этой копии пока не настроен.</p>}
+      <p>{unconfigured ? "Участники сверки пока не выбраны." :
+        mode ? storageLabels[mode.mode] : resource.loading ? "Проверяем режим…" : "Режим хранения неизвестен."}</p>
+      {!provider.desktop && mode?.mode === "server_copy" && !mode.server_copy_configured && <p>Файловый шлюз для этой копии пока не настроен.</p>}
       {resource.error && <p role="status">{resource.error}</p>}
+      {webTransfer && <p>Для этой папки уже настроена передача через веб-панель. Изменить её можно в серверном режиме. В приложении эти настройки доступны только для просмотра.</p>}
       <div className="storage-actions">
-        {((mode?.mode === "device_only") || (mode ? mode.server_copy_configured : legacyAvailable)) && (
+        {((mode?.mode === "device_only") || (mode ? mode.server_copy_configured : !provider.desktop && legacyAvailable)) && (
           <PageLink className="quiet" to={gatewayFilesPath(folder.id)}>
             <Icon name="docs" /> {mode?.mode === "device_only" ? "Файлы на устройствах" : "Каталог копии на VPS"}
           </PageLink>
         )}
-        {mode && <button className="btn" aria-expanded={editing} type="button" onClick={() => setEditing(!editing)}>Настроить хранение</button>}
+        {mode && canEdit && <button className="btn" aria-expanded={editing} type="button" onClick={() => setEditing(!editing)}>Настроить хранение</button>}
         {resource.error && <button className="btn" type="button" onClick={refresh}>Перечитать режим</button>}
       </div>
-      {editing && mode && (
+      {editing && mode && canEdit && (
         <StorageEditor key={mode.revision} folder={folder} current={mode} provider={provider}
           serverDeviceId={mode.server_copy_configured ? serverDeviceId : undefined} topology={topology} onFailure={onFailure}
           onRefresh={refresh} onClose={() => setEditing(false)} />
@@ -65,7 +72,7 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
   const [members, setMembers] = useState(() => new Map(current.members.map((member) => [member.agent_id, member.browser_origin ?? ""])));
   const [source, setSource] = useState(current.source_agent_id ?? "");
   const [reachable, setReachable] = useState(new Map<string, string>());
-  const [confirmed, setConfirmed] = useState(false);
+  const [acceptedSource, setAcceptedSource] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
   const [tested, setTested] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -98,14 +105,20 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
   const local = eligible.filter((item) => members.has(item.agent_id) && item.status === "online" &&
     item.observation_fresh && item.observation?.folders.some((row) =>
       row.folder_id === folder.syncthing_folder_id && row.can_verify_files));
-  const selectedSource = localOnly ? local.find((item) => item.agent_id === source) ?? local[0]
-    : sources.find((item) => item.agent_id === source);
+  // An existing desktop grant is bound to the exact source. A stale report
+  // must not silently promote a different participant on the next save.
+  const keepSource = provider.desktop && !!source && members.has(source);
+  const localSource = local.find((item) => item.agent_id === source) ?? (keepSource ? undefined : local[0]);
+  const selectedSource = localOnly ? localSource : sources.find((item) => item.agent_id === source);
   const invalidMembers = [...members].some(([id, address]) =>
     !eligible.some((item) => item.agent_id === id) || (!!address.trim() && !endpoint(address.trim())));
   const origins = [...members.values()].map((address) => address.trim()).filter(Boolean);
   const duplicateOrigin = new Set(origins).size !== origins.length;
   const valid = mode === "server_copy" ? current.server_copy_configured :
-    !!selectedSource && !invalidMembers && !duplicateOrigin && members.size <= 20;
+    !!selectedSource && !invalidMembers && !duplicateOrigin && members.size <= 20 &&
+    (!provider.desktop || (localOnly && !agents.error && !agents.loading));
+  const consent = mode === "server_copy" ? mode : selectedSource?.agent_id;
+  const confirmed = valid && acceptedSource === consent;
 
   function updateMember(id: string, address: string | null) {
     const next = new Map(members);
@@ -116,7 +129,7 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
     checked.delete(id);
     setReachable(checked);
     if (source === id) setSource("");
-    setConfirmed(false);
+    setAcceptedSource(null);
     setTested(false);
   }
 
@@ -124,7 +137,7 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
     const signal = lifetime.current?.signal;
     if (!signal || probing) return;
     setProbing(true);
-    setConfirmed(false);
+    setAcceptedSource(null);
     const checks = await Promise.all(transferMembers.map(async (agent) => {
       const address = members.get(agent.agent_id)?.trim() ?? "";
       return await probeDevice(address, agent.device_id, signal) ? [agent.agent_id, address] as const : null;
@@ -145,7 +158,7 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
       if (mode === "device_only" && selectedSource && !localOnly &&
           !await probeDevice(members.get(selectedSource.agent_id)!.trim(), selectedSource.device_id, signal)) {
         setReachable(new Map());
-        setConfirmed(false);
+        setAcceptedSource(null);
         throw new Error(browserUnavailable);
       }
       await provider.changeStorage(folder.id, {
@@ -165,7 +178,7 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
       if (signal.aborted) return;
       onFailure(reason);
       if (isProviderError(reason) && reason.code === "storage_confirmation_required") {
-        setConfirmed(false);
+        setAcceptedSource(null);
         onRefresh();
       }
       setError(reason instanceof Error ? reason.message : "Не удалось изменить режим.");
@@ -178,18 +191,20 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
     <form onSubmit={(event) => void save(event)}>
       <fieldset className="storage-fields" disabled={busy || probing}>
         <legend>Настройки папки</legend>
-        <label>Режим хранения
+        {(!provider.desktop || current.server_copy_configured) && <label>Режим хранения
           <select value={mode} onChange={(event) => {
             setMode(event.target.value as StorageMode);
-            setConfirmed(false);
+            setAcceptedSource(null);
           }}>
             <option value="server_copy" disabled={!current.server_copy_configured}>{storageLabels.server_copy}</option>
             <option value="device_only">{storageLabels.device_only}</option>
           </select>
-        </label>
+        </label>}
         {mode === "device_only" ? (
           <>
-            <p>Syncthing передаёт файлы между выбранными устройствами. Центр хранит метаданные. Для контроля обычных файлов оставьте адреса браузера пустыми.</p>
+            <p>Syncthing передаёт файлы между выбранными устройствами. Центр хранит метаданные. {provider.desktop
+              ? "Выберите компьютеры, которые будут сверять содержимое папки."
+              : "Для контроля обычных файлов оставьте адреса браузера пустыми."}</p>
             {current.must_detach_server_copy && <p>Перед переключением удалите папку из конфигурации Syncthing на VPS и исключите VPS из группы обмена. При сохранении сервер проверит отсоединение.</p>}
             <ResourceNotice resource={agents} onRetry={refreshAgents} />
             <strong>Участники обмена</strong>
@@ -201,7 +216,7 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
                     onChange={(event) => updateMember(agent.agent_id, event.target.checked ? "" : null)} />
                   {agent.display_name} · {agent.device_id}
                 </label>
-                {members.has(agent.agent_id) && (
+                {!provider.desktop && members.has(agent.agent_id) && (
                   <label>Адрес службы для браузера · {agent.display_name}
                     <input type="url" value={members.get(agent.agent_id)}
                       placeholder="https://computer.example:9443"
@@ -218,7 +233,9 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
             ))}
             {localOnly ? (
               <p role="status">{selectedSource ?
+                provider.desktop ? `Источник для сверки · ${selectedSource.display_name}` :
                 "Контроль без веб-загрузки. Службы проверят разрешённые папки автоматически." :
+                keepSource ? "Ждём свежих сведений от выбранного источника. Источник не изменён." :
                 "Выберите компьютер с активной службой и разрешением на сверку файлов."}</p>
             ) : <>
               <button type="button" className="btn" disabled={!transferMembers.some((agent) => endpoint(members.get(agent.agent_id)?.trim() ?? ""))}
@@ -226,7 +243,7 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
               <label>Источник загрузки
                 <select value={selectedSource?.agent_id ?? ""} onChange={(event) => {
                   setSource(event.target.value);
-                  setConfirmed(false);
+                  setAcceptedSource(null);
                 }}>
                   <option value="">Выберите компьютер</option>
                   {sources.map((agent) => <option key={agent.agent_id} value={agent.agent_id}>{agent.display_name}</option>)}
@@ -237,7 +254,8 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
                   "Для выбора источника отметьте компьютер со свежим наблюдением и настроенной передачей, укажите HTTPS-адрес службы и проверьте доступ из браузера."}</p>
               )}
             </>}
-            {invalidMembers && <p>Проверьте выбранные регистрации и HTTPS-адреса. Адрес указывают без пути и завершающего слеша.</p>}
+            {invalidMembers && <p>{provider.desktop ? "Уберите недоступные компьютеры из списка участников." :
+              "Проверьте выбранные регистрации и HTTPS-адреса. Адрес указывают без пути и завершающего слеша."}</p>}
             {duplicateOrigin && <p>Для каждого компьютера укажите отдельный адрес.</p>}
             {members.size > 20 && <p>Выберите не более 20 компьютеров.</p>}
           </>
@@ -255,9 +273,11 @@ function StorageEditor({ folder, current, provider, serverDeviceId, topology, on
             ) : <p>Участники серверного обмена пока не подтверждены.</p>}
           </>
         )}
-        <p>Изменение настроек аннулирует старые разрешения и отключает правило для новых файлов. При смене режима текущие версии переходят в архив. Переход на устройства отменяет незавершённые серверные загрузки. Уже записанные файлы, включая прежнюю копию на VPS, останутся на дисках.</p>
+        <p>Изменение настроек аннулирует старые разрешения и отключает правило для новых файлов. При смене режима текущие версии переходят в архив. {provider.desktop && !current.server_copy_configured
+          ? "Файлы останутся на устройствах."
+          : "Переход на устройства отменяет незавершённые серверные загрузки. Уже записанные файлы, включая прежнюю копию на VPS, останутся на дисках."}</p>
         <label className="file-consent">
-          <input type="checkbox" checked={confirmed} disabled={!valid} onChange={(event) => setConfirmed(event.target.checked)} />
+          <input type="checkbox" checked={confirmed} disabled={!valid} onChange={(event) => setAcceptedSource(event.target.checked && consent ? consent : null)} />
           Подтверждаю место хранения и показанный состав обмена
         </label>
         <div className="file-queue-actions">

@@ -1,0 +1,666 @@
+"""Build the native host and run its own isolated lab, never a browser substitute."""
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+from contextlib import contextmanager
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[5]
+ENGINES = {("Windows", "amd64"): "WebView2", ("Darwin", "arm64"): "WKWebView"}
+PG_VERSION = "17.11.0-beta.19"
+PG = {
+    "WebView2": (
+        "windows-x64",
+        "z1/SIyBulCYPWYsLWDkgniAYqSd2KBc48zwPOPpyu2YGYIoQ5kRCU6bEJ2q/lcsBuseAdWAn1lBg7KiI/pIg4Q==",
+    ),
+    "WKWebView": (
+        "darwin-arm64",
+        "t7SxepOERtwqrkt0lfqLWjeDdYoOvjYRuVFVke7vYJ7XSxMq1sRLRekG6zvcN/zm46XouzXkmrd/E5/RPhlAvw==",
+    ),
+}
+CORE = (
+    "Handshake, denial, owner, 10 launches and renderer replacement OK",
+    "New port, generation, same profile and account OK",
+    "Device without a database and recovery before API readiness OK",
+    "No browser request in foreground, background or repeated entry points",
+)
+WINDOWS = (
+    "window",
+    "device",
+    "invitation",
+    "window",
+    "center",
+    "recovery",
+    "window",
+    "center",
+    "managed",
+    "owner",
+    "panel",
+    "devices-active",
+    "private",
+    "theme-saved",
+    "maintenance-open",
+    "minimized",
+    *("activated",) * 10,
+    "window",
+    "login",
+    "window",
+    "renderer-exit",
+    "renderer-restored",
+    "new-port",
+    "window",
+    "reader-panel",
+    "observer-denied",
+)
+MAC = (
+    "window",
+    "device",
+    "invitation",
+    "window",
+    "center",
+    "recovery",
+    "window",
+    "center",
+    "managed",
+    "login-field",
+    "keyboard-input",
+    "keyboard-focus",
+    "owner",
+    "panel",
+    "devices-active",
+    "file-field",
+    "file-dialog",
+    "file-cancelled",
+    "zoom",
+    "resize",
+    "focus",
+    "theme-saved",
+    *("reactivated",) * 10,
+    "window",
+    "login",
+    "window",
+    "termination-callback",
+    "view-restored",
+    "new-port",
+    "window",
+    "reader-panel",
+    "observer-denied",
+)
+
+
+class CheckFailed(RuntimeError):
+    """Only fixed diagnostic labels from this module are safe to print."""
+
+
+def report(line):
+    print(line, flush=True)
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with Path(path).open("a", encoding="utf-8") as out:
+            out.write(f"- {line}\n")
+
+
+def require_order(lines, expected):
+    remaining = iter(lines)
+    for label in expected:
+        if label not in remaining:
+            raise CheckFailed(f"Missing or out-of-order event: {label}")
+
+
+def check_events(engine, output, *, menu=False):
+    events = []
+    timings = {}
+    for line in output.splitlines():
+        event = re.fullmatch(
+            r"(?:(?:device|broken|center|observer|reconnect) )?([\w-]+) ([0-9]{1,7})ms", line
+        )
+        if event:
+            if event[1].startswith("timeout") or event[1].endswith("Exception"):
+                raise CheckFailed("The native test recorded a failure")
+            events.append(event[1])
+            if event[1] in ("window", "reactivated"):
+                timings.setdefault(event[1], []).append(int(event[2]))
+    require_order(events, WINDOWS if engine == "WebView2" else MAC)
+    if menu:
+        require_order(
+            events,
+            ("theme-saved", "menu-owner", "reactivated", "observer-denied", "menu-observer-denied"),
+        )
+        if engine != "WKWebView" or any(
+            events.count(label) != 1 for label in ("menu-owner", "menu-observer-denied")
+        ):
+            raise CheckFailed("Invalid menu authorization evidence")
+    if len(timings["window"]) != 6:
+        raise CheckFailed("Unexpected number of native window launches")
+    if engine == "WebView2":
+        # The host can issue extra focus signals on retry. Count the ten
+        # measured process launches, not those unrelated activations.
+        rows = [line for line in output.splitlines() if line.startswith("Focus ms:")]
+        if len(rows) != 1 or not re.fullmatch(
+            r"Focus ms: \[[0-9]{1,5}(?:, [0-9]{1,5}){9}\]", rows[0]
+        ):
+            raise CheckFailed("Expected ten WebView2 activation times")
+        maximum = max(map(int, re.findall(r"[0-9]+", rows[0])))
+        report(
+            f"WebView2 main to first window: {timings['window'][0]}ms. "
+            f"Activation maximum of 10: {maximum}ms"
+        )
+    else:
+        if len(timings["reactivated"]) != 10:
+            raise CheckFailed("Unexpected window or reactivation count")
+        report(
+            f"WKWebView main to first window: {timings['window'][0]}ms. "
+            f"Reopen handler maximum of 10: {max(timings['reactivated'])}ms"
+        )
+
+
+SETUP = (
+    "PASS installer resources and image",
+    "PASS installer UI, cancel, Apps and Start menu registration",
+    "PASS installer ownership refusal and real MSI rollback",
+    "PASS installer upgrade and downgrade refusal",
+    "PASS installer uninstall, foreign file and profile preservation, reinstall",
+    "PASS installer Start menu shortcut launched installed SCC with WebView2",
+)
+
+
+def build_preview_kit(work):
+    # Reuse the verified dependencies. Keep the primary window exercise on this checkout.
+    source = ROOT / ".scc-maintenance"
+    kit = work / "preview-kit"
+    (python,) = (p for p in (work / "python").glob("cpython-3.12.16-*") if not p.is_symlink())
+    run(
+        "A47 compatible installer core",
+        sys.executable,
+        source / "scripts/build_installer.py",
+        "--python-root",
+        python,
+        "--postgres-root",
+        work / "package/native",
+        "--output",
+        kit,
+        "--publisher-key",
+        work / "lab.pub",
+    )
+    run(
+        "A47 offline bundle",
+        sys.executable,
+        source / "deploy/installer/bundle.py",
+        kit,
+        work / "syncthing.zip",
+    )
+    digest = hashlib.sha256((kit / "manifest.json").read_bytes()).hexdigest()
+    report(f"Separate A47 installer kit SHA-256: {digest}")
+    return kit
+
+
+IMAGE = (
+    "AD HOC TEST ONLY",
+    "PASS macOS test image built and verified",
+    "PASS macOS copied bundle after eject",
+    "PASS macOS installed app and desktop descriptor",
+    "PASS macOS reopened same window and service",
+    "PASS macOS first-run state, shutdown and unchanged app",
+    "PASS macOS changed UI rejected by signature and manifest",
+)
+
+
+def image_on_runner(host, kit, digest):
+    if host != ROOT / ".scc-mac" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise CheckFailed("DMG checks require a fresh hosted Mac checkout")
+    output = run(
+        "macOS desktop image",
+        sys.executable,
+        "-I",
+        "-B",
+        ROOT / ".scc-distribution/tests/e2e/ui/macos/distribution/check_image.py",
+        "--kit",
+        kit,
+        "--manifest-sha256",
+        digest,
+        "--window-root",
+        host / "deploy/macos",
+        "--finder-root",
+        ROOT / ".scc-finder/deploy/macos",
+        timeout=850,
+    ).splitlines()
+    if tuple(line for line in output if line in IMAGE) != IMAGE:
+        raise CheckFailed("Missing, repeated or out-of-order DMG stage")
+    for prefix in ("Signed core manifest SHA-256: ", "DMG SHA-256: "):
+        matches = [line for line in output if line.startswith(prefix)]
+        if len(matches) != 1 or not re.fullmatch(r"[a-f0-9]{64}", matches[0][len(prefix) :]):
+            raise CheckFailed("Missing or ambiguous DMG checksum")
+        report(matches[0])
+    for event in IMAGE:
+        report(event)
+    report("NOT TESTED: Developer ID, notarization, Gatekeeper, clicks in Finder or Dock")
+
+
+def preview_on_runner(kit):
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise CheckFailed("Installer checks require a fresh hosted runner")
+    output = run(
+        "Windows installer",
+        sys.executable,
+        "-I",
+        "-X",
+        "utf8",
+        ROOT / ".scc-setup/tests/integration/desktop/windows/installer/check_runner.py",
+        "--kit",
+        kit,
+        "--host",
+        ROOT / ".scc-preview",
+        timeout=1100,
+    )
+    require_order(output.splitlines(), SETUP)
+    for event in SETUP:
+        report(event)
+
+
+def diagnostic(output):
+    """Reconstruct locations from an allowlist. No arbitrary child output in CI."""
+    locations = []
+    for line in output.splitlines():
+        if match := re.search(
+            r"[/\\](Main|Channel|Lab|DesktopSystem|RequestNotice|LoginSetting|"
+            r"SystemAccess|SystemLab|DiagnosticSave|"
+            r"LaunchProbe|TransferSave)\.swift:([0-9]{1,5}):([0-9]{1,4}): error:",
+            line,
+        ):
+            locations.append(f"{match[1]}.swift:{match[2]}:{match[3]}")
+        elif match := re.search(
+            r"[/\\](check_runtime|check_restart|check_input|check_window|check_pairing|build|"
+            r'check_image|image|package)\.py", '
+            r"line ([0-9]{1,5})\b",
+            line,
+        ):
+            locations.append(f"{match[1]}.py:{match[2]}")
+        elif match := re.match(
+            r"^(AssertionError|RuntimeError|TimeoutError|PermissionError|FileNotFoundError|"
+            r"UnicodeEncodeError|UnicodeDecodeError|ModuleNotFoundError|OSError)(?::|$)",
+            line,
+        ):
+            locations.append(match[1])
+        elif match := re.fullmatch(
+            r"check_native.CheckFailed: WebView2 input stopped after "
+            r"(startup|choose|narrow|zoom|restore|initial-focus|tab|reverse|refocus|"
+            r"denied|host-denied|enter)",
+            line,
+        ):
+            locations.append(f"input after {match[1]}")
+        elif line in IMAGE:
+            locations.append(f"image step {IMAGE.index(line) + 1} passed")
+        elif line in SETUP:
+            locations.append(f"setup step {SETUP.index(line) + 1} passed")
+        elif match := re.fullmatch(
+            r"FAIL installer (RuntimeError|MSI failure \d{1,8}|[A-Za-z]+Error) at line (\d{1,5})",
+            line,
+        ):
+            reason = match[1]
+            if reason not in {
+                "RuntimeError",
+                "ValueError",
+                "FileNotFoundError",
+                "PermissionError",
+                "CalledProcessError",
+                "OSError",
+                "TypeError",
+                "URLError",
+                "HTTPError",
+                "TimeoutError",
+            } and not reason.startswith("MSI failure "):
+                reason = "installer error"
+            locations.append(f"{reason} at line {match[2]}")
+        elif line in CORE:
+            locations.append(f"core step {CORE.index(line) + 1} passed")
+        elif match := re.fullmatch(
+            r"(?:(?:device|broken|center|observer|reconnect) )?([\w-]+) \d+ms", line
+        ):
+            if match[1].removeprefix("timeout-") in WINDOWS + MAC:
+                locations.append(f"event {match[1]}")
+    return ", ".join(locations[-10:])
+
+
+def run(label, *command, timeout=600, runtime=None):
+    report(f"RUN {label}")
+    env = dict(os.environ)
+    for key in ("PYTHONOPTIMIZE", "PYTHONPATH", "GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT"):
+        env.pop(key, None)
+    if runtime:
+        env["PYTHONPATH"] = str(runtime)
+    try:
+        result = subprocess.run(
+            command,
+            env=env,
+            timeout=timeout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise CheckFailed(f"{label} failed ({type(error).__name__})") from None
+    output = result.stdout.decode("utf-8", errors="replace")
+    if result.returncode:
+        detail = diagnostic(output)
+        suffix = f" ({detail})" if detail else ""
+        raise CheckFailed(f"{label} exited with code {result.returncode}{suffix}")
+    # Never print the child log. It can contain a profile path or a test session.
+    return output
+
+
+def download(url, target, algorithm, expected):
+    checksum = hashlib.new(algorithm)
+    with urllib.request.urlopen(url, timeout=90) as response, target.open("xb") as out:
+        while chunk := response.read(1024 * 1024):
+            if out.tell() + len(chunk) > 160 * 1024 * 1024:
+                raise CheckFailed("Unexpected archive size")
+            checksum.update(chunk)
+            out.write(chunk)
+    if checksum.digest() != expected:
+        raise CheckFailed("Archive checksum mismatch")
+
+
+def build_kit(engine, work, source):
+    label, checksum = PG[engine]
+    archive = work / "pg.tgz"
+    report("RUN verify PostgreSQL and Syncthing archives")
+    download(
+        f"https://registry.npmjs.org/@embedded-postgres/{label}/-/{label}-{PG_VERSION}.tgz",
+        archive,
+        "sha512",
+        base64.b64decode(checksum),
+    )
+    with tarfile.open(archive, "r:gz") as pg:
+        for item in pg:
+            if item.isfile() and item.name.startswith("package/native/"):
+                pg.extract(item, work, filter="data")
+    postgres = work / "package/native"
+    if engine == "WKWebView":
+        for name in ("initdb", "postgres", "pg_ctl"):
+            (postgres / "bin" / name).chmod(0o755)
+    release = json.loads((source / "deploy/syncthing/release.json").read_bytes())
+    asset = release["assets"]["windows-amd64" if engine == "WebView2" else "macos-arm64"]
+    syncthing = work / "syncthing.zip"
+    download(asset["url"], syncthing, "sha256", bytes.fromhex(asset["sha256"]))
+    runtimes = work / "python"
+    run("portable CPython", "uv", "python", "install", "--no-bin", "-i", runtimes, "3.12.16")
+    (python,) = (p for p in runtimes.glob("cpython-3.12.16-*") if not p.is_symlink())
+    kit = work / "kit"
+    options = []
+    if engine == "WebView2":
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        # A fresh disposable publisher, never a project signing credential.
+        signing = Ed25519PrivateKey.generate()
+        (work / "lab.pub").write_bytes(signing.public_key().public_bytes_raw())
+        options = ["--publisher-key", work / "lab.pub"]
+    run(
+        "desktop core",
+        sys.executable,
+        source / "scripts/build_installer.py",
+        "--python-root",
+        python,
+        "--postgres-root",
+        postgres,
+        "--output",
+        kit,
+        *options,
+    )
+    run("offline bundle", sys.executable, source / "deploy/installer/bundle.py", kit, syncthing)
+    if engine == "WebView2":
+        private = work / "lab.key"
+        private.write_bytes(signing.private_bytes_raw())
+        try:
+            result = run(
+                "Windows default entry",
+                sys.executable,
+                source / "tests/integration/desktop/runtime/check_restart.py",
+                kit,
+                "--windows-default",
+                "--lab-key",
+                private,
+                timeout=800,
+            )
+        finally:
+            private.unlink(missing_ok=True)
+        require_order(
+            result.splitlines(),
+            (
+                "Default profile, startup registration and repeated desktop launch OK",
+                "rolled_back verified in new generation, same account, API and worker",
+                "updated verified in new generation, same account, API and worker",
+            ),
+        )
+        report("PASS Windows default entry, child-only profile, startup, rollback and update")
+    return kit
+
+
+def graphical(engine):
+    if engine == "WKWebView":
+        return os.getuid() != 0 and Path("/dev/console").stat().st_uid == os.getuid()
+    import ctypes
+
+    user = ctypes.windll.user32
+    user.OpenInputDesktop.restype = ctypes.c_void_p
+    handle = user.OpenInputDesktop(0, False, 1)
+    if not handle:
+        return False
+    user.CloseDesktop(ctypes.c_void_p(handle))
+    return True
+
+
+INPUT_PASS = "PASS WebView2 input, Tab and Shift+Tab, Enter, zoom, resize and notification denial"
+
+
+def check_input(kit, sdk):
+    output = run(
+        "WebView2 keyboard and permission",
+        sys.executable,
+        "-I",
+        "-B",
+        Path(__file__).with_name("check_input.py"),
+        kit,
+        *(["--sdk", sdk] if sdk else []),
+        timeout=300,
+    )
+    if output.splitlines().count(INPUT_PASS) != 1:
+        raise CheckFailed("Missing or repeated WebView2 input result")
+    report(INPUT_PASS)
+
+
+def compile_host(engine, work, source, sdk):
+    if engine == "WebView2":
+        build = source / "deploy/windows/build-app.ps1"
+        for name, flags in (("app", []), ("lab", ["-Lab"])):
+            run(
+                f"WebView2 {name}",
+                "pwsh.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                build,
+                "-Output",
+                work / name,
+                *flags,
+                *(["-WebViewPackage", sdk] if sdk else []),
+            )
+            if not (work / name / "SCC.exe").is_file():
+                raise CheckFailed("Missing WebView2 executable")
+    else:
+        build = source / "deploy/macos/window/build.py"
+        for name, flags in (("app", []), ("lab", ["--lab"])):
+            run(f"WKWebView {name}", sys.executable, build, "--compile-only", *flags)
+    report(f"PASS {engine} release and lab compilation")
+
+
+def attach_system_menu(host):
+    if host != ROOT / ".scc-mac" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise CheckFailed("Menu integration requires the temporary Mac checkout")
+    for path in (
+        "deploy/macos/window/DesktopSystem.swift",
+        "deploy/macos/window/DiagnosticSave.swift",
+        "deploy/macos/window/TransferSave.swift",
+        "deploy/macos/window/LoginSetting.swift",
+        "deploy/macos/window/SystemAccess.swift",
+        "deploy/macos/window/RequestNotice.swift",
+        "tests/e2e/ui/macos/system/SystemLab.swift",
+    ):
+        source = ROOT / ".scc-menu" / path
+        target = host / path
+        if source.resolve() != source or target.resolve() != target:
+            raise CheckFailed("Expected plain Swift source files")
+        target.parent.mkdir(exist_ok=True, parents=True)
+        with target.open("xb") as file:
+            file.write(source.read_bytes())
+
+
+def exercise(engine, work, host, source, kit):
+    runtime = source / "tests/integration/desktop/runtime"
+    core = run("desktop runtime", sys.executable, runtime / "check_runtime.py", kit)
+    require_order(core.splitlines(), CORE)
+    if "Unrepresentable profile refused without a second database" in core.splitlines():
+        report("PASS path refusal: no database created. Full lifecycle used a compatible name.")
+    report("PASS core: entry points, no browser, denial, recovery and new port")
+    if not graphical(engine):
+        report(f"SKIPPED {engine} window: no interactive desktop. Run on a test computer.")
+        return False
+    if engine == "WebView2":
+        script = host / "tests/integration/desktop/windows/window/check_window.py"
+        args = [work / "lab/SCC.exe", kit]
+    else:
+        app = work / "SCC-Lab.app"
+        run(
+            "WKWebView lab bundle",
+            sys.executable,
+            host / "deploy/macos/window/build.py",
+            "--kit",
+            kit,
+            "--output",
+            app,
+            "--lab",
+        )
+        script = host / "tests/e2e/ui/macos/window/check_window.py"
+        args = [app]
+    result = run(engine, sys.executable, script, *args, timeout=1000, runtime=runtime)
+    menu = engine == "WKWebView" and (host / "deploy/macos/window/DesktopSystem.swift").is_file()
+    check_events(engine, result, menu=menu)
+    if menu:
+        report("PASS WKWebView: native menu owner access and observer refusal")
+        if (host / "deploy/macos/window/DiagnosticSave.swift").is_file():
+            report("PASS WKWebView: save dialog cancelled, TXT bytes and conflicts checked")
+        if (host / "deploy/macos/window/TransferSave.swift").is_file():
+            report("PASS macOS file test: synthetic transfer bytes, conflicts and changed folders")
+    report(f"PASS {engine}: device, recovery, center, owner, panel, reactivation and login")
+    if engine == "WebView2":
+        report("PASS WebView2: theme, renderer restart, port change and observer denial")
+    else:
+        report("PASS WKWebView: zoom, resize, focus, theme, port change and observer denial")
+        report("PASS WKWebView: AppKit key events, Tab focus and native file dialog cancellation")
+        report("NOT TESTED in WKWebView: choosing a file or completing a save from the panel")
+        report("PASS WKWebView recovery after a simulated termination callback")
+        report("NOT TESTED in WKWebView: actual WebKit process crash, Finder and Dock")
+    return True
+
+
+@contextmanager
+def native_workspace(engine):
+    """Retry transient Windows file locks without replacing a failed test's diagnosis."""
+    stage = tempfile.TemporaryDirectory(prefix="scc-native-")
+    try:
+        yield Path(stage.name).resolve()
+    finally:
+        # A browser child can retain a DLL after the test host exits. Only retry
+        # our own staging directory. Never rerun a test or terminate processes.
+        failed = sys.exc_info()[0] is not None
+        attempts = 21 if engine == "WebView2" else 1
+        for attempt in range(attempts):
+            try:
+                stage.cleanup()
+                break
+            except OSError as error:
+                if isinstance(error, PermissionError) and attempt + 1 < attempts:
+                    time.sleep(0.5)
+                    continue
+                message = f"Native workspace cleanup failed ({type(error).__name__})"
+                if not failed:
+                    raise CheckFailed(message) from None
+                report(message)
+                break
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", choices=ENGINES.values(), required=True)
+    parser.add_argument("--preview-on-runner", action="store_true")
+    parser.add_argument("--menu-on-runner", action="store_true")
+    parser.add_argument("--image-on-runner", action="store_true")
+    parser.add_argument("--kit", type=Path, help="Local full lab kit instead of a fresh CI build")
+    parser.add_argument("--runtime", type=Path, default=ROOT)
+    parser.add_argument("--host", type=Path, default=ROOT)
+    parser.add_argument("--sdk", type=Path, help="Local WebView2 SDK archive")
+    args = parser.parse_args()
+    engine = args.engine
+    if ENGINES.get((platform.system(), platform.machine().lower())) != engine or not __debug__:
+        raise CheckFailed("Unexpected host architecture or disabled assertions")
+    host, source = args.host.resolve(strict=True), args.runtime.resolve(strict=True)
+    if host != ROOT or source != ROOT:
+        report("INTEGRATION BUILD using separate source revisions, not a standalone release")
+    report("NOT TESTED automatically: physical keyboard, OS permissions, sleep and OS login")
+    if engine == "WebView2":
+        report("NOT TESTED in this job: Windows file dialogs, OS scaling and physical keyboard")
+    with native_workspace(engine) as work:
+        if args.menu_on_runner:
+            if engine != "WKWebView":
+                raise CheckFailed("Menu extension requires WKWebView")
+            attach_system_menu(host)
+        compile_host(engine, work, host, args.sdk)
+        kit = args.kit.resolve(strict=True) if args.kit else build_kit(engine, work, source)
+        with (kit / "manifest.json").open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        report(f"{engine} kit manifest SHA-256: {digest}")
+        if args.image_on_runner:
+            if not args.menu_on_runner or args.kit or source != ROOT:
+                raise CheckFailed("Require a fresh Mac kit and the integrated system menu")
+            # Keep the distribution input separate from runtime-created bytecode.
+            pristine = shutil.copytree(kit, work / "image-input", symlinks=True)
+        passed = exercise(engine, work, host, source, kit)
+        if engine == "WebView2" and passed:
+            if host == ROOT:
+                check_input(kit, args.sdk)
+            else:
+                report("NOT TESTED: keyboard and permissions on an alternate WebView2 host")
+        if args.image_on_runner:
+            if not passed:
+                raise CheckFailed("Image tests require a working native Mac window")
+            image_on_runner(host, pristine, digest)
+        if args.preview_on_runner:
+            if engine != "WebView2" or not passed or args.kit or host != ROOT or source != ROOT:
+                raise CheckFailed("Require a fresh Windows build with a working window")
+            preview_on_runner(build_preview_kit(work))
+        if output := os.environ.get("GITHUB_OUTPUT"):
+            with Path(output).open("a", encoding="utf-8") as stream:
+                stream.write(f"window={'passed' if passed else 'skipped'}\n")
+        elif not passed:
+            raise SystemExit(77)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        # Only exceptions with fixed text from this runner can be sent to a public job.
+        report(
+            f"FAIL {error}" if isinstance(error, CheckFailed) else f"FAIL {type(error).__name__}"
+        )
+        raise SystemExit(1) from None
