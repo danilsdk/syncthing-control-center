@@ -50,17 +50,18 @@ def selection(state, path):
     return read(path)
 
 
-def read(path):
+def read(path, *, directory=None):
     name = visible_name(path.name)
     if any(unicodedata.category(char) in {"Cf", "Cc"} for char in name):
         raise ValueError
-    before = path.lstat()
+    before = os.stat(path, dir_fd=directory, follow_symlinks=False)
     if not _readable(before) or _reparse(before):
         raise HTTPException(422, "unsupported_file")
     if os.name == "nt":
         stream = _windows_read(path)
     else:
-        stream = os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb")
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        stream = os.fdopen(os.open(path, flags, dir_fd=directory), "rb")
     with stream:
         opened = os.fstat(stream.fileno())
         if not _readable(opened) or _reparse(opened) or not os.path.samestat(before, opened):
@@ -69,7 +70,7 @@ def read(path):
         if (
             len(data) != opened.st_size
             or _version(os.fstat(stream.fileno())) != _version(opened)
-            or not os.path.samestat(path.lstat(), opened)
+            or not os.path.samestat(os.stat(path, dir_fd=directory, follow_symlinks=False), opened)
         ):
             raise ValueError
     if not supported(name.rpartition(".")[2].lower(), data):
