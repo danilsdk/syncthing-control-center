@@ -1,6 +1,7 @@
 """Local authority, one-time consent and strict HTTPS framing for A28."""
 
 import hashlib
+import math
 import sys
 import threading
 from pathlib import Path
@@ -151,15 +152,24 @@ def outbox(peer, offer):
 
 
 def test_authorized_session_and_live_window_required(outbox, offer, peer, monkeypatch):
+    # Crossing a power of two can round (start + 45) - start below 45.
+    now = math.nextafter(128, 0, steps=3)
+    monkeypatch.setattr(peer.center, "monotonic", lambda: now)
+    outbox.until = now + peer.center.LIFETIME
     controls = {offer["operation"]: offer["copy"]}
     assert outbox.pending("unlisted", controls, True) is None
     assert outbox.status(("guest", "", 123)) is None
     assert outbox.pending("agent", controls, True) == offer
     outbox.require_window("agent")
     expired = outbox.windows["agent"] + peer.center.STALE_SECONDS
-    monkeypatch.setattr(peer.center, "monotonic", lambda: expired)
-    with pytest.raises(HTTPException, match="source_window_required"):
-        outbox.require_window("agent")
+    now = math.nextafter(expired, 0)
+    outbox.require_window("agent")
+    for boundary in (expired, math.nextafter(expired, math.inf)):
+        now = boundary
+        with pytest.raises(HTTPException, match="source_window_required"):
+            outbox.require_window("agent")
+    assert outbox.pending("unlisted", {}, False) is None
+    assert "agent" not in outbox.windows
     assert outbox.pending("agent", controls, False) is None
     assert outbox.status(outbox.owner)["phase"] == "cancelled"
 
