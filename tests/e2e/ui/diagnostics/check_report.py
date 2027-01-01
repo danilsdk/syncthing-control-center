@@ -1,6 +1,9 @@
 """Exercise local report export on a real kit using the isolated B25 fixture."""
 
 import argparse
+import os
+import secrets
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -20,5 +23,13 @@ def check(package, profile):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path)
-    with tempfile.TemporaryDirectory() as work:
-        check(parser.parse_args().package.resolve(strict=True), Path(work) / "center")
+    kit = parser.parse_args().package.resolve(strict=True)
+    # On Windows initdb starts with a restricted token. Inherit the temporary
+    # directory's ACL as in check_distribution instead of an owner-only ACL.
+    work = Path(tempfile.gettempdir()).resolve() / ("scc-report-" + secrets.token_hex(12))
+    work.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+    try:
+        check(kit, work / "center")
+    finally:
+        if not any(work.rglob("postmaster.pid")) and not any(work.rglob("desktop.json")):
+            shutil.rmtree(work)

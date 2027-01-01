@@ -48,6 +48,10 @@
   font-size: 13px;
   color: var(--mute);
 }
+.local-invite .desktop-installer .btn {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
 .local-invite .installer-platforms {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));

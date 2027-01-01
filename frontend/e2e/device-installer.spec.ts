@@ -103,6 +103,46 @@ test("Без системных действий приложение остав
   expect(state.writes).toEqual(["/setup/lan/invite"]);
 });
 
+test("Windows объясняет отсутствие установщика до нажатия и сохраняет второй выбор", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).sccDistribution = { v: 1, platform: "windows-x64", signature: "unknown",
+      packages: { "windows-x64": "missing" } };
+  });
+  const { state, section, win, apple, link } = await setup(page, true);
+  await expect(win).toBeDisabled();
+  await expect(apple).toBeEnabled();
+  await expect(section).toContainText("Установщик для Windows x64 пока недоступен");
+  await expect(link).toHaveCount(0);
+  expect(state.requests).toBe(0);
+  expect(state.writes).toEqual([]);
+});
+
+test("Без доступных установщиков Mac сразу предлагает приглашение без сети", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const messages: unknown[] = [];
+  await page.exposeFunction("record", (value: unknown) => messages.push(value));
+  await page.addInitScript(() => {
+    const app = window as any;
+    app.sccDistribution = { v: 1, platform: "macos-arm64", signature: "unknown",
+      packages: { "windows-x64": "missing", "macos-arm64": "missing" } };
+    app.webkit = { messageHandlers: { scc: { postMessage: app.record } } };
+  });
+  const { state, section, win, apple, link } = await setup(page, true);
+  await expect(section).toContainText("пока нет доступных установщиков");
+  for (const option of [win, apple]) {
+    await expect(option).toBeDisabled();
+    await expect(option).toHaveAccessibleName(/Недоступен/);
+    await option.evaluate(button => button.click());
+  }
+  await expect(link).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await section.getByText("Добавить компьютер").click();
+  await expect(section).toContainText(code);
+  expect(messages).toEqual([]);
+  expect(state.requests).toBe(0);
+  expect(state.writes).toEqual(["/setup/lan/invite"]);
+});
+
 for (const shell of ["windows-x64", "macos-arm64"]) {
   test("Системный выбор комплекта и повтор без дублирования приглашений · " + shell, async ({ page }) => {
     const calls: unknown[] = [];
@@ -111,8 +151,8 @@ for (const shell of ["windows-x64", "macos-arm64"]) {
     await page.addInitScript(platform => {
       const local = window as any;
       const status = ["offline", "invalid_source", "invalid_digest", "invalid_signature",
-        "denied", "cancelled", "saved"];
-      const info = local.sccDistribution = { v: 1, platform, packages: {} as Record<string, string> };
+        "cancelled", "unsupported_version", "saved", "denied"];
+      const info = local.sccDistribution = { v: 1, platform, packages: { "windows-x64": "cached" } as Record<string, string> };
       const send = async (command: any) => {
         await local.record(command);
         const reply = status.shift();
@@ -137,13 +177,19 @@ for (const shell of ["windows-x64", "macos-arm64"]) {
     }, shell);
     const { state, section, link, win, apple } = await setup(page, true);
     expect(calls).toEqual([]);
+    await expect(win).toHaveAccessibleName(/На диске/);
+    await expect(apple).toHaveAccessibleName(/Проверить/);
+    await expect(section).not.toContainText("Проверенный комплект сохранён");
     const messages = ["Нет связи", "подтвердить источник", "содержимое файла", "подтвердить подпись издателя",
-      "пока не опубликован", "Сохранение отменено", "Проверенный комплект сохранён"];
+      "Сохранение отменено", "не может проверить установщик", "Проверенный комплект сохранён", "пока недоступен"];
     for (const [index, message] of messages.entries()) {
       const option = index % 2 === 0 ? win : apple;
       await option.evaluate(button => { button.click(); button.click(); });
       await expect(section).toContainText(message);
-      await expect(option).toBeEnabled();
+      if (index === messages.length - 1) {
+        await expect(option).toBeDisabled();
+        await expect(win).toBeEnabled();
+      } else await expect(option).toBeEnabled();
       expect(calls[index]).toEqual({ v: 1, action: "package", release: "stable",
         platform: index % 2 === 0 ? "windows-x64" : "macos-arm64", id: expect.stringMatching(/^[a-f0-9]{32}$/) });
       await expect(link).toHaveCount(0);

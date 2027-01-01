@@ -51,25 +51,38 @@ function DesktopInstaller({ provider, onFailure }: Props) {
   const [target, setTarget] = useState<Target>();
   const { send, pending, saved, problem, outcome } = useDistribution(provider, onFailure);
   const info = installation();
+  const systems = Object.keys(targets) as Target[];
+  const missing = systems.filter(os => info?.packages?.[os] === "missing");
   return <section className="desktop-installer" aria-label="Установщик SCC">
     <div>
       <h2>Комплект для второго компьютера</h2>
-      {info && <p>Выберите систему, чтобы проверить и сохранить установщик. SCC сначала проверит имеющуюся копию.
-        Для получения нового файла нужен интернет.</p>}
+      {info && (missing.length === systems.length ?
+        <p className="installer-result">В этом приложении пока нет доступных установщиков. Если SCC уже есть на втором компьютере, можно сразу создать приглашение.</p> :
+        <p>Выберите систему второго компьютера. SCC сначала проверит сохранённую копию.
+          Для загрузки нового установщика нужен интернет.</p>)}
     </div>
     {info ? <div className="installer-platforms">
-      {(Object.keys(targets) as Target[]).map(os =>
-        <button key={os} type="button" className="btn" aria-pressed={target === os}
-          disabled={pending} onClick={() => { setTarget(os); void send(os); }}>
-          {targets[os]}<span aria-hidden="true">{info.packages?.[os] === "cached" ? "На диске" : "→"}</span>
-        </button>)}
+      {systems.map(os => {
+        const availability = info.packages?.[os];
+        const label = availability === "missing" ? "Недоступен" : availability === "cached" ? "На диске" : "Проверить";
+        return <button key={os} type="button" className="btn" aria-pressed={target === os}
+          disabled={pending || availability === "missing"} onClick={() => { setTarget(os); void send(os); }}>
+          {targets[os]}<span>{label}</span>
+        </button>;
+      })}
     </div> : <p>В этой версии SCC получение установщика недоступно. Можно использовать готовый комплект.</p>}
+    {!target && missing.length === 1 && <p className="installer-result" role="status">
+      Установщик для {targets[missing[0]]} пока недоступен. Если у вас уже есть комплект, установите его на втором компьютере.
+    </p>}
     {target && <div role="status" className="installer-result">
       <strong>{targets[target]}</strong>
       {pending ? <p>Проверяем выпуск, файл и подпись издателя. Подтвердите сохранение в системном окне.</p> :
         saved ? <p>Проверенный комплект сохранён. Передайте его на второй компьютер и откройте там SCC.</p> :
         info?.packages?.[target] === "missing" && outcome === "denied" ?
-          <p>Для этой системы комплект пока не опубликован.</p> : <p>{problem}</p>}
+          <p>Установщик для этой системы пока недоступен в SCC.</p> :
+        outcome === "unsupported_version" ?
+          <p>Эта версия SCC не может проверить установщик для выбранной системы. Используйте готовый комплект.</p> :
+          <p>{problem}</p>}
     </div>}
   </section>;
 }
