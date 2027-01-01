@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
 import { ApiProvider, isProviderError } from "../provider";
 import type { DeviceAgent, Folder, Node } from "../types";
-import { attempts, confirmedCopy, eligible, steps, terminal } from "./contract";
+import { attempts, cancelledAccess, confirmedCopy, eligible, steps, terminal } from "./contract";
 import type { Plan, ShareAction, ShareState } from "./contract";
 import "./share.css";
 
@@ -309,6 +309,52 @@ function Review({ plan, nodes }: { plan: Plan; nodes: Node[] }) {
   );
 }
 
+function CancelledAccess({
+  plan,
+  provider,
+  onFailure,
+}: Pick<Props, "provider" | "onFailure"> & { plan: Plan }) {
+  const [access, setAccess] = useState<"reading" | "revoked" | "other" | "unknown">("reading");
+  const [revision, retry] = useState(0);
+  const { agent_id, target_node_id } = plan;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function read() {
+      try {
+        const agent = await provider.agentStatus(agent_id, signal);
+        if (!signal.aborted) setAccess(cancelledAccess(agent, agent_id, target_node_id));
+      } catch (error) {
+        if (signal.aborted) return;
+        onFailure(error);
+        setAccess("unknown");
+      }
+    }
+    void read();
+    return () => controller.abort();
+  }, [provider, agent_id, target_node_id, onFailure, revision]);
+
+  if (access === "other") return null;
+  if (access === "reading") return <p role="status">Проверяем доступ второго компьютера…</p>;
+  return access === "revoked" ? (
+    <p className="share-warning" role="status">
+      Доступ второго компьютера отозван. Для нового обмена подключите его
+      заново в разделе «Устройства».
+    </p>
+  ) : (
+    <div className="share-warning">
+      <p role="status">Не удалось проверить доступ второго компьютера.</p>
+      <button className="btn" onClick={() => {
+        setAccess("reading");
+        retry((value) => value + 1);
+      }}>
+        Проверить доступ
+      </button>
+    </div>
+  );
+}
+
 function Verify({
   plan,
   provider,
@@ -550,7 +596,7 @@ export function ShareDialog(props: Props) {
           <Icon name="close" />
         </button>
       </div>
-      {notice && (
+      {notice && data?.phase !== "cancelled" && (
         <p className="share-warning" role="status">
           {notice}
         </p>
@@ -585,6 +631,14 @@ export function ShareDialog(props: Props) {
                 Часть изменений могла примениться. Восстановите связь. Перед
                 продолжением SCC проверит выполненные шаги.
               </p>
+            )}
+            {plan.phase === "cancelled" && (
+              <CancelledAccess
+                key={`${plan.operation}:${plan.agent_id}:${plan.target_node_id}`}
+                plan={plan}
+                provider={provider}
+                onFailure={onFailure}
+              />
             )}
             <Review plan={plan} nodes={props.nodes} />
             {plan.phase === "verified" ? (
