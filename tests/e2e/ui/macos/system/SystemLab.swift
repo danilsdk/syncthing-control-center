@@ -22,6 +22,7 @@ func checkSystemAccess(_ window: NSWindow, owner: Bool) async throws {
           LoginSetting.setting == .blocked else { throw SystemFailure.changed }
     try await delegate.system.probe(window, owner: owner)
     if owner {
+        try checkRequestIdentity()
         try await checkSaveDialog(window)
         try checkTransferPublication(laboratoryHome().resolvingSymlinksInPath())
     } else {
@@ -31,10 +32,8 @@ func checkSystemAccess(_ window: NSWindow, owner: Bool) async throws {
     }
 }
 
-// No UNUserNotificationCenter or OS permission prompts in the lab. Exercise
-// the same decoder, deduplication and navigation inside the running WKWebView.
-@MainActor
-private func checkDeviceRequests(_ window: NSWindow) async throws {
+// No UNUserNotificationCenter or OS permission prompts in the lab.
+private func checkRequestIdentity() throws {
     let id = UUID()
     let operation = id.uuidString.lowercased()
     let file = operation.replacingOccurrences(of: "-", with: "")
@@ -52,42 +51,44 @@ private func checkDeviceRequests(_ window: NSWindow) async throws {
     history.record(folder)
     guard !history.contains(request) else { throw SystemFailure.changed }
     history.record(request)
-    guard history.contains(folder), history.contains(request), !history.contains(.folder(UUID()))
+    guard history.contains(folder), history.contains(request), !history.contains(.folder(UUID())),
+          folder.key == "folder:" + operation, request.key == "file:" + file
     else { throw SystemFailure.changed }
+}
 
-    // Use the rendered lab window. An off-screen second web view may not
-    // have laid out its document when isLoading becomes false.
+@MainActor
+private func checkDeviceRequests(_ window: NSWindow) async throws {
     guard let lab = window.contentView as? WKWebView else { throw SystemFailure.changed }
+    let id = UUID()
+    let operation = id.uuidString.lowercased()
+    let fileID = operation.replacingOccurrences(of: "-", with: "")
+    // Keep page state separate from the real account. Exercise the exact
+    // production script with an explicit request key and a private DOM.
     let probe = """
-        const shareState = {phase:'offered', operation, direct:{phase:'requested', id:file}};
-        let target = '';
+        const reveal = (document, shareState, expected) => {
+        """ + DesktopSystem.showRequest + """
+        };
+        const data = {phase:'offered', operation:folderID, direct:{phase:'requested', id:fileID}};
         const container = document.createElement('div');
         const fixture = container.attachShadow({mode:'closed'});
-        for (const id of ['sharing','peer-transfer']) {
-            const element = document.createElement('section');
-            element.id = id;
-            element.textContent = id;
-            element.hidden = id === 'peer-transfer' && hidden;
-            element.scrollIntoView = () => { target = id };
-            fixture.append(element);
-        }
+        const section = document.createElement('section');
+        section.textContent = 'SCC';
+        fixture.append(section);
         document.body.append(container);
         try {
-            const revealed = ((document) => {
-        """ + DesktopSystem.showRequest + """
-            })(fixture);
-            return revealed ? target : 'unchanged';
+            section.id = 'sharing';
+            if (!reveal(fixture, data, folderKey) || reveal(fixture, data, staleKey)) return false;
+            section.id = 'peer-transfer';
+            if (!reveal(fixture, data, fileKey)) return false;
+            section.hidden = true;
+            return !reveal(fixture, data, fileKey);
         } finally { container.remove(); }
         """
-    func selected(_ value: DeviceRequest, hidden: Bool = false) async throws -> String? {
-        let out = try await lab.callAsyncJavaScript(probe, arguments: [
-            "expected": value.key, "operation": operation, "file": file, "hidden": hidden
-        ], in: nil, in: .defaultClient)
-        return out as? String
-    }
-    guard try await selected(folder) == "sharing", try await selected(request) == "peer-transfer",
-          try await selected(request, hidden: true) == "unchanged",
-          try await selected(.folder(UUID())) == "unchanged" else { throw SystemFailure.changed }
+    let result = try await lab.callAsyncJavaScript(probe, arguments: [
+        "folderID": operation, "fileID": fileID, "folderKey": DeviceRequest.folder(id).key,
+        "fileKey": DeviceRequest.file(fileID).key, "staleKey": DeviceRequest.folder(UUID()).key
+    ], in: nil, in: .page)
+    guard result as? Bool == true else { throw SystemFailure.changed }
 }
 
 @MainActor
