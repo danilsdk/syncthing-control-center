@@ -10,7 +10,7 @@ using System.Web.Script.Serialization;
 
 namespace SCC {
     // All calls run off the UI thread, without the WebView's networking stack.
-    internal sealed class Channel {
+    internal sealed partial class Channel {
         internal readonly string Origin;
         internal readonly string Generation;
         internal readonly string Profile;

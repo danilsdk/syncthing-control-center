@@ -20,6 +20,16 @@ namespace SCC {
             Application.SetCompatibleTextRenderingDefault(false);
             Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SCC Local");
             Kit = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Core");
+#if SCC_PREVIEW
+            Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SCC Preview A45");
+            try {
+                Startup.SafeDirectory(Home);
+                Startup.SafeDirectory(Path.Combine(Home, "share-demo"));
+            } catch (Exception) {
+                MessageBox.Show("Не удалось открыть тестовую папку. Проверьте права на запись.", "SCC");
+                return 1;
+            }
+#endif
 #if SCC_LAB
             if (!Lab.Configure(args)) return 3;
 #else
@@ -50,7 +60,7 @@ namespace SCC {
 #endif
         }
 
-        static bool ProfileBusy() {
+        internal static bool ProfileBusy() {
             if (!Directory.Exists(Home)) return false;
             if ((File.GetAttributes(Home) & FileAttributes.ReparsePoint) != 0) throw new IOException();
             string path = Path.Combine(Home, "instance.lock");
@@ -73,7 +83,7 @@ namespace SCC {
             if (!File.Exists(python) || !File.Exists(script)) throw new FileNotFoundException();
             string arguments = "-I -B -S \"" + script + "\" --desktop";
             if (Background) arguments += " --background";
-#if SCC_LAB
+#if SCC_LAB || SCC_PREVIEW
             arguments += " --isolated-profile \"" + Home + "\"";
 #endif
             using (Process.Start(new ProcessStartInfo(python, arguments) {
