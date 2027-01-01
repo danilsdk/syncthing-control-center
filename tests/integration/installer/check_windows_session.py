@@ -7,6 +7,9 @@ import os
 import secrets
 import subprocess
 import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from ctypes import wintypes
 from pathlib import Path
@@ -63,9 +66,22 @@ def check_locked(path):
     assert probe.retried
 
 
+def hold_during_shutdown(session, pid, acquired):
+    # Wait for the real server to stop before releasing the sharing violation.
+    # The extra interval keeps a reader present when the launcher removes session.
+    with locked_file(session):
+        acquired.set()
+        deadline = time.monotonic() + 110
+        while pid.exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Database did not stop")
+            time.sleep(0.02)
+        time.sleep(0.4)
+
+
 def check(package, profile):
     session = profile / "session"
-    with run(package, profile) as (client, proc):
+    with ThreadPoolExecutor(max_workers=1) as pool, run(package, profile) as (client, proc):
         client.change("center")
         wait_for(lambda: client.stage("source"), proc)
         client.change("source/managed")
@@ -106,7 +122,15 @@ if seen != [(Path(sys.argv[-1]) / "session").read_text("ascii")]:
         assert proc.poll() is None and pid.read_bytes().splitlines()[0] == before
         assert Session(session).origin == client.origin
         client.call("/health/ready")
-        print("Share denial, retry, foreground hand-off and same database process OK")
+        print("Share denial, retry, foreground hand-off and same database process OK", flush=True)
+        acquired = threading.Event()
+        holding = pool.submit(hold_during_shutdown, session, pid, acquired)
+        if not acquired.wait(5):
+            holding.result(timeout=1)
+            raise TimeoutError("Session was not locked")
+    holding.result()
+    assert not session.exists() and not pid.exists() and proc.returncode == 0
+    print("Server stopped while session was locked, hand-off removed after release")
 
 
 if __name__ == "__main__":
