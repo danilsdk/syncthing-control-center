@@ -22,9 +22,12 @@ func checkSystemAccess(_ window: NSWindow, owner: Bool) async throws {
           LoginSetting.setting == .blocked else { throw SystemFailure.changed }
     try await delegate.system.probe(window, owner: owner)
     if owner {
-        try await checkDeviceRequests(window)
         try await checkSaveDialog(window)
         try checkTransferPublication(laboratoryHome().resolvingSymlinksInPath())
+    } else {
+        // Navigation has no owner capability. Exercise it after the observer's
+        // maintenance denial, separately from the owner's file operations.
+        try await checkDeviceRequests(window)
     }
 }
 
