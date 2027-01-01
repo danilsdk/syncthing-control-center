@@ -294,5 +294,9 @@ class Connection(socketserver.BaseRequestHandler):
         send(self.request, self.server.public)
         with self.server.context.wrap_socket(self.request, server_side=True) as channel:
             request = json.loads(receive(channel))
-            answer = self.server.handler.dispatch(request, self.server.pin)
+            if isinstance(request, dict) and request.get("op") == "direct":
+                addresses = (channel.getsockname()[0], channel.getpeername()[0])
+                answer = self.server.handler.dispatch(request, self.server.pin, addresses)
+            else:
+                answer = self.server.handler.dispatch(request, self.server.pin)
             send(channel, json.dumps(answer).encode())
