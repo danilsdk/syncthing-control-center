@@ -23,6 +23,8 @@ def events(role, data):
     expected = CENTER if role == "center" else DEVICE
     found = []
     for line in data.decode("utf-8", "replace").splitlines():
+        if role == "center" and re.fullmatch(r"lookup (?:source|list) [1-4]", line):
+            print(line, flush=True)
         if match := re.fullmatch("peer-" + role + " ([a-z-]+)", line):
             event = match[1]
             if event.removeprefix("timeout-") in expected:
