@@ -268,6 +268,19 @@ def preview_on_runner(kit):
         report(event)
 
 
+def check_peer_evidence(output):
+    rows = [line for line in output.splitlines() if line.startswith("peer-")]
+    center = (
+        "login folder source choose preview request written done list "
+        "version fetch directory accept saved restored passed"
+    )
+    device = "offer allow written read receipt passed"
+    expected = [f"peer-center {event}" for event in center.split()]
+    expected += [f"peer-device {event}" for event in device.split()]
+    if rows != [*expected, "peer-readback 756000"]:
+        raise CheckFailed("Missing or repeated paired WKWebView evidence")
+
+
 def diagnostic(output):
     """Reconstruct locations from an allowlist. No arbitrary child output in CI."""
     locations = []
@@ -279,8 +292,16 @@ def diagnostic(output):
             line,
         ):
             locations.append(f"{match[1]}.swift:{match[2]}:{match[3]}")
+        elif match := re.fullmatch(
+            r"peer-(center|device) ((?:timeout-)?(?:login|folder|source|choose|preview|request|"
+            r"written|done|list|version|fetch|directory|accept|saved|restored|passed|offer|"
+            r"allow|read|receipt))",
+            line,
+        ):
+            locations.append(f"{match[1]} {match[2]}")
         elif match := re.search(
             r"[/\\](check_runtime|check_restart|check_input|check_window|check_pairing|build|"
+            r"check_peer_windows|check_direct|check_peer_tls|"
             r'check_image|image|package)\.py", '
             r"line ([0-9]{1,5})\b",
             line,
@@ -525,6 +546,56 @@ def attach_system_menu(host):
             file.write(source.read_bytes())
 
 
+def files_on_runner(host, work):
+    """Keep the original main build and its window and image gates independent."""
+    source = ROOT / ".scc-files"
+    if (
+        host != ROOT / ".scc-mac"
+        or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+        or source.resolve() != source
+        or not (source / "frontend/src/desktop/files/PeerTransfer.tsx").is_file()
+    ):
+        raise CheckFailed("Paired windows require pinned B29 and B32 lab sources")
+    stage = work / "peer"
+    stage.mkdir()
+    kit = build_kit("WKWebView", stage, source)
+    digest = hashlib.sha256((kit / "manifest.json").read_bytes()).hexdigest()
+    report(f"WKWebView paired B32 integration manifest SHA-256: {digest}")
+    native = ROOT / "tests/e2e/ui/desktop/native"
+    target = stage / "deploy/macos/window"
+    target.mkdir(parents=True)
+    for name in ("Main.swift", "Channel.swift", "build.py"):
+        original = host / "deploy/macos/window" / name
+        if original.resolve() != original:
+            raise CheckFailed("Expected plain B29 host sources")
+        shutil.copyfile(original, target / name)
+    lab = stage / "tests/e2e/ui/macos/window/Lab.swift"
+    lab.parent.mkdir(parents=True)
+    shutil.copyfile(native / "PeerLab.swift", lab)
+    app = stage / "Peers.app"
+    run(
+        "WKWebView paired host",
+        sys.executable,
+        target / "build.py",
+        "--kit",
+        kit,
+        "--output",
+        app,
+        "--lab",
+    )
+    result = run(
+        "WKWebView paired files",
+        sys.executable,
+        native / "check_peer_windows.py",
+        source,
+        app,
+        timeout=600,
+    )
+    check_peer_evidence(result)
+    report("PASS WKWebView pair: HTTPS both ways, restored receipt, three 756000-byte files")
+    report("NOT TESTED in paired windows: system pickers, installed apps or a physical network")
+
+
 def exercise(engine, work, host, source, kit):
     runtime = source / "tests/integration/desktop/runtime"
     core = run("desktop runtime", sys.executable, runtime / "check_runtime.py", kit)
@@ -604,6 +675,7 @@ def main():
     parser.add_argument("--engine", choices=ENGINES.values(), required=True)
     parser.add_argument("--preview-on-runner", action="store_true")
     parser.add_argument("--menu-on-runner", action="store_true")
+    parser.add_argument("--files-on-runner", action="store_true")
     parser.add_argument("--image-on-runner", action="store_true")
     parser.add_argument("--kit", type=Path, help="Local full lab kit instead of a fresh CI build")
     parser.add_argument("--runtime", type=Path, default=ROOT)
@@ -644,6 +716,10 @@ def main():
             if not passed:
                 raise CheckFailed("Image tests require a working native Mac window")
             image_on_runner(host, pristine, digest)
+        if args.files_on_runner:
+            if engine != "WKWebView" or not passed or args.kit or source != ROOT:
+                raise CheckFailed("Require a fresh Mac build and a working window")
+            files_on_runner(host, work)
         if args.preview_on_runner:
             if engine != "WebView2" or not passed or args.kit or host != ROOT or source != ROOT:
                 raise CheckFailed("Require a fresh Windows build with a working window")

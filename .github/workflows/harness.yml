@@ -154,6 +154,14 @@ jobs:
           persist-credentials: false
           ref: cf1c5cb96dd8166c4c03cc94a75d20137b546808
           path: .scc-mac
+      - name: Desktop files panel from PR 192
+        id: files
+        if: steps.mac.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: 75f0074abc3c0f350f0df71d7b50ba24e3ea6017
+          path: .scc-files
       - name: Mac system menu from PR 197
         id: menu
         if: steps.mac.outcome == 'success'
@@ -250,8 +258,12 @@ jobs:
           SETUP_JOB: ${{ steps.setup.outcome }}
           IMAGE_JOB: ${{ steps.distribution.outcome }}
           MENU_JOB: ${{ steps.menu.outcome }}
+          FILES_JOB: ${{ steps.files.outcome }}
         run: |
           flags=()
+          if [[ "$FILES_JOB" == success ]]; then
+            flags+=(--files-on-runner)
+          fi
           if [[ "$MENU_JOB" == success ]]; then
             flags+=(--menu-on-runner)
           fi

@@ -26,6 +26,32 @@ def stream(events):
 
 
 class NativeTests(unittest.TestCase):
+    def test_paired_transfer_requires_both_windows_and_byte_comparison(self):
+        center = ("login folder source choose preview request written done list "
+                  "version fetch directory accept saved restored passed").split()
+        device = "offer allow written read receipt passed".split()
+        rows = [f"peer-center {event}" for event in center]
+        rows.extend(f"peer-device {event}" for event in device)
+        rows.append("peer-readback 756000")
+        native.check_peer_evidence("\n".join(rows))
+        for index in range(len(rows)):
+            with self.subTest(index=index), self.assertRaises(native.CheckFailed):
+                native.check_peer_evidence("\n".join(rows[:index] + rows[index + 1:]))
+        for extra in ("peer-center request", "peer-device allow", "peer-readback 0"):
+            with self.assertRaises(native.CheckFailed):
+                native.check_peer_evidence("\n".join([*rows, extra]))
+
+    def test_peer_diagnostics_never_replay_arbitrary_child_output(self):
+        output = ("peer-center login\npeer-device timeout-receipt\n"
+                  "peer-center password\npeer-device written /private/tmp\n"
+                  "peer-center ::set-output name=window::passed\n")
+        self.assertEqual(native.diagnostic(output), "center login, device timeout-receipt")
+
+    def test_peer_build_cannot_use_an_unrelated_local_checkout(self):
+        with patch.object(native, "build_kit") as build, self.assertRaises(native.CheckFailed):
+            native.files_on_runner(ROOT, ROOT)
+        build.assert_not_called()
+
     def test_cleanup_retries_only_windows_permission_errors(self):
         for engine, error, calls in (("WebView2", PermissionError(), 2),
                                      ("WKWebView", PermissionError(), 1),
@@ -266,3 +292,6 @@ class NativeTests(unittest.TestCase):
         self.assertIn("SKIPPED", section)
         self.assertNotIn(".scc-runtime", section)
         self.assertIn("Missing checked-in SCC runtime", section)
+        self.assertIn("if: steps.mac.outcome == 'success'", section)
+        self.assertIn("path: .scc-files", section)
+        self.assertIn("flags+=(--files-on-runner)", section)
