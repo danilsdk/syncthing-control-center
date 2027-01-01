@@ -49,7 +49,7 @@ final class DesktopSystem: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         add(NSMenuItem(), "Открыть SCC", #selector(openApp))
         add(login, "Запускать при входе", #selector(changeLogin))
-        add(alerts, "Уведомления о приглашениях…", #selector(enableNotices))
+        add(alerts, "Уведомления о запросах…", #selector(enableNotices))
         menu.addItem(.separator())
         add(finish, "Завершить SCC…", #selector(quit))
         item.button?.title = "SCC"
@@ -106,8 +106,10 @@ final class DesktopSystem: NSObject, NSMenuDelegate {
                    !self.window.isVisible, self.notices != nil {
                     let operation = try? await client.invitation()
                     guard self.access === client, !Task.isCancelled else { return }
-                    if !self.window.isVisible {
+                    if !self.window.isVisible, self.fresh?.stage == "paired" {
                         await self.notices?.publish(operation)
+                    } else {
+                        self.notices?.clear()
                     }
                 } else {
                     self.notices?.clear()
@@ -239,18 +241,32 @@ final class DesktopSystem: NSObject, NSMenuDelegate {
         }
     }
 
-    private func openRequest(_ operation: UUID) {
+    private func openRequest(_ operation: DeviceRequest) {
         reveal()
         guard let source = access, let view = browser, fresh?.stage == "paired" else { return }
         let current = revision
         Task {
             guard let active = try? await source.invitation(), active == operation,
                   let state = try? await source.status(), state.role == "device", state.stage == "paired",
-                  state.operation == nil, revision == current, source === access, browser === view else { return }
-            _ = try? await view.evaluateJavaScript(
-                "document.querySelector('#sharing:not([hidden])')?.scrollIntoView(); true")
+                  state.mutable, revision == current, source === access, browser === view,
+                  window.isVisible, window.attachedSheet == nil, source.showsWizard(view) else { return }
+            _ = try? await view.callAsyncJavaScript(Self.showRequest,
+                arguments: ["expected": operation.key], in: nil, in: .page)
         }
     }
+
+    // A background web view may still be displaying a different operation.
+    // Navigating to the matching section cannot grant consent.
+    static let showRequest = """
+        if (typeof shareState === 'undefined' || !shareState || document.querySelector('dialog[open]')) return false;
+        const file = expected.startsWith('file:');
+        const match = file ? shareState.direct?.phase === 'requested' && 'file:' + shareState.direct.id === expected
+                           : shareState.phase === 'offered' && 'folder:' + shareState.operation === expected;
+        const section = document.querySelector(file ? '#peer-transfer' : '#sharing');
+        if (!match || !section?.getClientRects().length) return false;
+        section.scrollIntoView();
+        return true;
+        """
 
     func saveReport(_ view: WKWebView, id: String) async -> String {
         guard !busy, view === browser, window.isVisible, window.attachedSheet == nil,

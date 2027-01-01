@@ -174,16 +174,17 @@ final class SystemAccess {
         _ = try await request(.stop, cookie: expected.session, token: expected.csrf)
     }
 
-    func invitation() async throws -> UUID? {
+    func invitation() async throws -> DeviceRequest? {
         let data = try await request(.local)
         guard let state = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               state["stage"] as? String == "paired", state["link"] as? String == "online",
               let summary = state["device_summary"] as? [String: Any], summary["fresh"] as? Bool == true
         else { return nil }
         let offer = try await request(.sharing)
-        guard let item = try JSONSerialization.jsonObject(with: offer) as? [String: Any],
-              item["phase"] as? String == "offered", let ttl = item["expires"] as? Int, ttl > 0,
-              let id = item["operation"] as? String else { return nil }
-        return UUID(uuidString: id)
+        return try DeviceRequest.pending(offer)
+    }
+
+    func showsWizard(_ view: WKWebView) -> Bool {
+        valid && view === browser && !view.isLoading && view.url?.absoluteString == channel.origin + "/setup/"
     }
 }

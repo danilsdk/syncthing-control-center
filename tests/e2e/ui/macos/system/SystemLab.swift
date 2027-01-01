@@ -1,6 +1,7 @@
 #if SCC_LAB
 import AppKit
 import Foundation
+import WebKit
 
 @MainActor
 func checkSystemAccess(_ window: NSWindow, owner: Bool) async throws {
@@ -21,9 +22,61 @@ func checkSystemAccess(_ window: NSWindow, owner: Bool) async throws {
           LoginSetting.setting == .blocked else { throw SystemFailure.changed }
     try await delegate.system.probe(window, owner: owner)
     if owner {
+        try await checkDeviceRequests()
         try await checkSaveDialog(window)
         try checkTransferPublication(laboratoryHome().resolvingSymlinksInPath())
     }
+}
+
+// No UNUserNotificationCenter or OS permission prompts in the lab. Exercise
+// the same decoder, deduplication and navigation in a disposable WKWebView.
+@MainActor
+private func checkDeviceRequests() async throws {
+    let id = UUID()
+    let operation = id.uuidString.lowercased()
+    let file = operation.replacingOccurrences(of: "-", with: "")
+    func pending(_ phase: String, _ seconds: Int, _ direct: String? = nil) throws -> DeviceRequest? {
+        var object: [String: Any] = ["phase": phase, "operation": operation, "expires": seconds]
+        if let direct { object["direct"] = ["phase": "requested", "id": direct, "choice": "unused"] }
+        return try DeviceRequest.pending(JSONSerialization.data(withJSONObject: object))
+    }
+    guard let folder = try pending("offered", 5), folder == .folder(id),
+          let request = try pending("idle", 0, file), request == .file(file),
+          try pending("offered", 0) == nil, try pending("cancelled", 10) == nil,
+          try pending("idle", 0, "invalid") == nil, try pending("idle", 0, operation) == nil
+    else { throw SystemFailure.changed }
+    var history = RequestHistory()
+    history.record(folder)
+    guard !history.contains(request) else { throw SystemFailure.changed }
+    history.record(request)
+    guard history.contains(folder), history.contains(request), !history.contains(.folder(UUID()))
+    else { throw SystemFailure.changed }
+
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    let lab = WKWebView(frame: NSRect(x: 0, y: 0, width: 540, height: 400), configuration: config)
+    lab.loadHTMLString("<section id='sharing'></section><section id='peer-transfer'></section>", baseURL: nil)
+    for _ in 0..<100 where lab.isLoading { try await Task.sleep(nanoseconds: 50_000_000) }
+    let probe = """
+        const shareState = {phase:'offered', operation, direct:{phase:'requested', id:file}};
+        let target = '';
+        for (const element of document.querySelectorAll('section'))
+            element.scrollIntoView = () => { target = element.id };
+        document.querySelector('#peer-transfer').hidden = hidden;
+        const revealed = (() => {
+        """ + DesktopSystem.showRequest + """
+        })();
+        return revealed ? target : 'unchanged';
+        """
+    func selected(_ value: DeviceRequest, hidden: Bool = false) async throws -> String? {
+        let out = try await lab.callAsyncJavaScript(probe, arguments: [
+            "expected": value.key, "operation": operation, "file": file, "hidden": hidden
+        ], in: nil, in: .page)
+        return out as? String
+    }
+    guard try await selected(folder) == "sharing", try await selected(request) == "peer-transfer",
+          try await selected(request, hidden: true) == "unchanged",
+          try await selected(.folder(UUID())) == "unchanged" else { throw SystemFailure.changed }
 }
 
 @MainActor
