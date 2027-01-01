@@ -233,10 +233,11 @@ export class ApiProvider implements Provider {
         throw new ProviderError("Очередь не подтверждена.", "invalid_response");
       }
       if (response.status === 204) return undefined as T;
-      const payload = await response.json().catch(() => null);
+      const payload = await response.json().catch(() => undefined);
+      const peerAction = path.startsWith("/_desktop/peer/");
       if (!response.ok) {
         if (response.status === 401) this.session.clearAuthentication();
-        const code = path.startsWith("/_desktop/import/") && typeof payload?.detail === "string"
+        const code = (peerAction || path.startsWith("/_desktop/import/")) && typeof payload?.detail === "string"
           ? payload.detail : payload?.error?.code ?? "request_failed";
         const fallback =
           response.status === 404
@@ -248,6 +249,7 @@ export class ApiProvider implements Provider {
           response.status,
         );
       }
+      if (peerAction && response.status === 200 && payload === null) return payload as T;
       if (!payload || typeof payload !== "object")
         throw new ProviderError(
           "Сервер вернул некорректный ответ.",
@@ -628,6 +630,18 @@ export class ApiProvider implements Provider {
     const result = await this.request<unknown>("/_desktop/import/" + action, {
       ...this.maintenanceOptions(), method: "POST", signal, body: JSON.stringify({ copy, ...fields }),
     }, action === "pick" ? 190_000 : 25_000);
+    if (!this.desktop || this.currentUser !== owner)
+      throw new ProviderError("Сеанс изменился.", "setup_required");
+    return result;
+  }
+  async peerTransfer(command: import("./desktop/files/peer").PeerCommand, signal: AbortSignal) {
+    const owner = this.currentUser;
+    if (!this.desktop || !owner || (owner.role !== undefined && owner.role !== "administrator"))
+      throw new ProviderError("Войдите как владелец центра.", "setup_required");
+    const { action, ...fields } = command;
+    const result = await this.request<unknown>("/_desktop/peer/" + action, {
+      ...this.maintenanceOptions(), method: "POST", signal, body: JSON.stringify(fields),
+    }, action === "send" || action === "fetch" ? 190_000 : 25_000);
     if (!this.desktop || this.currentUser !== owner)
       throw new ProviderError("Сеанс изменился.", "setup_required");
     return result;

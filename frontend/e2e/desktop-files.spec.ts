@@ -20,6 +20,7 @@ async function desktop(page: Page) {
       state.outside.push(url.origin);
       return route.abort();
     }
+    if (path === "/_desktop/peer/status") return route.fulfill({ json: null });
     if (path === "/_desktop/import/status") state.reads++;
     else if (request.method() !== "GET") state.writes.push(path);
     if (path.startsWith("/_desktop/import/")) {
@@ -284,3 +285,96 @@ test("После отмены доступ проверяется только �
   expect(state.writes).toEqual([]);
   expect(state.outside).toEqual([]);
 });
+
+for (const width of [390, 1366]) {
+  test("Разовый запрос, обрыв ответа и возврат без повторной записи · " + width, async ({page}) => {
+    await page.setViewportSize({width, height: 860});
+    const state = await desktop(page);
+    const operation = "bb876dd3-900e-457e-83a8-423000acd112";
+    const file = { filename: "Отчёт за год.pdf", sha256: "d".repeat(64), size: 207 };
+    const id = "b".repeat(32);
+    let status: Record<string, unknown> | null = null;
+    const actions: string[] = [];
+    let cancelled = true;
+    let conflict = true;
+    let foreign = true;
+    await page.route("**/_desktop/peer/*", route => {
+      const request = route.request();
+      const action = new URL(request.url()).pathname.split("/").pop()!;
+      const body = request.postDataJSON();
+      expect(request.method()).toBe("POST");
+      expect(request.headers()["x-csrf-token"]).toBe("fixture");
+      expect(request.headers()["x-scc-setup"]).toBe("desktop-v1");
+      if (action === "status") {
+        expect(body).toEqual({copy: folder});
+        return route.fulfill({ json: status });
+      }
+      if (action === "list") {
+        expect(body).toEqual({copy: folder});
+        const peer_device = foreign ? "other" : "d1";
+        foreign = false;
+        return route.fulfill({json: {copy: folder, operation, directory: "Обмен",
+          peer_device, local_device: "d0", read: false, write: false, verified: false,
+          phase: "available", observed_at: now, scan_at: now, files: [file]}});
+      }
+      actions.push(action);
+      if (action === "fetch" || action === "send") {
+        if (action === "fetch") {
+          expect(body).toEqual({operation, filename: file.filename, sha256: file.sha256});
+          if (cancelled) {
+            cancelled = false;
+            return route.fulfill({json: null});
+          }
+          if (conflict) {
+            conflict = false;
+            return route.fulfill({status: 409, json: {detail: "file_exists"}});
+          }
+        } else expect(body).toEqual({operation});
+        status = {copy: folder, operation, id, ...file, verified: false, device: "d1",
+          directory: action === "send" ? "Обмен" : "Отдельные копии", phase: "prepared", direction: action};
+        return route.fulfill({json: status});
+      }
+      expect(body).toEqual({id});
+      if (action === "cancel") {
+        status = null;
+        return route.fulfill({json: null});
+      }
+      expect(action).toBe("confirm");
+      status = {...status, phase: "waiting"};
+      return route.abort();
+    });
+    await page.goto(location);
+    const box = page.getByRole("region", {name: "Разовая передача"});
+    const click = (name: string) => box.getByRole("button", {name, exact:true}).click();
+    await click("Проверить источник");
+    await expect(box).toContainText("Нет доступа к источнику");
+    await expect(box.getByRole("combobox")).toHaveCount(0);
+    await click("Проверить источник");
+    await expect(box.getByRole("combobox")).toContainText(file.filename);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await click("Получить копию в другую папку");
+    await expect(box).toContainText("Выбор отменён");
+    await click("Получить копию в другую папку");
+    await expect(box).toContainText("Такое имя уже занято");
+    await click("Проверить источник");
+    await click("Отправить файл на устройство");
+    await expect(box).toContainText("Запись на «Ноутбук»");
+    await click("Отменить передачу");
+    await click("Проверить источник");
+    await click("Получить копию в другую папку");
+    await expect(box).toContainText("Отдельные копии");
+    await click("Запросить согласие");
+    await expect(box).toContainText("Ответ не подтверждён");
+    await expect(box.getByRole("button", {name: "Запросить согласие"})).toHaveCount(0);
+    await click("Проверить состояние запроса");
+    await expect(box).toContainText("Ждём решения");
+    await page.reload();
+    await expect(box).toContainText("Ждём решения");
+    status = Object.assign({}, status, {phase: "saved"});
+    await expect(box).toContainText("Копия сохранена");
+    await click("Готово");
+    await expect(box.getByRole("button", {name:"Проверить источник"})).toBeVisible();
+    expect(actions).toEqual(["fetch","fetch","send","cancel","fetch","confirm","cancel"]);
+    expect(state.outside).toEqual([]);
+  });
+}

@@ -3,6 +3,7 @@ import { sizeLabel } from "../../files/transfer";
 import { isProviderError, type ApiProvider } from "../../provider";
 import type { DeliveryVersion, DeviceAgent, StorageSettings } from "../../types";
 import { available, published, selected, type Available, type Group, type Selection } from "./import";
+import { PeerTransfer } from "./PeerTransfer";
 
 type Props = {
   provider: ApiProvider; copy: string; storage: StorageSettings; folderId: string;
@@ -19,8 +20,12 @@ export function LocalImport(props: Props) {
   const peer = members.find(member => member && member !== source);
   if (members.length !== 2 || !source || !peer || source.status !== "online" ||
       source.device_id === peer.device_id) return null;
-  return <ImportForm key={JSON.stringify([source.device_id, peer.device_id, folderId])}
-    {...props} group={{ copy, source, peer }} />;
+  const key = JSON.stringify([source.agent_id, peer.agent_id, source.device_id, peer.device_id, folderId]);
+  const group = { copy, source, peer };
+  return <>
+    <ImportForm key={"local" + key} {...props} group={group} />
+    <PeerTransfer key={"peer" + key} provider={props.provider} group={group} refresh={props.refresh} />
+  </>;
 }
 
 function failure(error: unknown) {

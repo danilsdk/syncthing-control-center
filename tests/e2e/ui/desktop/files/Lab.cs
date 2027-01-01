@@ -19,10 +19,11 @@ namespace SCC {
             stage = args[2];
             Program.Kit = Path.GetFullPath(args[0]);
             Program.Home = Path.Combine(root, "center");
-            Program.Background = false;
+            Program.Background = stage == "peer";
             if (Path.GetDirectoryName(root) != Path.GetTempPath().TrimEnd('\\') ||
-                !Regex.IsMatch(Path.GetFileName(root), @"\Ascc-consent-files-[a-f0-9]{24}\z") ||
-                !Regex.IsMatch(stage, @"\A(import|pending|resume|matched|archive|changed|offline)\z") ||
+                !Regex.IsMatch(Path.GetFileName(root), stage == "peer" ?
+                    @"\Ascc-peer-test-[a-f0-9]{32}\z" : @"\Ascc-consent-files-[a-f0-9]{24}\z") ||
+                !Regex.IsMatch(stage, @"\A(import|pending|resume|matched|archive|changed|offline|peer)\z") ||
                 (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0 ||
                 (File.GetAttributes(Program.Home) & FileAttributes.ReparsePoint) != 0 ||
                 !File.Exists(Path.Combine(Program.Home, "desktop.json")) ||
@@ -40,7 +41,7 @@ namespace SCC {
         }
 
         internal static async void Shown(MainWindow window) {
-            await Task.Delay(stage == "import" || stage == "pending" ? 205000 : 75000);
+            await Task.Delay(stage == "import" || stage == "pending" || stage == "peer" ? 205000 : 75000);
             if (!window.IsDisposed) { Record("timeout"); window.Close(); }
         }
 
@@ -62,6 +63,45 @@ namespace SCC {
                 .find(b => b.innerText.trim() === '" + label + @"');
                 if (!button || button.disabled) return false;
                 button.click(); return true;", step, limit);
+        }
+
+        static Task PeerButton(CoreWebView2 core, string label, string step) {
+            return Until(core, @"const el = [...document.querySelectorAll('.peer-files button')]
+                .find(b=>b.innerText.trim()==='" + label + @"');
+                if (!el || el.disabled) return false;
+                el.click(); return true;", step, 35000);
+        }
+
+        static Task PeerText(CoreWebView2 core, string label, string step) {
+            return Until(core, "return document.querySelector('.peer-files')?.innerText.includes('" +
+                label + "');", step, 40000);
+        }
+
+        static async Task Peer(CoreWebView2 core) {
+            await PeerButton(core, "Проверить источник", "list");
+            await PeerButton(core, "Отправить файл на устройство", "pick");
+            await PeerText(core, "Пример.txt", "preview");
+            await PeerButton(core, "Запросить согласие", "request");
+            await PeerText(core, "записан и прочитан", "written");
+            await PeerButton(core, "Готово", "done");
+            await PeerButton(core, "Проверить источник", "files");
+            await Until(core, @"const file = document.querySelector('.peer-files option');
+                if (file?.textContent.includes('Пример.txt')) return true;
+                const refresh = [...document.querySelectorAll('.peer-files button')]
+                    .find(b=>b.textContent==='Обновить список');
+                if (refresh && !refresh.disabled && Date.now() - (window.lastRefresh || 0)>2000) {
+                    window.lastRefresh=Date.now(); refresh.click();
+                }
+                return false;", "fresh-inventory", 65000);
+            await PeerButton(core, "Получить копию в другую папку", "cancel-dialog");
+            await PeerText(core, "Выбор отменён", "cancelled");
+            await PeerButton(core, "Получить копию в другую папку", "download");
+            await PeerText(core, "download-demo", "directory");
+            await PeerButton(core, "Запросить согласие", "accept");
+            await PeerText(core, "Копия сохранена", "saved");
+            await core.ExecuteScriptAsync("location.reload();");
+            await PeerText(core, "Копия сохранена", "restored");
+            Record("passed");
         }
 
         static async Task Import(CoreWebView2 core) {
@@ -113,8 +153,13 @@ namespace SCC {
                 await Until(core, @"return !!document.querySelector('#root .mast nav') &&
                     document.body.innerText.includes('admin');", "owner", 15000);
                 bool startImport = stage == "import" || stage == "pending";
-                string suffix = startImport || stage == "resume" ? "" : "?version=" + version;
+                string suffix = startImport || stage == "resume" || stage == "peer" ? "" : "?version=" + version;
                 await core.ExecuteScriptAsync("location.hash='#/files/" + folder + suffix + "';");
+                if (stage == "peer") {
+                    await Peer(core);
+                    Result = 0;
+                    return;
+                }
                 if (startImport) await Import(core);
                 if (stage == "pending") {
                     if (File.Exists(Path.Combine(root, "device", "share-demo", "desktop-check.txt")))

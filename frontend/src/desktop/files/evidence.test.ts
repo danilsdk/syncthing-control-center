@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DeliveryRecipient, DeliveryVersion, DeviceAgent } from "../../types";
 import { copyStatus, folderAccess } from "./evidence";
 import { available, published, selected } from "./import";
+import { offerFor, previewFor, sourceFor } from "./peer";
 
 const now = Date.parse("2026-03-29T04:30:00Z");
 const time = new Date(now).toISOString();
@@ -12,6 +13,34 @@ const agent: DeviceAgent = {
   folders: [{folder_id: "shared", allow_files: true, allow_pause: false}],
   observation: { folders: [{folder_id: "shared", can_verify_files: true, can_transfer_files: false}] },
 };
+describe("Разрешение на одну передачу", () => {
+  const group = { copy: "copy", source: agent, peer: { ...agent, device_id: "peer" } };
+  const operation = "54081c28-46f8-49ba-9402-74dc40321a53";
+  const file = { filename: "Копия.txt", sha256: "a".repeat(64), size: 12 };
+  const source = { phase: "available", copy: "copy", operation, directory: "Обмен",
+    local_device: "device", peer_device: "peer", files: [file], read: false, write: false,
+    verified: false, observed_at: time, scan_at: time } as const;
+  const ticket = { phase: "prepared", id: "c".repeat(32), operation, verified: false, ...file,
+    copy: "copy", direction: "fetch", device: "peer", directory: "Копии" } as const;
+
+  it("отвергает другую привязку, права без согласия, неверную версию и двусмысленное имя", () => {
+    expect(sourceFor(source, group)).toBe(true);
+    for (const fields of [{ read: true }, { write: true }, { peer_device: "unknown" }, { copy: "another" },
+      { files: [file, file] }, { files: [{ ...file, filename: "a\u202e.txt" }] }, { scan_at: null }])
+      expect(sourceFor({ ...source, ...fields }, group)).toBe(false);
+  });
+  it("связывает просмотр, запрос и квитанцию с одним и тем же файлом", () => {
+    const listing = { ...source, files: [file] };
+    const command = { action: "fetch", operation, filename: file.filename, sha256: file.sha256 } as const;
+    expect(previewFor(ticket, group, listing, command)).toBe(true);
+    expect(previewFor({ ...ticket, size: 10 }, group, listing, command)).toBe(false);
+    expect(offerFor({ ...ticket, phase: "saved" }, group, ticket)).toBe(true);
+    for (const fields of [{ phase: "written" }, { directory: "other" }, { phase: "toString" },
+      { device: "alien" }, { id: "1".repeat(32) }, { sha256: "1".repeat(64) }, { verified: true }])
+      expect(offerFor({ ...ticket, ...fields }, group, ticket)).toBe(false);
+  });
+});
+
 const recipient: DeliveryRecipient = {
   device_id: "device", state: "available", required: true, observed_at: time,
   confirmed_at: null, evidence: null,
