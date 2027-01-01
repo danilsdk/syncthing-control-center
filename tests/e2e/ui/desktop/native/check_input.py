@@ -13,7 +13,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 sys.path[:0] = [str(ROOT / "tests/integration/desktop/runtime"), str(HERE)]
-from check_native import INPUT_PASS, CheckFailed, graphical, native_workspace, run  # noqa: E402
+from check_native import (  # noqa: E402
+    INPUT_PASS,
+    CheckFailed,
+    build_windows_lab,
+    graphical,
+    native_workspace,
+)
 
 STEPS = (
     "choose",
@@ -28,29 +34,6 @@ STEPS = (
     "host-denied",
     "enter",
 )
-
-
-def build(work, sdk):
-    source = ROOT / "deploy/windows"
-    target = work / "deploy/windows"
-    shutil.copytree(source / "app", target / "app")
-    shutil.copyfile(source / "build-app.ps1", target / "build-app.ps1")
-    test = work / "tests/integration/desktop/windows/window"
-    test.mkdir(parents=True)
-    shutil.copyfile(HERE / "Lab.cs", test / "Lab.cs")
-    run(
-        "WebView2 input lab",
-        "pwsh.exe",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        target / "build-app.ps1",
-        "-Output",
-        work / "host",
-        "-Lab",
-        *(["-WebViewPackage", sdk] if sdk else []),
-    )
-    return work / "host/SCC.exe"
 
 
 def verify(events):
@@ -108,7 +91,7 @@ def check(kit, sdk):
     import fastapi.responses  # noqa: F401
 
     with native_workspace("WebView2") as stage:
-        exe = build(stage, sdk)
+        exe = build_windows_lab(stage, sdk, HERE / "Lab.cs", "WebView2 input lab")
         work = Path(tempfile.gettempdir()).resolve() / ("scc-input-" + secrets.token_hex(12))
         work.mkdir()
         try:

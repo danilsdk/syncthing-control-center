@@ -48,9 +48,66 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(native.diagnostic(output), "center login, device timeout-receipt")
 
     def test_peer_build_cannot_use_an_unrelated_local_checkout(self):
-        with patch.object(native, "build_kit") as build, self.assertRaises(native.CheckFailed):
-            native.files_on_runner(ROOT, ROOT)
-        build.assert_not_called()
+        with patch.dict(native.os.environ, {"RUNNER_ENVIRONMENT": "self-hosted"}):
+            for engine in ("WebView2", "WKWebView"):
+                for host in (ROOT / "other", ROOT / ".scc-mac"):
+                    with (
+                        self.subTest(engine=engine, host=host),
+                        self.assertRaises(native.CheckFailed),
+                    ):
+                        native.paired_files(engine, ROOT, ROOT, "", host, None)
+
+    def test_paired_kit_must_match_the_original_manifest(self):
+        with native.tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            (work / "manifest.json").write_bytes(b"changed")
+            for engine in ("WebView2", "WKWebView"):
+                with self.subTest(engine=engine), self.assertRaises(native.CheckFailed):
+                    native.paired_files(engine, work, work, "0" * 64, ROOT, None)
+            self.assertFalse((work / "peer").exists())
+
+    def test_windows_dialogs_require_consent_and_readback_once_in_order(self):
+        events = native.WINDOWS_PAIR
+        with patch.object(native, "build_windows_lab"), patch.object(native, "run") as run, \
+                patch.object(native, "report") as log:
+            for invalid in [events[1:], events[::2], events[:-1], events[::-1], events * 2]:
+                run.return_value = "\n".join(invalid)
+                with self.assertRaises(native.CheckFailed):
+                    native.windows_files(ROOT, Path("kit"), Path("sdk"))
+            log.assert_not_called()
+            run.return_value = "private path\n" + "\n".join(events)
+            native.windows_files(ROOT, Path("kit"), Path("sdk"))
+            log.assert_called_once()
+            self.assertNotIn("private", log.call_args.args[0])
+
+    def test_webview_sdk_matches_the_checked_in_windows_build(self):
+        build = (ROOT / "deploy/windows/build-app.ps1").read_text("utf-8")
+        with patch.object(native, "download") as fetch:
+            sdk = native.windows_sdk(ROOT)
+        url, destination, algorithm, expected = fetch.call_args.args
+        self.assertIn(f"$version = '{url.split('/')[-2]}'", build)
+        self.assertIn(f"$sha256 = '{expected.hex().upper()}'", build)
+        self.assertEqual((destination, algorithm), (sdk, "sha256"))
+
+    def test_windows_kit_staging_never_reuses_an_existing_directory(self):
+        with native.tempfile.TemporaryDirectory() as lab, \
+                patch.object(native, "os", SimpleNamespace(name="nt")), \
+                patch.object(native.tempfile, "gettempdir", return_value=lab), \
+                patch.object(native.secrets, "token_hex", return_value="a" * 32):
+            with native.native_workspace("WebView2", windows_kit=True) as stage:
+                self.assertEqual(stage.parent, Path(lab).resolve())
+                self.assertTrue(stage.is_dir())
+            self.assertFalse(stage.exists())
+            stage.mkdir()
+            sentinel = stage / "existing"
+            sentinel.write_bytes(b"untouched")
+            with self.assertRaises(FileExistsError):
+                with native.native_workspace("WebView2", windows_kit=True):
+                    self.fail("adopted existing directory")
+            self.assertEqual(sentinel.read_bytes(), b"untouched")
+            with self.assertRaises(native.CheckFailed):
+                with native.native_workspace("WKWebView", windows_kit=True):
+                    self.fail("Mac kits must stay in the private workspace")
 
     def test_cleanup_retries_only_windows_permission_errors(self):
         for engine, error, calls in (("WebView2", PermissionError(), 2),
@@ -292,6 +349,3 @@ class NativeTests(unittest.TestCase):
         self.assertIn("SKIPPED", section)
         self.assertNotIn(".scc-runtime", section)
         self.assertIn("Missing checked-in SCC runtime", section)
-        self.assertIn("if: steps.mac.outcome == 'success'", section)
-        self.assertIn("path: .scc-files", section)
-        self.assertIn("flags+=(--files-on-runner)", section)
