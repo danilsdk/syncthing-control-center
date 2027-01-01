@@ -287,7 +287,7 @@ class Outbox:
 
     def require_window(self, agent):
         stamp = self.windows.get(agent)
-        if stamp is None or not 0 <= monotonic() - stamp < STALE_SECONDS:
+        if stamp is None or not stamp <= monotonic() < stamp + STALE_SECONDS:
             raise HTTPException(409, "source_window_required")
 
     def pending(self, agent_id, controls, capable):
@@ -299,7 +299,7 @@ class Outbox:
             self.windows = {
                 key: stamp
                 for key, stamp in self.windows.items()
-                if 0 <= now - stamp < STALE_SECONDS
+                if stamp <= now < stamp + STALE_SECONDS
             }
             if capable is True and controls:
                 self.windows[str(agent_id)] = now

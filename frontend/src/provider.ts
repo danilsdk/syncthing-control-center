@@ -233,10 +233,12 @@ export class ApiProvider implements Provider {
         throw new ProviderError("Очередь не подтверждена.", "invalid_response");
       }
       if (response.status === 204) return undefined as T;
-      const payload = await response.json().catch(() => null);
+      const payload = await response.json().catch(() => undefined);
+      const peerAction = path.startsWith("/_desktop/peer/");
       if (!response.ok) {
         if (response.status === 401) this.session.clearAuthentication();
-        const code = payload?.error?.code ?? "request_failed";
+        const code = (peerAction || path.startsWith("/_desktop/import/")) && typeof payload?.detail === "string"
+          ? payload.detail : payload?.error?.code ?? "request_failed";
         const fallback =
           response.status === 404
             ? "Этот раздел API ещё не подключён на сервере."
@@ -247,6 +249,7 @@ export class ApiProvider implements Provider {
           response.status,
         );
       }
+      if (peerAction && response.status === 200 && payload === null) return payload as T;
       if (!payload || typeof payload !== "object")
         throw new ProviderError(
           "Сервер вернул некорректный ответ.",
@@ -586,6 +589,11 @@ export class ApiProvider implements Provider {
   listAgents(signal?: AbortSignal) {
     return this.all<DeviceAgent>("/api/agents", signal);
   }
+  agentStatus(id: string, signal: AbortSignal) {
+    return this.request<DeviceAgent>(`/api/agents/${encodeURIComponent(id)}`, {
+      signal, mode: "same-origin", redirect: "error", cache: "no-store",
+    });
+  }
   inviteAgent(input: AgentInvitationRequest) {
     return this.request<AgentInvitation>("/api/agents", {
       method: "POST", body: JSON.stringify(input),
@@ -610,6 +618,33 @@ export class ApiProvider implements Provider {
     return this.request<StorageSettings>(`${directPath(folderId)}/storage`, {
       method: "PUT", body: JSON.stringify(input), signal,
     });
+  }
+  async localImport(copy: string, command: { action: "status" | "pick" } |
+    { action: "cancel"; id: string } | { action: "publish"; id: string; confirm_write: true },
+    signal: AbortSignal) {
+    const owner = this.currentUser;
+    if (!this.desktop || !owner || (owner.role !== undefined && owner.role !== "administrator") ||
+        !this.session.csrfToken)
+      throw new ProviderError("Войдите как владелец центра.", "setup_required");
+    const { action, ...fields } = command;
+    const result = await this.request<unknown>("/_desktop/import/" + action, {
+      ...this.maintenanceOptions(), method: "POST", signal, body: JSON.stringify({ copy, ...fields }),
+    }, action === "pick" ? 190_000 : 25_000);
+    if (!this.desktop || this.currentUser !== owner)
+      throw new ProviderError("Сеанс изменился.", "setup_required");
+    return result;
+  }
+  async peerTransfer(command: import("./desktop/files/peer").PeerCommand, signal: AbortSignal) {
+    const owner = this.currentUser;
+    if (!this.desktop || !owner || (owner.role !== undefined && owner.role !== "administrator"))
+      throw new ProviderError("Войдите как владелец центра.", "setup_required");
+    const { action, ...fields } = command;
+    const result = await this.request<unknown>("/_desktop/peer/" + action, {
+      ...this.maintenanceOptions(), method: "POST", signal, body: JSON.stringify(fields),
+    }, action === "send" || action === "fetch" ? 190_000 : 25_000);
+    if (!this.desktop || this.currentUser !== owner)
+      throw new ProviderError("Сеанс изменился.", "setup_required");
+    return result;
   }
   directUpload(folderId: string, input: { name: string; size: number; sha256: string }, signal: AbortSignal) {
     return this.request<TransferTicket>(`${directPath(folderId)}/uploads`, {
