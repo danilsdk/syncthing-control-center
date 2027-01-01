@@ -47,6 +47,15 @@ class NativeTests(unittest.TestCase):
                   "peer-center ::set-output name=window::passed\n")
         self.assertEqual(native.diagnostic(output), "center login, device timeout-receipt")
 
+    def test_source_checks_are_bounded_and_not_transfer_attempts(self):
+        valid = "lookup source 2\npeer-center source\nlookup list 1"
+        self.assertEqual(native.source_counts(valid), ("2", "1"))
+        for invalid in ("", "lookup list 1", valid + "\nlookup list 2",
+                        valid.replace("2", "0"), valid.replace("1", "5"),
+                        valid.replace("source 2", "request 2"), valid + " private"):
+            with self.subTest(invalid=invalid), self.assertRaises(native.CheckFailed):
+                native.source_counts(invalid)
+
     def test_peer_build_cannot_use_an_unrelated_local_checkout(self):
         with patch.dict(native.os.environ, {"RUNNER_ENVIRONMENT": "self-hosted"}):
             for engine in ("WebView2", "WKWebView"):

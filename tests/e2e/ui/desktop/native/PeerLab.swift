@@ -42,6 +42,21 @@ private func record(_ event: String) {
     fflush(stdout)
 }
 
+// A click on a read-only check is not evidence that the source is ready.
+// Never click a picker, a confirmation or a status action in this probe.
+private let sourceProbe = """
+(canRead => {
+    const buttons = [...document.querySelectorAll('.peer-files button')];
+    const find = label => buttons.find(el => el.innerText.trim() === label &&
+        el.getClientRects().length && !el.disabled);
+    if (find('Отправить файл на устройство') && find('Обновить список')) return 'ready';
+    const read = find('Проверить источник');
+    if (!canRead || !read) return 'waiting';
+    read.click();
+    return 'checked';
+})
+"""
+
 @MainActor
 func laboratoryCheck(_ view: WKWebView, _ window: NSWindow) {
     if started { return }
@@ -74,6 +89,28 @@ func laboratoryCheck(_ view: WKWebView, _ window: NSWindow) {
             try await until(event, "return document.querySelector('\(panel)')?.innerText.includes('\(label)');")
         }
 
+        func readSource(_ event: String) async throws {
+            var reads = 0
+            var next = ContinuousClock.now
+            for _ in 0..<320 {
+                let canRead = reads < 4 && ContinuousClock.now >= next
+                let script = sourceProbe + (canRead ? "(true)" : "(false)")
+                let state = try? await view.evaluateJavaScript(script) as? String
+                if state == "ready" && reads > 0 {
+                    print("lookup \(event) \(reads)")
+                    record(event)
+                    return
+                }
+                if state == "checked" {
+                    reads += 1
+                    next = ContinuousClock.now.advanced(by: .seconds(3))
+                }
+                try await Task.sleep(nanoseconds: 200_000_000)
+            }
+            record("timeout-" + event)
+            exit(5)
+        }
+
         do {
             if center {
                 guard let password = readLine(), password.utf8.count == 48,
@@ -96,13 +133,13 @@ func laboratoryCheck(_ view: WKWebView, _ window: NSWindow) {
                         return false;
                     location.hash='#/files/\(copy)';return true;
                     """)
-                try await click("Проверить источник", "source")
+                try await readSource("source")
                 try await click("Отправить файл на устройство", "choose")
                 try await check("Пример.txt", "preview")
                 try await click("Запросить согласие", "request")
                 try await check("записан и прочитан", "written")
                 try await click("Готово", "done")
-                try await click("Проверить источник", "list")
+                try await readSource("list")
                 try await until("version", """
                     if (document.querySelector('.peer-files option')?.textContent.includes('Пример.txt')) return true;
                     const b=[...document.querySelectorAll('.peer-files button')]

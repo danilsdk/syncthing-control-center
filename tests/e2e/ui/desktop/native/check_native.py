@@ -282,12 +282,20 @@ def check_peer_evidence(output):
         raise CheckFailed("Missing or repeated paired WKWebView evidence")
 
 
+def source_counts(output):
+    rows = [line for line in output.splitlines() if line.startswith("lookup ")]
+    match = re.fullmatch(r"lookup source ([1-4])\nlookup list ([1-4])", "\n".join(rows))
+    if not match:
+        raise CheckFailed("Missing or invalid source check counts")
+    return match[1], match[2]
+
+
 def diagnostic(output):
     """Reconstruct locations from an allowlist. No arbitrary child output in CI."""
     locations = []
     for line in output.splitlines():
         if match := re.search(
-            r"[/\\](Main|Channel|Lab|DesktopSystem|RequestNotice|LoginSetting|"
+            r"[/\\](Main|Channel|Lab|PeerLab|DesktopSystem|RequestNotice|LoginSetting|"
             r"SystemAccess|SystemLab|DiagnosticSave|"
             r"LaunchProbe|TransferSave)\.swift:([0-9]{1,5}):([0-9]{1,4}): error:",
             line,
@@ -648,6 +656,8 @@ def mac_files(stage, kit, host):
         timeout=600,
     )
     check_peer_evidence(result)
+    before, after = source_counts(result)
+    report(f"WKWebView source checks before send: {before}, before fetch: {after}")
     report("PASS WKWebView pair: HTTPS both ways, restored receipt, three 756000-byte files")
     report("NOT TESTED in paired WKWebView windows: system pickers")
 
