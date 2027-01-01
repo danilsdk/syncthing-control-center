@@ -250,23 +250,28 @@ final class DesktopSystem: NSObject, NSMenuDelegate {
                   let state = try? await source.status(), state.role == "device", state.stage == "paired",
                   state.mutable, revision == current, source === access, browser === view,
                   window.isVisible, window.attachedSheet == nil, source.showsWizard(view) else { return }
-            _ = try? await view.callAsyncJavaScript(Self.showRequest,
-                arguments: ["expected": operation.key], in: nil, in: .page)
+            _ = try? await view.evaluateJavaScript(Self.requestScript(operation))
         }
     }
 
     // A background web view may still be displaying a different operation.
     // Navigating to the matching section cannot grant consent.
-    static let showRequest = """
-        if (typeof shareState === 'undefined' || !shareState || document.querySelector('dialog[open]')) return false;
-        const file = expected.startsWith('file:');
-        const match = file ? shareState.direct?.phase === 'requested' && 'file:' + shareState.direct.id === expected
-                           : shareState.phase === 'offered' && 'folder:' + shareState.operation === expected;
-        const section = document.querySelector(file ? '#peer-transfer' : '#sharing');
-        if (!match || !section?.getClientRects().length) return false;
-        section.scrollIntoView();
-        return true;
-        """
+    static func requestScript(_ operation: DeviceRequest) throws -> String {
+        let key = String(decoding: try JSONEncoder().encode(operation.key), as: UTF8.self)
+        return """
+            (() => {
+                if (typeof shareState === 'undefined' || !shareState || document.querySelector('dialog[open]')) return false;
+                const expected = \(key);
+                const file = expected.startsWith('file:');
+                const match = file ? shareState.direct?.phase === 'requested' && 'file:' + shareState.direct.id === expected
+                                   : shareState.phase === 'offered' && 'folder:' + shareState.operation === expected;
+                const section = document.querySelector(file ? '#peer-transfer' : '#sharing');
+                if (!match || !section || section.closest('[hidden]') || !section.getClientRects().length) return false;
+                section.scrollIntoView();
+                return true;
+            })()
+            """
+    }
 
     func saveReport(_ view: WKWebView, id: String) async -> String {
         guard !busy, view === browser, window.isVisible, window.attachedSheet == nil,

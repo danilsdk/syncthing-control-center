@@ -59,35 +59,35 @@ private func checkRequestIdentity() throws {
 @MainActor
 private func checkDeviceRequests(_ window: NSWindow) async throws {
     guard let lab = window.contentView as? WKWebView else { throw SystemFailure.changed }
-    let id = UUID()
-    let operation = id.uuidString.lowercased()
-    let fileID = operation.replacingOccurrences(of: "-", with: "")
+    let id = UUID(uuidString: "4f136fd2-db7d-4909-8142-94791fd617b7")!
+    let folder = try DesktopSystem.requestScript(.folder(id))
+    let file = try DesktopSystem.requestScript(.file("01fedcba9876543201fedcba98765432"))
+    let stale = try DesktopSystem.requestScript(.folder(UUID()))
     // Keep page state separate from the real account. Exercise the exact
     // production script with an explicit request key and a private DOM.
     let probe = """
-        const reveal = (document, shareState, expected) => {
-        """ + DesktopSystem.showRequest + """
-        };
-        const data = {phase:'offered', operation:folderID, direct:{phase:'requested', id:fileID}};
-        const container = document.createElement('div');
-        const fixture = container.attachShadow({mode:'closed'});
-        const section = document.createElement('section');
-        section.textContent = 'SCC';
-        fixture.append(section);
-        document.body.append(container);
-        try {
-            section.id = 'sharing';
-            if (!reveal(fixture, data, folderKey) || reveal(fixture, data, staleKey)) return false;
-            section.id = 'peer-transfer';
-            if (!reveal(fixture, data, fileKey)) return false;
-            section.hidden = true;
-            return !reveal(fixture, data, fileKey);
-        } finally { container.remove(); }
+        (() => {
+            const container = document.createElement('div');
+            const fixture = container.attachShadow({mode:'closed'});
+            const section = document.createElement('section');
+            section.textContent = 'SCC';
+            fixture.append(section);
+            document.body.append(container);
+            try {
+                return ((document) => {
+                    const shareState = {phase:'offered', operation:'4f136fd2-db7d-4909-8142-94791fd617b7',
+                                        direct:{phase:'requested', id:'01fedcba9876543201fedcba98765432'}};
+                    section.id = 'sharing';
+                    if (!\(folder) || \(stale)) return false;
+                    section.id = 'peer-transfer';
+                    if (!\(file)) return false;
+                    section.hidden = true;
+                    return !\(file);
+                })(fixture);
+            } finally { container.remove(); }
+        })()
         """
-    let result = try await lab.callAsyncJavaScript(probe, arguments: [
-        "folderID": operation, "fileID": fileID, "folderKey": DeviceRequest.folder(id).key,
-        "fileKey": DeviceRequest.file(fileID).key, "staleKey": DeviceRequest.folder(UUID()).key
-    ], in: nil, in: .page)
+    let result = try await lab.evaluateJavaScript(probe)
     guard result as? Bool == true else { throw SystemFailure.changed }
 }
 
