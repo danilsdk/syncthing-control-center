@@ -163,6 +163,12 @@ def check(kit, work, ui, host):
 
         info = wait_for(available)
         assert not info["read"] and not info["write"] and not info["verified"]
+        copy = info["copy"]
+        assert direct(center, "list", copy=copy)["operation"] == op
+        assert direct(center, "status", copy=copy) is None
+        direct(center, "list", expected=409, copy=str(uuid4()))
+        direct(center, "list", expected=409, copy=copy, operation=op)
+        direct(center, "send", expected=409, copy=copy)
         center.call(
             "/_desktop/peer/send", {"operation": op}, extra={"X-CSRF-Token": ""}, expected=403
         )
@@ -185,6 +191,8 @@ def check(kit, work, ui, host):
             assert direct(center, "confirm", id=token)["phase"] == "waiting"
             wait_for(lambda: (share(device)["direct"] or {}).get("id") == token, 55)
             assert share(center)["direct"]["phase"] == "waiting"
+            assert direct(center, "status", copy=copy)["id"] == token
+            assert direct(center, "status", copy=str(uuid4())) is None
             return token, share(device)["direct"]["choice"]
 
         token, choice_id = ask("send")
@@ -199,6 +207,7 @@ def check(kit, work, ui, host):
         assert direct(device, "allow", id=token, choice=choice_id)["phase"] == "written"
         assert destination.read_bytes() == source.read_bytes()
         assert share(center)["direct"]["phase"] == "written"
+        assert direct(center, "status", copy=copy)["phase"] == "written"
         assert not share(center)["direct"]["verified"]
         direct(device, "allow", expected=409, id=token, choice=choice_id)
         direct(center, "cancel", id=token)

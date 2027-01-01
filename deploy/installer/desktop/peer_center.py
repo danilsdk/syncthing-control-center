@@ -164,19 +164,22 @@ class Outbox:
 
     def select(self, request, action, fields):
         owner = self.local.identity(request)
+        key = "copy" if action == "list" and "copy" in fields else "operation"
         if set(fields) != (
-            {"operation", "filename", "sha256"} if action == "fetch" else {"operation"}
+            {"operation", "filename", "sha256"} if action == "fetch" else {key}
         ):
             raise ValueError
         state = self.state
         hub = state.hub
         with hub.control.lock:
-            (copy,) = (
-                b["copy"]
+            ((copy, operation),) = (
+                (b["copy"], b["operation"])
                 for b in hub.control.bindings.values()
-                if b["operation"] == fields["operation"] and b.get("copy")
+                if b.get("copy") and b[key] == fields[key]
             )
         with imports.scope(state, copy) as (_, expected, info, _):
+            if expected[1] != operation:
+                raise ValueError
             items = inventory(hub, copy, expected[3])
         self.require_window(expected[3])
         if action == "list":
@@ -185,7 +188,7 @@ class Outbox:
             return dict(
                 items,
                 **info,
-                operation=fields["operation"],
+                operation=operation,
                 phase="available",
                 read=False,
                 write=False,
@@ -216,7 +219,7 @@ class Outbox:
                 stamp = target(state, path, source, version).identity
             self.offer = dict(
                 version,
-                operation=fields["operation"],
+                operation=operation,
                 copy=copy,
                 direction=action,
                 id=uuid4().hex,
@@ -233,6 +236,11 @@ class Outbox:
             return self.status(request)
 
     def act(self, request, action, fields):
+        if action == "status" and set(fields) == {"copy"}:
+            # Reopening a folder may only read its own pending action or receipt.
+            self.local.identity(request)
+            item = self.status(request)
+            return item if item and item["copy"] == fields["copy"] else None
         if action in ("list", "send", "fetch"):
             if not self.selecting.acquire(False):
                 raise HTTPException(409, "transfer_busy")

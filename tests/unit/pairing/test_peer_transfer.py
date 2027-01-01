@@ -164,6 +164,14 @@ def test_authorized_session_and_live_window_required(outbox, offer, peer, monkey
     assert outbox.status(outbox.owner)["phase"] == "cancelled"
 
 
+def test_reopen_only_the_exact_copy_without_starting_or_repeating_a_transfer(outbox, offer):
+    status = outbox.act(outbox.owner, "status", {"copy": offer["copy"]})
+    assert status["id"] == offer["id"] and status["phase"] == "waiting"
+    assert outbox.act(outbox.owner, "status", {"copy": str(uuid4())}) is None
+    assert outbox.act(("other", "s", 123), "status", {"copy": offer["copy"]}) is None
+    assert outbox.phase == "waiting"
+
+
 def test_offer_bound_to_exact_hub_device_and_version(outbox, offer):
     message = dict(op="direct", credential="local", action="decline", offer=offer)
     hub = outbox.state.hub
