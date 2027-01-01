@@ -22,16 +22,16 @@ func checkSystemAccess(_ window: NSWindow, owner: Bool) async throws {
           LoginSetting.setting == .blocked else { throw SystemFailure.changed }
     try await delegate.system.probe(window, owner: owner)
     if owner {
-        try await checkDeviceRequests()
+        try await checkDeviceRequests(window)
         try await checkSaveDialog(window)
         try checkTransferPublication(laboratoryHome().resolvingSymlinksInPath())
     }
 }
 
 // No UNUserNotificationCenter or OS permission prompts in the lab. Exercise
-// the same decoder, deduplication and navigation in a disposable WKWebView.
+// the same decoder, deduplication and navigation inside the running WKWebView.
 @MainActor
-private func checkDeviceRequests() async throws {
+private func checkDeviceRequests(_ window: NSWindow) async throws {
     let id = UUID()
     let operation = id.uuidString.lowercased()
     let file = operation.replacingOccurrences(of: "-", with: "")
@@ -52,26 +52,34 @@ private func checkDeviceRequests() async throws {
     guard history.contains(folder), history.contains(request), !history.contains(.folder(UUID()))
     else { throw SystemFailure.changed }
 
-    let config = WKWebViewConfiguration()
-    config.websiteDataStore = .nonPersistent()
-    let lab = WKWebView(frame: NSRect(x: 0, y: 0, width: 540, height: 400), configuration: config)
-    lab.loadHTMLString("<section id='sharing'></section><section id='peer-transfer'></section>", baseURL: nil)
-    for _ in 0..<100 where lab.isLoading { try await Task.sleep(nanoseconds: 50_000_000) }
+    // Use the rendered lab window. An off-screen second web view may not
+    // have laid out its document when isLoading becomes false.
+    guard let lab = window.contentView as? WKWebView else { throw SystemFailure.changed }
     let probe = """
         const shareState = {phase:'offered', operation, direct:{phase:'requested', id:file}};
         let target = '';
-        for (const element of document.querySelectorAll('section'))
-            element.scrollIntoView = () => { target = element.id };
-        document.querySelector('#peer-transfer').hidden = hidden;
-        const revealed = (() => {
+        const container = document.createElement('div');
+        const fixture = container.attachShadow({mode:'closed'});
+        for (const id of ['sharing','peer-transfer']) {
+            const element = document.createElement('section');
+            element.id = id;
+            element.textContent = id;
+            element.hidden = id === 'peer-transfer' && hidden;
+            element.scrollIntoView = () => { target = id };
+            fixture.append(element);
+        }
+        document.body.append(container);
+        try {
+            const revealed = ((document) => {
         """ + DesktopSystem.showRequest + """
-        })();
-        return revealed ? target : 'unchanged';
+            })(fixture);
+            return revealed ? target : 'unchanged';
+        } finally { container.remove(); }
         """
     func selected(_ value: DeviceRequest, hidden: Bool = false) async throws -> String? {
         let out = try await lab.callAsyncJavaScript(probe, arguments: [
             "expected": value.key, "operation": operation, "file": file, "hidden": hidden
-        ], in: nil, in: .page)
+        ], in: nil, in: .defaultClient)
         return out as? String
     }
     guard try await selected(folder) == "sharing", try await selected(request) == "peer-transfer",
