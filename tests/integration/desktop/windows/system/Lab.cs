@@ -17,7 +17,8 @@ namespace SCC {
         internal static int Result = 1;
         static bool started;
         internal static bool Configure(string[] args) {
-            if (args.Length != 3 || (args[2] != "center" && args[2] != "device" && args[2] != "paired" && args[2] != "move" && args[2] != "receive")) return false;
+            if (args.Length != 3 || (args[2] != "center" && args[2] != "device" && args[2] != "paired" &&
+                args[2] != "file" && args[2] != "move" && args[2] != "receive")) return false;
             Root = Path.GetFullPath(args[1]);
             Mode = args[2];
             if (Path.GetDirectoryName(Root) != Path.GetTempPath().TrimEnd('\\') ||
@@ -26,7 +27,7 @@ namespace SCC {
                 !File.Exists(Path.Combine(Root, "lab"))) return false;
             Program.Kit = Path.GetFullPath(args[0]);
             Program.Home = Path.Combine(Root, Mode == "receive" ? "receiver" : "profile");
-            Program.Background = Mode == "paired";
+            Program.Background = Mode == "paired" || Mode == "file";
             return true;
         }
 
@@ -466,7 +467,7 @@ namespace SCC {
             await ChangeStartup();
             Lab.Assert(Startup.Inspect()==Registration.None);
             Lab.Record("switch");
-            if (Lab.Mode=="paired") {
+            if (Program.Background) {
                 Lab.Assert(!Visible && tray.Visible);
                 tray.BalloonTipShown += delegate { Lab.Record("balloon-shown-event"); };
                 Lab.Record("background");
@@ -476,18 +477,26 @@ namespace SCC {
             }
             Lab.Record("hidden");
             var timer=Stopwatch.StartNew();
-            if (Lab.Mode=="paired") {
-                while(lastInvitation==null && timer.ElapsedMilliseconds<36000) await Task.Delay(150);
-                Lab.Assert(lastInvitation!=null);
+            if (Program.Background) {
+                while(lastInvitation==null && timer.ElapsedMilliseconds<55000) await Task.Delay(150);
+                Lab.Assert(lastInvitation!=null && lastInvitation==(Lab.Mode=="file" ? lastFile : lastFolder));
                 CheckInvitation(active,state);
                 while(notifying) await Task.Delay(100);
                 Lab.Record("checked-again");
-                while(!File.Exists(Path.Combine(Lab.Root,"withdrawn")) && timer.ElapsedMilliseconds<47000)
+                if (Lab.Mode=="file") {
+                    await Until(core,"return shareState?.direct?.phase === 'requested' && !document.querySelector('#peer-transfer').hidden","file-rendered");
+                    Lab.Assert(await OpenInvitation());
+                    Lab.Record("file-opened");
+                    Hide();
+                }
+                timer.Restart();
+                while(!File.Exists(Path.Combine(Lab.Root,"withdrawn")) && timer.ElapsedMilliseconds<25000)
                     await Task.Delay(100);
-                while(await Task.Run(()=>active.Invitation())!=null && timer.ElapsedMilliseconds<58000)
+                Lab.Assert(File.Exists(Path.Combine(Lab.Root,"withdrawn")));
+                while(await Task.Run(()=>active.Invitation())!=null && timer.ElapsedMilliseconds<46000)
                     await Task.Delay(120);
                 Lab.Assert(await Task.Run(()=>active.Invitation())==null);
-                await OpenInvitation();
+                Lab.Assert(!await OpenInvitation());
                 Lab.Assert(lastInvitation!=null);
                 Lab.Record("stale-notification");
             }

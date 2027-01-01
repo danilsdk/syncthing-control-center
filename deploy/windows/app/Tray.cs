@@ -16,7 +16,7 @@ namespace SCC {
         readonly Stopwatch freshness = new Stopwatch();
         Snapshot current;
         bool stopping, dialogBusy, notifying, explained, exiting;
-        string lastInvitation;
+        string lastInvitation, lastFile, lastFolder;
         const string Consequences = "Расписания и наблюдение на этом компьютере остановятся. " +
             "SCC закроет свои службы. Отдельно запущенный Syncthing продолжит работу.\n\nЗавершить SCC?";
         const string Stale = "Не удалось подтвердить состояние. Проверьте запуск SCC.";
@@ -226,14 +226,18 @@ namespace SCC {
             monitor.Start();
         }
 
-        // LocalAlerts continues to own delivery events. Only local folder requests
+        // LocalAlerts continues to own delivery events. Only local consent requests
         // originate here. A balloon is not a receipt for delivery or consent.
         async void CheckInvitation(Channel active, Snapshot state) {
-            if (notifying || state.Stage != "paired" || state.Role != "device" || Visible) return;
+            if (notifying || state.Stage != "paired" || state.Role != "device" || !state.CanChange || Visible) return;
             notifying = true;
             try {
                 string id = await Task.Run(() => active.Invitation());
-                if (closing || Visible || channel != active || id == null || id == lastInvitation) return;
+                if (closing || stopping || Visible || channel != active || id == null || !Fresh() ||
+                    current.Stage != "paired" || current.Role != "device" || !current.CanChange ||
+                    id == lastFile || id == lastFolder) return;
+                if (id.StartsWith("file:", StringComparison.Ordinal)) lastFile = id;
+                else lastFolder = id;
                 lastInvitation = id;
 #if SCC_SYSTEM_TEST
                 Lab.Record("notification-request");
@@ -243,17 +247,34 @@ namespace SCC {
             finally { notifying = false; }
         }
 
-        async Task OpenInvitation() {
+        async Task<bool> OpenInvitation() {
             ShowWindow();
             var active = channel;
             string expected = lastInvitation;
-            if (expected == null || active == null || view == null || !Fresh() || current.Stage != "paired") return;
+            var browser = view;
+            if (expected == null || active == null || browser == null || !Fresh() ||
+                current.Stage != "paired" || current.Role != "device" || !current.CanChange) return false;
             try {
                 string live = await Task.Run(() => active.Invitation());
-                if (!closing && active == channel && live == expected && view != null &&
-                    active.Allows(view.CoreWebView2.Source, true))
-                    await view.CoreWebView2.ExecuteScriptAsync("document.querySelector('#sharing:not([hidden])')?.scrollIntoView()");
+                if (closing || stopping || !Visible || active != channel || live != expected || browser != view ||
+                    !Fresh() || current.Stage != "paired" || !current.CanChange ||
+                    !active.Allows(browser.CoreWebView2.Source, true)) return false;
+                // A background WebView may still show the previous request. Match
+                // the rendered id too. Never press a button or supply a decision.
+                string script = @"(() => {
+                    if (typeof shareState === 'undefined' || !shareState || document.querySelector('dialog[open]')) return false;
+                    const expected = " + Json.Serialize(expected) + @";
+                    const file = expected.startsWith('file:');
+                    const match = file ? shareState.direct?.phase === 'requested' && 'file:' + shareState.direct.id === expected
+                                       : shareState.phase === 'offered' && 'folder:' + shareState.operation === expected;
+                    const section = document.querySelector(file ? '#peer-transfer' : '#sharing');
+                    if (!match || !section?.getClientRects().length) return false;
+                    section.scrollIntoView();
+                    return true;
+                })()";
+                return await browser.CoreWebView2.ExecuteScriptAsync(script) == "true";
             } catch (Exception) { /* Opening the wizard grants no new authority. */ }
+            return false;
         }
     }
 }

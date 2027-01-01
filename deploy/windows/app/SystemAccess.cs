@@ -117,13 +117,22 @@ namespace SCC {
         }
 
         internal string Invitation() {
+            CheckGeneration();
             var local = Request("/setup/state", null, null);
             if ((string)local["stage"] != "paired" || (string)local["link"] != "online") return null;
             var summary = local["device_summary"] as Dictionary<string,object>;
             if (summary == null || !Object.Equals(summary["fresh"], true)) return null;
             var request = Request("/setup/share/status", null, null);
+            // The core validates the live device, folder binding and window before
+            // exposing a direct request. Only retain its public id, never the choice.
+            object value;
+            if (request.TryGetValue("direct", out value) && value != null) {
+                var file = (Dictionary<string,object>)value;
+                if ((string)file["phase"] == "requested")
+                    return "file:" + Guid.ParseExact((string)file["id"], "N").ToString("N");
+            }
             if ((string)request["phase"] != "offered" || (int)request["expires"] < 1) return null;
-            return Guid.Parse((string)request["operation"]).ToString("N");
+            return "folder:" + Guid.Parse((string)request["operation"]).ToString("D");
         }
     }
 }

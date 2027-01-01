@@ -45,6 +45,20 @@ def withdrawn_request(center, log, wait_for):
     (log.parent / "withdrawn").touch()
 
 
+def file_request(center, operation, log, wait_for):
+    from check_direct import direct
+
+    pending = direct(center, "send", operation=operation)
+    assert pending["phase"] == "prepared"
+    token = pending["id"]
+    assert direct(center, "confirm", id=token)["phase"] == "waiting"
+    wait_for(lambda: "file-opened" in log.read_text("utf8"), 65)
+    # Opening the matching section must not accept, reject or copy anything.
+    assert direct(center, "status", copy=pending["copy"])["phase"] == "waiting"
+    direct(center, "cancel", id=token)
+    (log.parent / "withdrawn").touch()
+
+
 def check(exe, kit, mode):
     sys.path.insert(0, str(HERE.parents[1] / "runtime"))
     from check_runtime import Native, descriptor, launch, prepare, run, wait_for
@@ -70,6 +84,18 @@ def check(exe, kit, mode):
                 channel.call("/setup/transfer/send", {"retire": True, "code": code}, expected=202)
                 wait_for(lambda: channel.state()["stage"] == "retired")
                 assert not (home / "database/postmaster.pid").exists()
+        elif mode == "file":
+            sys.path.insert(0, str(HERE.parents[2] / "pairing"))
+            from check_direct import pair
+
+            hub = root / "hub"
+            (hub / "share-demo").mkdir(parents=True)
+            (home / "share-demo").mkdir()
+            (hub / "import-demo").mkdir()
+            (hub / "import-demo/Пример.txt").write_bytes(b"requires local consent")
+            center = contexts.enter_context(run(kit, hub))
+            wait_for(lambda: channel.state()["stage"] == "choose")
+            operation = pair(center, channel, owner)
         else:
             wait_for(lambda: channel.state()["stage"] == "choose")
             channel.change("device")
@@ -95,6 +121,8 @@ def check(exe, kit, mode):
                 assert descriptor(home) == initial
                 if mode == "paired":
                     withdrawn_request(center, log, wait_for)
+                elif mode == "file":
+                    file_request(center, operation, log, wait_for)
                 else:
                     subprocess.run(args, timeout=12, check=True)
                 assert window.wait(135) == 0
@@ -103,8 +131,13 @@ def check(exe, kit, mode):
                     window.terminate()
                     window.wait(12)
         assert process.wait(40) == 0
-        if mode == "paired":
+        if mode in {"paired", "file"}:
             assert "stale-notification" in log.read_text("utf8")
+            assert log.read_text("utf8").count("notification-request") == 1
+        if mode == "file":
+            assert not (home / "share-demo/Пример.txt").exists()
+            assert not (hub / "share-demo/Пример.txt").exists()
+        if mode == "paired":
             (agent,) = json.loads(center.call("/api/agents"))["items"]
             assert not agent["folders"] and not any((hub / "share-demo").iterdir())
         assert not (home / "database/postmaster.pid").exists()
@@ -172,7 +205,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("system_lab", type=Path)
     parser.add_argument("kit", type=Path)
-    parser.add_argument("--mode", choices=("center", "device", "paired", "move"))
+    modes = ("center", "device", "paired", "file", "move")
+    parser.add_argument("--mode", choices=modes)
     options = parser.parse_args()
-    for scenario in [options.mode] if options.mode else ("center", "device", "paired", "move"):
+    for scenario in [options.mode] if options.mode else modes:
         check(options.system_lab.resolve(strict=True), options.kit.resolve(strict=True), scenario)
