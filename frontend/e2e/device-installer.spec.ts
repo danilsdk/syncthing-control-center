@@ -9,7 +9,7 @@ const asset = (name: string) => ({
 });
 const code = "AAAA-BBBB-CCCC-DDDD";
 
-async function setup(page: Page) {
+async function setup(page: Page, desktop = false, supported = true) {
   const state = {
     requests: 0, writes: [] as string[], status: 200, active: false, assets: [asset(windows), asset(mac)],
     tag: "v1.2.3", prerelease: false,
@@ -33,7 +33,7 @@ async function setup(page: Page) {
     }
     if (req.method() !== "GET") state.writes.push(url.pathname);
     if (url.pathname.startsWith("/setup/lan/")) {
-      expect(headers["x-scc-setup"]).toBe("private-setup");
+      expect(headers["x-scc-setup"]).toBe(desktop ? "desktop-v1" : "private-setup");
       if (url.pathname.endsWith("/invite")) {
         expect(headers["x-csrf-token"]).toBe("private-csrf");
         state.active = true;
@@ -44,8 +44,9 @@ async function setup(page: Page) {
         proof: null, approved: false, unavailable: false,
       } });
     }
+    if (url.pathname === "/_desktop/preferences") return route.fulfill({ json: {} });
     if (url.pathname === "/api/auth/me") return route.fulfill({
-      headers: { "X-SCC-Local-Center": "1" },
+      headers: { "X-SCC-Local-Center": "1", "X-SCC-Desktop": desktop ? "1" : "0" },
       json: {
         user: { login: "owner", id: "owner" }, csrf_token: "private-csrf",
         expires_at: new Date(Date.now() + 600000).toISOString(),
@@ -59,8 +60,11 @@ async function setup(page: Page) {
   const section = page.getByRole("region", { name: "Подключение компьютера" });
   const win = section.getByRole("button", { name: "Windows x64" });
   const apple = section.getByRole("button", { name: "macOS Apple Silicon" });
-  await expect(win).toBeVisible();
-  await expect(apple).toBeVisible();
+  await expect(section.getByText("Комплект уже есть?")).toBeVisible();
+  if (supported) {
+    await expect(win).toBeVisible();
+    await expect(apple).toBeVisible();
+  }
   await expect(section).not.toContainText("Intel");
   return { state, section, win, apple, link: section.getByRole("link") };
 }
@@ -84,6 +88,119 @@ for (const width of [390, 1366]) {
     await expect(link).toHaveCount(0);
     await expect(apple).toHaveCount(0);
     expect(state.requests).toBe(3);
+    expect(state.writes).toEqual(["/setup/lan/invite"]);
+  });
+}
+
+test("Без системных действий приложение оставляет приглашение без внешних ссылок", async ({ page }) => {
+  const { state, section, link, win } = await setup(page, true, false);
+  await expect(win).toHaveCount(0);
+  await expect(link).toHaveCount(0);
+  await expect(section).toContainText("получение установщика недоступно");
+  await section.getByText("Добавить компьютер").click();
+  await expect(section).toContainText(code);
+  expect(state.requests).toBe(0);
+  expect(state.writes).toEqual(["/setup/lan/invite"]);
+});
+
+test("Windows объясняет отсутствие установщика до нажатия и сохраняет второй выбор", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).sccDistribution = { v: 1, platform: "windows-x64", signature: "unknown",
+      packages: { "windows-x64": "missing" } };
+  });
+  const { state, section, win, apple, link } = await setup(page, true);
+  await expect(win).toBeDisabled();
+  await expect(apple).toBeEnabled();
+  await expect(section).toContainText("Установщик для Windows x64 пока недоступен");
+  await expect(link).toHaveCount(0);
+  expect(state.requests).toBe(0);
+  expect(state.writes).toEqual([]);
+});
+
+test("Без доступных установщиков Mac сразу предлагает приглашение без сети", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const messages: unknown[] = [];
+  await page.exposeFunction("record", (value: unknown) => messages.push(value));
+  await page.addInitScript(() => {
+    const app = window as any;
+    app.sccDistribution = { v: 1, platform: "macos-arm64", signature: "unknown",
+      packages: { "windows-x64": "missing", "macos-arm64": "missing" } };
+    app.webkit = { messageHandlers: { scc: { postMessage: app.record } } };
+  });
+  const { state, section, win, apple, link } = await setup(page, true);
+  await expect(section).toContainText("пока нет доступных установщиков");
+  for (const option of [win, apple]) {
+    await expect(option).toBeDisabled();
+    await expect(option).toHaveAccessibleName(/Недоступен/);
+    await option.evaluate(button => button.click());
+  }
+  await expect(link).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await section.getByText("Добавить компьютер").click();
+  await expect(section).toContainText(code);
+  expect(messages).toEqual([]);
+  expect(state.requests).toBe(0);
+  expect(state.writes).toEqual(["/setup/lan/invite"]);
+});
+
+for (const shell of ["windows-x64", "macos-arm64"]) {
+  test("Системный выбор комплекта и повтор без дублирования приглашений · " + shell, async ({ page }) => {
+    const calls: unknown[] = [];
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.exposeFunction("record", (value: unknown) => calls.push(value));
+    await page.addInitScript(platform => {
+      const local = window as any;
+      const status = ["offline", "invalid_source", "invalid_digest", "invalid_signature",
+        "cancelled", "unsupported_version", "saved", "denied"];
+      const info = local.sccDistribution = { v: 1, platform, packages: { "windows-x64": "cached" } as Record<string, string> };
+      const send = async (command: any) => {
+        await local.record(command);
+        const reply = status.shift();
+        if (reply === "denied") info.packages[command.platform] = "missing";
+        return { v: 1, action: "result", id: command.id, status: reply };
+      };
+      if (platform === "macos-arm64") local.webkit = { messageHandlers: { scc: { postMessage: send } } };
+      else {
+        const listeners = new Set<(event: unknown) => void>();
+        local.chrome.webview = {
+          addEventListener: (_: string, f: (event: unknown) => void) => listeners.add(f),
+          removeEventListener: (_: string, f: (event: unknown) => void) => listeners.delete(f),
+          async postMessage(command: any) {
+            const data = await send(command);
+            for (const f of listeners) {
+              f({ data: { ...data, id: "0".repeat(32), status: "saved" } });
+              f({ data });
+            }
+          },
+        };
+      }
+    }, shell);
+    const { state, section, link, win, apple } = await setup(page, true);
+    expect(calls).toEqual([]);
+    await expect(win).toHaveAccessibleName(/На диске/);
+    await expect(apple).toHaveAccessibleName(/Проверить/);
+    await expect(section).not.toContainText("Проверенный комплект сохранён");
+    const messages = ["Нет связи", "подтвердить источник", "содержимое файла", "подтвердить подпись издателя",
+      "Сохранение отменено", "не может проверить установщик", "Проверенный комплект сохранён", "пока недоступен"];
+    for (const [index, message] of messages.entries()) {
+      const option = index % 2 === 0 ? win : apple;
+      await option.evaluate(button => { button.click(); button.click(); });
+      await expect(section).toContainText(message);
+      if (index === messages.length - 1) {
+        await expect(option).toBeDisabled();
+        await expect(win).toBeEnabled();
+      } else await expect(option).toBeEnabled();
+      expect(calls[index]).toEqual({ v: 1, action: "package", release: "stable",
+        platform: index % 2 === 0 ? "windows-x64" : "macos-arm64", id: expect.stringMatching(/^[a-f0-9]{32}$/) });
+      await expect(link).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+    expect(calls).toHaveLength(messages.length);
+    expect(new Set(calls.map(c => (c as {id: string}).id)).size).toBe(messages.length);
+    expect(state.writes).toEqual([]);
+    await section.getByText("Добавить компьютер").evaluate(button => { button.click(); button.click(); });
+    await expect(section).toContainText(code);
+    expect(state.requests).toBe(0);
     expect(state.writes).toEqual(["/setup/lan/invite"]);
   });
 }
