@@ -1,0 +1,943 @@
+{
+  "version": 1,
+  "runs": [
+    {
+      "id": "windows-setup-012",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "installer-image",
+      "artifact": "SCC-Windows-x64.exe",
+      "sha256": "d75f82e37d8ac77b4d7c619b91c9460aa9ecfa61a05ef54b9a69d9d602546bf4",
+      "commit": "64a4f4e94657b4c85412d8666964d95d44e6d5fb",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/64a4f4e94657b4c85412d8666964d95d44e6d5fb/docs/agent-log/a/A48.md",
+      "results": {
+        "center": {
+          "distribution": "fail"
+        },
+        "device": {
+          "distribution": "fail"
+        }
+      }
+    },
+    {
+      "id": "windows-zip-012",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "portable",
+      "artifact": "SCC-Windows-x64-Desktop-Preview-0.1.2.zip",
+      "sha256": "ab31b6b080b122425156eb78fb600a49b84f4f5069a76dd95736be9bbd7bf54a",
+      "commit": "64a4f4e94657b4c85412d8666964d95d44e6d5fb",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/64a4f4e94657b4c85412d8666964d95d44e6d5fb/docs/agent-log/a/A48.md",
+      "results": {
+        "center": {
+          "distribution": "fail"
+        },
+        "device": {
+          "distribution": "fail"
+        }
+      }
+    },
+    {
+      "id": "windows-webview2-012",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "ce35bfbf0e2fd0b9cc4e446a2c36459882c3d79a1398ddf654059afff2476ecc",
+      "commit": "64a4f4e94657b4c85412d8666964d95d44e6d5fb",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/64a4f4e94657b4c85412d8666964d95d44e6d5fb/docs/agent-log/a/A48.md",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "transfer": "pass",
+          "resources": "partial"
+        },
+        "device": {
+          "first-run": "partial",
+          "pair": "partial",
+          "notifications": "partial",
+          "window": "partial",
+          "resources": "partial"
+        }
+      }
+    },
+    {
+      "id": "macos-window-menu",
+      "target": "macos-arm64",
+      "os": "macOS 26 arm64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "5ce4361ebf1da7e5b34bc1b8ca3660e95fe2d7b9763073254c99ae7032de6b7f",
+      "commit": "451a770f7b228a8be1e192c030e5c526e9048cb8",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/52823617060/job/163515340437",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "resources": "partial"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial"
+        }
+      }
+    },
+    {
+      "id": "windows-vm-window",
+      "target": "windows-x64",
+      "os": "Windows Server 2025 x64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "6652f2ddf7890ffa25f2721069a8898e96b62444683275147cf939e071dcb3d7",
+      "commit": "451a770f7b228a8be1e192c030e5c526e9048cb8",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/52823617060/job/163515340718",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "resources": "partial"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial"
+        }
+      }
+    },
+    {
+      "id": "macos-save-dialog",
+      "target": "macos-arm64",
+      "os": "macOS 26 arm64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "0dfcd733d476d044f811ea8a3d072194360b79dc13de7b68b69335431aaf7b42",
+      "commit": "9e4da4a400790b1ae1056c9d30cd7a2bdb847cd1",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/52832124198/job/163544220947",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "resources": "partial"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial"
+        }
+      }
+    },
+    {
+      "id": "windows-vm-after-session-fix",
+      "target": "windows-x64",
+      "os": "Windows Server 2025 x64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "1d1c996784d428dbdd7e5434b0eb446ab7991d4e800dd7de72d6bbface4c3cbb",
+      "commit": "9e4da4a400790b1ae1056c9d30cd7a2bdb847cd1",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/52832124198/job/163544220896",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "resources": "partial"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial"
+        }
+      }
+    },
+    {
+      "id": "windows-setup-014",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "installer-image",
+      "artifact": "SCC-Windows-x64.exe",
+      "sha256": "a4353536aa52af155af66f5ca5ea4e08f3e751d0d1f5c88c490a327c6825853d",
+      "commit": "36726a036dc913657a50a2baf5f7f946027cbda0",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/d021b89fb3f7b86379af3bbd29845cda7e3aea65/docs/agent-log/a/A48.md",
+      "results": {
+        "center": {
+          "distribution": "fail"
+        },
+        "device": {
+          "distribution": "fail"
+        }
+      }
+    },
+    {
+      "id": "windows-zip-014",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "portable",
+      "artifact": "SCC-Windows-x64-Desktop-Preview-0.1.4.zip",
+      "sha256": "02164011d8690714786c00127a4cb286b579ac14c62ca6042c16ac928c1f9902",
+      "commit": "36726a036dc913657a50a2baf5f7f946027cbda0",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/d021b89fb3f7b86379af3bbd29845cda7e3aea65/docs/agent-log/a/A48.md",
+      "results": {
+        "center": {
+          "distribution": "fail"
+        },
+        "device": {
+          "distribution": "fail"
+        }
+      }
+    },
+    {
+      "id": "windows-webview2-014",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "ce5ade014972cd78fc4cef162809808afaa5b573f4684c68f576d0b1be361b79",
+      "commit": "36726a036dc913657a50a2baf5f7f946027cbda0",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/d021b89fb3f7b86379af3bbd29845cda7e3aea65/docs/agent-log/a/A48.md",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "transfer": "pass",
+          "resources": "partial",
+          "share": "partial"
+        },
+        "device": {
+          "first-run": "partial",
+          "pair": "partial",
+          "notifications": "partial",
+          "window": "partial",
+          "resources": "partial",
+          "share": "partial"
+        }
+      }
+    },
+    {
+      "id": "macos-menu-dec31",
+      "target": "macos-arm64",
+      "os": "macOS 26 arm64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "b576434a290ea17ff393498eee857b54b2c5a41d84f31aebdd2e3f6b2049585d",
+      "commit": "3c5b50dae6918bcc6e21414588406a57c8ff4f8e",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/52871890822/job/163679134807",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "resources": "partial"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial"
+        }
+      }
+    },
+    {
+      "id": "windows-vm-dec31",
+      "target": "windows-x64",
+      "os": "Windows Server 2025 x64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "79a21776c13d15671aedb2fe615213b1e0c8042f58fb50476b73401fc1ea6ff8",
+      "commit": "3c5b50dae6918bcc6e21414588406a57c8ff4f8e",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/52871890822/job/163679135375",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "resources": "partial"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial"
+        }
+      }
+    },
+    {
+      "id": "macos-dmg-dec31",
+      "target": "macos-arm64",
+      "os": "macOS 26 arm64",
+      "kind": "installer-image",
+      "artifact": "SCC-macOS-arm64.dmg",
+      "sha256": "bd0d9ea2f73c32ac59dd76fbfbc040b5b937277d1c8fa7a38b8d72625cc58707",
+      "commit": "0fab8526e6f7e2e9deba1784f889294baad80131",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/52873914268/job/163685906670",
+      "results": {
+        "center": {
+          "distribution": "partial"
+        },
+        "device": {
+          "distribution": "partial"
+        }
+      }
+    },
+    {
+      "id": "macos-input-dec31",
+      "target": "macos-arm64",
+      "os": "macOS 26 arm64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "f962fda5b9fd2b153ac2d4c5371516271617721ba68b5d8ed75eca62caf8710d",
+      "commit": "03ce10419cd9f708686f730fbdb77285f1693105",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/52972078806/job/164010270275",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "resources": "partial"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial"
+        }
+      }
+    },
+    {
+      "id": "windows-vm-input-dec31",
+      "target": "windows-x64",
+      "os": "Windows Server 2025 x64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "0298a42ad7d860a15392c8d528576d1e6f91eda725c58d130959969d14706ef9",
+      "commit": "03ce10419cd9f708686f730fbdb77285f1693105",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/52972078806/job/164010270174",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "resources": "partial"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial"
+        }
+      }
+    },
+    {
+      "id": "macos-dmg-launch-dec31",
+      "target": "macos-arm64",
+      "os": "macOS 26 arm64",
+      "kind": "installer-image",
+      "artifact": "SCC-macOS-arm64.dmg",
+      "sha256": "095c9f8de1bb74e633eb6edca728810cb84f1430862e309b24f7769210efee81",
+      "commit": "03ce10419cd9f708686f730fbdb77285f1693105",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/52972078806/job/164010270275",
+      "results": {
+        "center": {
+          "distribution": "partial",
+          "first-run": "partial",
+          "window": "partial"
+        },
+        "device": {
+          "distribution": "partial",
+          "first-run": "partial",
+          "window": "partial"
+        }
+      }
+    },
+    {
+      "id": "windows-vm-setup-dec31",
+      "target": "windows-x64",
+      "os": "Windows Server 2025 x64",
+      "kind": "installed-vm",
+      "artifact": "manifest.json",
+      "sha256": "b8ad0dfc3c31e4abea395eb356b5cfaf04e48a08f0ef22ca10dc652c02932dcb",
+      "commit": "03ce10419cd9f708686f730fbdb77285f1693105",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/52972078806/job/164010270174",
+      "results": {
+        "center": {
+          "registration": "partial",
+          "upgrade": "partial",
+          "rollback": "partial",
+          "reinstall": "partial",
+          "window": "partial"
+        },
+        "device": {
+          "registration": "partial",
+          "upgrade": "partial",
+          "rollback": "partial",
+          "reinstall": "partial",
+          "window": "partial"
+        }
+      }
+    },
+    {
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "e2757b1a73b634116c5b3e32758c649872754ad3e7b7aedfa9a074ad952945d4",
+      "id": "windows-revocation-dec31",
+      "commit": "2964ab7f397ed9f0c770fbbe362eb714e8f357c0",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/2964ab7f397ed9f0c770fbbe362eb714e8f357c0/docs/agent-log/b/B32.md",
+      "results": {
+        "center": {
+          "pair": "partial",
+          "share": "partial"
+        },
+        "device": {
+          "pair": "partial",
+          "share": "partial"
+        }
+      }
+    },
+    {
+      "id": "windows-input-dec31",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "e2757b1a73b634116c5b3e32758c649872754ad3e7b7aedfa9a074ad952945d4",
+      "commit": "03ce10419cd9f708686f730fbdb77285f1693105",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/03ce10419cd9f708686f730fbdb77285f1693105/docs/agent-log/b/B35.md",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "resources": "partial"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial"
+        }
+      }
+    },
+    {
+      "id": "windows-resources-dec31",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "e2757b1a73b634116c5b3e32758c649872754ad3e7b7aedfa9a074ad952945d4",
+      "commit": "fc1bb788d8df980b8c925e5c5f96dafbd381e203",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/fc1bb788d8df980b8c925e5c5f96dafbd381e203/docs/agent-log/a/A49.md",
+      "results": {
+        "center": {
+          "first-run": "partial",
+          "window": "partial",
+          "resources": "partial"
+        },
+        "device": {}
+      }
+    },
+    {
+      "id": "windows-zip-sources-dec31",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "portable",
+      "artifact": "SCC-Windows-x64-Desktop-Preview-0.1.4.zip",
+      "sha256": "02164011d8690714786c00127a4cb286b579ac14c62ca6042c16ac928c1f9902",
+      "commit": "2844d2c257489fda7aca7de75a8f5025e2b5b0f8",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/2844d2c257489fda7aca7de75a8f5025e2b5b0f8/docs/agent-log/a/A49.md",
+      "results": {
+        "center": {
+          "external": "pass",
+          "profiles": "pass",
+          "refusal": "partial"
+        },
+        "device": {}
+      }
+    },
+    {
+      "id": "windows-setup-015",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "installer-image",
+      "artifact": "SCC-Windows-x64.exe",
+      "sha256": "5d3a77e983f88c69ed96096c3676923320b3847b684ed929d356a33afee3882f",
+      "commit": "dbbf0ddb2ed7208d3a2523559f7420e4731a7175",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/416b338758a291ae590445b5e7ea1a4658dd8a89/docs/agent-log/a/A48.md",
+      "results": {
+        "center": {
+          "distribution": "fail"
+        },
+        "device": {
+          "distribution": "fail"
+        }
+      }
+    },
+    {
+      "id": "windows-zip-015",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "portable",
+      "artifact": "SCC-Windows-x64-Desktop-Preview-0.1.5.zip",
+      "sha256": "ded3eb626c4f65ff1502d3117154e92459c6532d0c05f39f0e74a032234e8b56",
+      "commit": "dbbf0ddb2ed7208d3a2523559f7420e4731a7175",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/416b338758a291ae590445b5e7ea1a4658dd8a89/docs/agent-log/a/A48.md",
+      "results": {
+        "center": {
+          "distribution": "fail"
+        },
+        "device": {
+          "distribution": "fail"
+        }
+      }
+    },
+    {
+      "id": "windows-webview2-015",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 22631",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "ffd2fe6b23d32e59e0f41753cfd0b89d318f8d222b6753bff9cf0808644d931e",
+      "commit": "dbbf0ddb2ed7208d3a2523559f7420e4731a7175",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/c47522b109619fe3b08db531d88073428a990ce2/docs/agent-log/a/A49.md",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "transfer": "pass",
+          "resources": "partial",
+          "share": "partial",
+          "external": "pass",
+          "profiles": "pass",
+          "refusal": "partial",
+          "local-session": "partial",
+          "pair": "partial",
+          "copy": "pass"
+        },
+        "device": {
+          "first-run": "partial",
+          "pair": "partial",
+          "notifications": "partial",
+          "window": "partial",
+          "resources": "partial",
+          "share": "partial",
+          "copy": "pass"
+        }
+      }
+    },
+    {
+      "id": "windows-vm-pr195",
+      "target": "windows-x64",
+      "os": "Windows Server 2025 x64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "045a2adf0d2b8e0eadc76ee9915e50355b7cfe4a8e77f9da523718a378cb3fa7",
+      "commit": "47e6291cfa1cd629bb8e6951392882f8a636db26",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/53233419799/job/164851601769",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "resources": "partial",
+          "file-transfer": "pass"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial",
+          "file-transfer": "pass"
+        }
+      }
+    },
+    {
+      "id": "macos-wkwebview-pr195",
+      "target": "macos-arm64",
+      "os": "macOS 26 arm64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "6a166d82134a7400d638883b58d6d65e3e200705eb630753905cec7877271e2c",
+      "commit": "47e6291cfa1cd629bb8e6951392882f8a636db26",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/53233419799/job/164851601826",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "resources": "partial",
+          "file-transfer": "pass"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial",
+          "file-transfer": "pass"
+        }
+      }
+    },
+    {
+      "id": "windows-setup-016",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 26200",
+      "kind": "installer-image",
+      "artifact": "SCC-Windows-x64.exe",
+      "sha256": "2f7751795d9aac88f1110d3e70bfb46057a7f12e7273aa29bb50dcdef87b1166",
+      "commit": "003edecc588254495b8082d735d0eae308a60e3c",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/003edecc588254495b8082d735d0eae308a60e3c/docs/agent-log/a/A48.md",
+      "results": {
+        "center": {
+          "distribution": "fail"
+        },
+        "device": {
+          "distribution": "fail"
+        }
+      }
+    },
+    {
+      "id": "windows-services-pr195",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 26200",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "eeb6c4e349879bf1eb5d007ff28fc72d55360185638dc0324b1c6e6401114742",
+      "commit": "4202bc9d62bfbed81514b6377a30c3741fb8a493",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/47e6291cfa1cd629bb8e6951392882f8a636db26/docs/agent-log/a/A47.md",
+      "results": {
+        "center": {
+          "access": "partial",
+          "dialogs": "partial",
+          "window": "partial",
+          "reinstall": "partial",
+          "transfer": "pass",
+          "profiles": "partial"
+        },
+        "device": {
+          "pair": "partial",
+          "window": "partial",
+          "reinstall": "partial",
+          "profiles": "partial",
+          "notifications": "partial"
+        }
+      }
+    },
+    {
+      "id": "windows-vm-pr210",
+      "target": "windows-x64",
+      "os": "Windows Server 2025 x64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "635bcfda8fd41a62738266658efcec750936926720cffe2fee80dfee3e934043",
+      "commit": "3c8e99d04669fee2291d9e65695ef4650dfa08c0",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/53273530150/job/164979525830",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "resources": "partial",
+          "file-transfer": "pass"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial",
+          "file-transfer": "pass"
+        }
+      }
+    },
+    {
+      "id": "macos-wkwebview-pr210",
+      "target": "macos-arm64",
+      "os": "macOS 26 arm64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "2a07b29f9576684b7880d50d64372ffe6ece1dbfe6afbfe235d517e7dbc7e579",
+      "commit": "3c8e99d04669fee2291d9e65695ef4650dfa08c0",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/53273530150/job/164979525867",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "resources": "partial",
+          "file-transfer": "pass"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial",
+          "file-transfer": "pass"
+        }
+      }
+    },
+    {
+      "id": "windows-measurements-pr195",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 26200",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "eeb6c4e349879bf1eb5d007ff28fc72d55360185638dc0324b1c6e6401114742",
+      "commit": "4202bc9d62bfbed81514b6377a30c3741fb8a493",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/c75130fc3f8ecbbc820a49be54b45ec2c6f56a72/docs/agent-log/a/A49.md",
+      "results": {
+        "center": {
+          "resources": "partial",
+          "external": "pass",
+          "profiles": "pass",
+          "refusal": "pass",
+          "share": "partial",
+          "copy": "pass"
+        },
+        "device": {
+          "share": "partial",
+          "copy": "pass",
+          "pair": "partial"
+        }
+      }
+    },
+    {
+      "id": "windows-vm-pr196",
+      "target": "windows-x64",
+      "os": "Windows Server 2025 x64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "cbd2148af07b1e3d3f67efc364b12a928c4c1df8036e9518601dedcf78b7366a",
+      "commit": "dd1e6d7b55752e8d655c80bcd7b958640bdf34d0",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/53277696520/job/164992951465",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "resources": "partial",
+          "file-transfer": "pass"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial",
+          "file-transfer": "pass"
+        }
+      }
+    },
+    {
+      "id": "macos-wkwebview-pr196",
+      "target": "macos-arm64",
+      "os": "macOS 26 arm64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "0223e4e10f5dc826b7fed927270da76ca23eda59346bac77778470a417b2f243",
+      "commit": "dd1e6d7b55752e8d655c80bcd7b958640bdf34d0",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/53277696520/job/164992951177",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "resources": "partial",
+          "file-transfer": "pass"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial",
+          "file-transfer": "pass"
+        }
+      }
+    },
+    {
+      "id": "windows-vm-setup-pr196",
+      "target": "windows-x64",
+      "os": "Windows Server 2025 x64",
+      "kind": "installed-vm",
+      "artifact": "manifest.json",
+      "sha256": "cbd2148af07b1e3d3f67efc364b12a928c4c1df8036e9518601dedcf78b7366a",
+      "commit": "dd1e6d7b55752e8d655c80bcd7b958640bdf34d0",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/53277696520/job/164992951465",
+      "results": {
+        "center": {
+          "registration": "partial",
+          "upgrade": "partial",
+          "rollback": "partial",
+          "reinstall": "partial",
+          "window": "partial"
+        },
+        "device": {
+          "registration": "partial",
+          "upgrade": "partial",
+          "rollback": "partial",
+          "reinstall": "partial",
+          "window": "partial"
+        }
+      }
+    },
+    {
+      "id": "windows-wizard-pr195",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 26200",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "eeb6c4e349879bf1eb5d007ff28fc72d55360185638dc0324b1c6e6401114742",
+      "commit": "4202bc9d62bfbed81514b6377a30c3741fb8a493",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/93a931b098b0970b4ac1d5a60e8c88630e30682e/docs/agent-log/a/A49.md",
+      "results": {
+        "center": {
+          "port": "pass",
+          "access": "pass",
+          "pair": "partial",
+          "share": "partial",
+          "dialogs": "partial"
+        },
+        "device": {
+          "pair": "partial",
+          "share": "partial"
+        }
+      }
+    },
+    {
+      "id": "windows-vm-pr202",
+      "target": "windows-x64",
+      "os": "Windows Server 2025 x64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "995da0d6069a5a89705a74ddab26fc4fef52703be928085a41dd93d8eaf4b124",
+      "commit": "f73bf2abebfa3645a919b9a3ae8310d7ea2c1e35",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/53305463080/job/165080580222",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "resources": "partial",
+          "file-transfer": "pass"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial",
+          "file-transfer": "pass"
+        }
+      }
+    },
+    {
+      "id": "macos-wkwebview-pr202",
+      "target": "macos-arm64",
+      "os": "macOS 26 arm64",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "d20eb3baeb31cce20f615f27014b3dabfd4f850ad9ec6972feadd1e0d2483a3b",
+      "commit": "f73bf2abebfa3645a919b9a3ae8310d7ea2c1e35",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/53305463080/job/165080579867",
+      "results": {
+        "center": {
+          "first-run": "pass",
+          "port": "pass",
+          "recovery": "pass",
+          "access": "pass",
+          "window": "partial",
+          "dialogs": "partial",
+          "resources": "partial",
+          "file-transfer": "pass"
+        },
+        "device": {
+          "first-run": "partial",
+          "window": "partial",
+          "file-transfer": "pass"
+        }
+      }
+    },
+    {
+      "id": "macos-dmg-launch-pr202",
+      "target": "macos-arm64",
+      "os": "macOS 26 arm64",
+      "kind": "installer-image",
+      "artifact": "SCC-macOS-arm64.dmg",
+      "sha256": "85ffa0c3fb0f815af518196e06e228022a44defdc7b84c7b03dff12373e315b2",
+      "commit": "f73bf2abebfa3645a919b9a3ae8310d7ea2c1e35",
+      "source": "https://github.com/danilsdk/syncthing-control-center/actions/runs/53305463080/job/165080579867",
+      "results": {
+        "center": {
+          "distribution": "partial",
+          "first-run": "partial",
+          "window": "partial",
+          "upgrade": "partial",
+          "rollback": "partial",
+          "reinstall": "partial",
+          "profiles": "pass",
+          "external": "pass",
+          "refusal": "pass"
+        },
+        "device": {
+          "distribution": "partial",
+          "first-run": "partial",
+          "window": "partial",
+          "upgrade": "partial",
+          "rollback": "partial",
+          "reinstall": "partial"
+        }
+      }
+    },
+    {
+      "id": "windows-consent-pr195",
+      "target": "windows-x64",
+      "os": "Windows 11 x64 26200",
+      "kind": "core-manifest",
+      "artifact": "manifest.json",
+      "sha256": "eeb6c4e349879bf1eb5d007ff28fc72d55360185638dc0324b1c6e6401114742",
+      "commit": "4202bc9d62bfbed81514b6377a30c3741fb8a493",
+      "source": "https://github.com/danilsdk/syncthing-control-center/blob/eae5c10f5d15fc29f4b42ddec5b384e848d79dad/docs/agent-log/a/A49.md",
+      "results": {
+        "center": {
+          "dialogs": "partial",
+          "share": "partial",
+          "pair": "partial",
+          "copy": "partial"
+        },
+        "device": {
+          "dialogs": "partial",
+          "share": "partial",
+          "pair": "partial",
+          "copy": "partial"
+        }
+      }
+    }
+  ]
+}
