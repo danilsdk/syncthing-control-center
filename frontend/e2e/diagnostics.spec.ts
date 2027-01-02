@@ -1,13 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 
 const secrets = ["hidden-device", "local-setup-canary", "scc-token", "user-example", "private-uuid",
   "demo.txt", "/hidden/folder", "192.0.2.1", "password-example", "a".repeat(64), "0.1.0.private"];
 
-async function center(page: Page, operator = false) {
+async function center(page: Page, operator = false, desktop = false) {
   const state = {
     offline: false, registryDown: false, denied: false, queued: false, broken: true,
-    reads: 0, writes: 0, external: [] as string[],
+    reads: 0, writes: 0, external: [] as string[], token: secrets[2], operator,
   };
   await page.addInitScript(key => sessionStorage.setItem("scc-setup", key), secrets[1]);
   await page.route("**/*", route => {
@@ -32,12 +32,13 @@ async function center(page: Page, operator = false) {
         debug: secrets,
       } });
     }
+    if (url.pathname === "/_desktop/preferences") return route.fulfill({ json: {} });
     if (!url.pathname.startsWith("/api/")) return route.continue();
     if (url.pathname === "/api/auth/me") return route.fulfill({
-      headers: { "X-SCC-Local-Center": "1" },
+      headers: { "X-SCC-Local-Center": "1", "X-SCC-Desktop": desktop ? "1" : "0" },
       json: {
-        user: { login: secrets[3], id: secrets[4], role: operator ? "operator" : "administrator" },
-        expires_at: new Date(Date.now() + 600000).toISOString(), csrf_token: secrets[2],
+        user: { login: secrets[3], id: secrets[4], role: state.operator ? "operator" : "administrator" },
+        expires_at: new Date(Date.now() + 600000).toISOString(), csrf_token: state.token,
       },
     });
     if (url.pathname === "/api/nodes" && state.registryDown) return route.abort();
@@ -124,4 +125,80 @@ test("Наблюдателю не предлагается диагностик�
   await expect(page.getByText("Доступные папки")).toBeVisible();
   await expect(page.getByText("Посмотреть отчёт")).toHaveCount(0);
   expect(state.reads + state.writes).toBe(0);
+});
+
+test("Окно без поддержки сохранения не открывает браузерную загрузку", async ({ page }) => {
+  const state = await center(page, false, true);
+  const panel = page.locator(".maintenance");
+  await panel.locator("summary").first().click();
+  await expect(panel).toContainText("О программе");
+  await expect(panel).toContainText("Нет результата проверки");
+  await expect(panel.getByText("Перейти в мастер")).toBeVisible();
+  await panel.getByText("Посмотреть отчёт").click();
+  await expect(page.getByRole("dialog")).toContainText("сохранение в этой версии SCC недоступно");
+  await expect(page.locator("a[download]")).toHaveCount(0);
+  expect(state.external).toEqual([]);
+});
+
+test("Системный запрос TXT связан с предпросмотром, владельцем и сеансом", async ({ page }, testInfo) => {
+  const file = testInfo.outputPath("отчёт.txt");
+  const downloads: string[] = [];
+  page.on("download", item => downloads.push(item.suggestedFilename()));
+  const calls: unknown[] = [];
+  await page.context().clearPermissions();
+  await page.addInitScript(() => {
+    const host = window as any;
+    host.sccDistribution = { v: 1, platform: "macos-arm64", signature: "verified" };
+    host.webkit = { messageHandlers: { scc: {
+      async postMessage(command: {id: string}) {
+        const preview = document.querySelector("pre[data-scc-report='" + command.id + "']");
+        return host.reply(command, preview?.textContent);
+      },
+    } } };
+  });
+  const state = await center(page, false, true);
+  await page.exposeFunction("reply", async (command: {id: string}, text: string) => {
+    calls.push(command);
+    const answer = { v: 1, id: command.id, action: "result", status: "saved" };
+    if (calls.length === 1) return { ...answer, status: "cancelled" };
+    if (calls.length === 2) return { ...answer, path: secrets[6] };
+    if (calls.length === 3) { state.token = "changed"; return answer; }
+    await writeFile(file, text, { flag: "wx" });
+    return answer;
+  });
+  const panel = page.locator(".maintenance");
+  await panel.locator("summary").first().click();
+  await expect(panel).toContainText("macOS Apple Silicon");
+  await expect(panel).toContainText("Проверена");
+  await panel.getByText("Посмотреть отчёт").click();
+  const dialog = page.getByRole("dialog");
+  const text = await dialog.locator("pre").innerText();
+  const save = dialog.getByText("Сохранить TXT");
+  await save.evaluate(button => { button.click(); button.click(); });
+  await expect(dialog).toContainText("Сохранение отменено");
+  await expect(readFile(file)).rejects.toMatchObject({code: "ENOENT"});
+  await save.click();
+  await expect(dialog).toContainText("Результат не подтверждён");
+  await expect(dialog).not.toContainText(secrets[6]);
+  await save.click();
+  await expect(dialog).toContainText("Сеанс владельца не подтверждён");
+  await expect(save).toBeEnabled();
+  await expect(dialog).not.toContainText("Отчёт сохранён");
+  state.operator = true;
+  state.token = secrets[2];
+  await save.click();
+  await expect(save).toBeEnabled();
+  expect(calls).toHaveLength(3);
+  state.operator = false;
+  await save.click();
+  await expect(dialog).toContainText("Отчёт сохранён");
+  expect(await readFile(file, "utf8")).toBe(text);
+  expect(calls).toHaveLength(4);
+  for (const command of calls) expect(command).toEqual({
+    v: 1, id: expect.stringMatching(/^[a-f0-9]{32}$/), action: "save", purpose: "diagnostics",
+  });
+  for (const secret of secrets) expect(text).not.toContain(secret);
+  expect(downloads).toEqual([]);
+  expect(state.external).toEqual([]);
+  expect(state.writes).toBe(0);
 });

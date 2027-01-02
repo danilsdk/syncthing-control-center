@@ -6,6 +6,7 @@ import { Badge, formatTime, type OnFailure, type Resource } from "../ui";
 import { deviceStatus, type Maintenance } from "./contract";
 import { problems, summarize, type Problem } from "./diagnosis";
 import { Diagnostics } from "./Diagnostics";
+import { installation, platforms } from "../desktop/distribution/bridge";
 import "./maintenance.css";
 
 type Props = {
@@ -38,12 +39,18 @@ function copyTime(date: string | null | undefined) {
   return date === undefined ? "Ещё не создавалась" : date === null ? "Архив недоступен" : formatTime(date, "medium");
 }
 
-function Services({ data }: { data: Maintenance }) {
+function Services({ data, desktop }: { data: Maintenance; desktop: boolean }) {
+  const info = desktop && installation();
   return <>
     <section>
-      <h3>Состав комплекта</h3>
+      <h3>{desktop ? "О программе" : "Состав комплекта"}</h3>
       <dl>
         <div><dt>SCC</dt><dd>{data.version}</dd></div>
+        {desktop && <>
+          <div><dt>Платформа</dt><dd>{info ? platforms[info.platform] : "Не подтверждена"}</dd></div>
+          <div><dt>Подпись издателя</dt><dd>{info && info.signature === "verified" ? "Проверена" :
+            info && info.signature === "failed" ? "Проверка не пройдена" : "Нет результата проверки"}</dd></div>
+        </>}
         <div><dt>PostgreSQL</dt><dd>{data.postgres}</dd></div>
         <div><dt>Syncthing</dt><dd>{data.bundled_syncthing ?? "Не входит в комплект"}</dd></div>
       </dl>
@@ -51,6 +58,7 @@ function Services({ data }: { data: Maintenance }) {
         <summary>Сборка · {data.build.slice(0, 12)}</summary>
         <code>{data.build}</code>
       </details>
+      {desktop && <a className="text-link" href="#/devices">Комплект для второго компьютера →</a>}
     </section>
     <section>
       <h3>Службы центра</h3>
@@ -179,7 +187,7 @@ export function MaintenancePanel({ provider, revision, onFailure, nodes, refresh
       </div>
       {problem && <p role="alert">{problems[problem]}</p>}
       <div className="maintenance-grid">
-        {data && <Services data={data} />}
+        {data && <Services data={data} desktop={provider.desktop} />}
         <Registry nodes={nodes} />
       </div>
       {notice && !sending && !loading && <p role="status">{notice}</p>}
@@ -199,7 +207,7 @@ export function MaintenancePanel({ provider, revision, onFailure, nodes, refresh
             </button>
           </>}
       </section>}
-      <Diagnostics busy={loading || sending || nodes.loading}
+      <Diagnostics provider={provider} onFailure={onFailure} busy={loading || sending || nodes.loading}
         observation={{ checked, problem, data, devices: summarize(nodes.error ? undefined : nodes.data) }} />
     </div>}
   </details>;

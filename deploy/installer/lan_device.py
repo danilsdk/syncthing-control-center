@@ -41,6 +41,8 @@ class Device(FileClient):
         self.receiver = Receiver(state, self)
         self.controls = DeviceChoices(state)
         self.share_pending = False
+        self.file_offer = None
+        self.state = state
         self.path = state.home / "lan-device.json"
         self.isolated = state.isolated
         self.source = state.source
@@ -190,11 +192,18 @@ class Device(FileClient):
 
     def session(self):
         decisions = self.pauses.decisions()
+
+        def resume():
+            return self.request(
+                "session",
+                stopped=self.controls.stopped(self.record["agent_id"]),
+                pause=decisions,
+                file_window=getattr(self.state, "inbox", None) is not None,
+            )
+
         response = {"status": "denied"}
         if not self.record["pending"] or self.record.get("submitted"):
-            response = self.request(
-                "session", stopped=self.controls.stopped(self.record["agent_id"]), pause=decisions
-            )
+            response = resume()
         if response["status"] == "denied" and self.record["pending"]:
             # Always check the saved credential first. A lost registration reply is recoverable.
             profile = self.worker.profile
@@ -221,9 +230,7 @@ class Device(FileClient):
             )
             if result["status"] != "ok":
                 raise Rejected("duplicate" if result["status"] == "duplicate" else "denied")
-            response = self.request(
-                "session", stopped=self.controls.stopped(self.record["agent_id"]), pause=decisions
-            )
+            response = resume()
         if response["status"] != "ok":
             raise Rejected("denied")
         session = wire.AgentSession.model_validate(response["data"])
@@ -240,6 +247,7 @@ class Device(FileClient):
             self.adapter = self.worker.adapter = replacement
         self.worker.profile = updated
         self.controls.sync(self.worker, response.get("controls", {}))
+        self.file_offer = response.get("direct")
         self.share_pending = response.get("sharing") is True
         return session
 

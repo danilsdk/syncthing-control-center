@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiProvider } from "../provider";
-import { eligible, confirmedCopy, shareResponse, type Plan } from "./contract";
+import { eligible, cancelledAccess, confirmedCopy, shareResponse, type Plan } from "./contract";
 
 const id = (n: number) =>
   "ba230000-0000-4000-8000-" + n.toString().padStart(12, "0");
@@ -157,6 +157,31 @@ describe("Local sharing API", () => {
       expect(copy?.id, variant).toBe(variant === "valid" ? id(11) : undefined);
     }
   });
+  it("binds a revocation to the registration and target in the cancelled plan", () => {
+    const row = {
+      display_name: "Device", device_id: "peer", agent_id: id(3), node_id: id(2),
+      status: "revoked" as const, observation_fresh: false, fingerprint: null,
+      expires_at: "", last_contact_at: null, last_observed_at: null, error: null,
+      observation: null, folders: [],
+    };
+    expect(cancelledAccess(row, id(3), id(2))).toBe("revoked");
+    expect(cancelledAccess(row, id(1), id(2))).toBe("unknown");
+    expect(cancelledAccess(row, id(3), id(1))).toBe("unknown");
+    expect(cancelledAccess({ ...row, node_id: null }, id(3), id(2))).toBe("unknown");
+    expect(cancelledAccess({ ...row, status: "offline" }, id(3), id(2))).toBe("other");
+  });
+
+  it("reads just the current registration without caching or following redirects", async () => {
+    const fetch = vi.fn().mockResolvedValue(json({ agent_id: id(3), status: "revoked" }));
+    vi.stubGlobal("fetch", fetch);
+    await new ApiProvider().agentStatus(id(3), new AbortController().signal);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/agents/" + id(3),
+      expect.objectContaining({ mode: "same-origin", cache: "no-store", redirect: "error" }),
+    );
+  });
+
   it("does not contact the registry before verification", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
