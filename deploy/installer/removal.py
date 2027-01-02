@@ -14,8 +14,10 @@ import stat
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from itertools import batched
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -38,13 +40,12 @@ def directory(path):
         raise ValueError("Unexpected alias")
 
 
-def hashes(root, allowed=None):
+def installation_files(root, allowed):
     """Walk only private files, never through links or reparse points."""
-    directory(root)
-    result = {}
     pending = [root]
     while pending:
         parent = pending.pop()
+        directory(parent)
         for item in parent.iterdir():
             if stat.S_ISDIR(item.lstat().st_mode):
                 check(item, True)
@@ -54,7 +55,24 @@ def hashes(root, allowed=None):
                     raise ValueError("Unrecognized directory")
                 pending.append(item)
             else:
-                result[item.relative_to(root).as_posix()] = digest(item)
+                yield item
+
+
+def hashes(root, allowed=None):
+    paths = installation_files(root, allowed)
+    if not WIN:
+        return {item.relative_to(root).as_posix(): digest(item) for item in paths}
+
+    def read(item):
+        check(item.parent, True)
+        return item.relative_to(root).as_posix(), digest(item)
+
+    # First reads of a freshly unpacked Windows kit can block for each file.
+    # Limit both open handles and queued paths. Never parallelize deletion.
+    result = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for batch in batched(paths, 64):
+            result.update(pool.map(read, batch))
     return result
 
 

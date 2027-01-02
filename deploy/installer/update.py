@@ -147,7 +147,14 @@ async def upload_io(func, *args):
     try:
         return await asyncio.shield(worker)
     except asyncio.CancelledError:
-        await worker
+        # A second cancellation (for example during shutdown) would cancel
+        # a direct await even though the thread is still using the stream.
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                continue
+        worker.result()
         raise
 
 

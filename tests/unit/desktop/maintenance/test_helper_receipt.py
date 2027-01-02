@@ -1,6 +1,7 @@
 """Receipt channels must not be interchangeable."""
 
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,46 @@ import removal  # noqa: E402
 
 ID = "a" * 32
 REPLY = {"v": 1, "id": ID}
+
+
+def test_windows_inventory_overlaps_reads_and_keeps_each_digest(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    files = [root / name for name in ("first", "second")]
+    for path in files:
+        path.write_text(path.name)
+    original = removal.digest
+    expected = {path.name: original(path) for path in files}
+    both = threading.Barrier(2, timeout=5)
+
+    def read(path):
+        both.wait()
+        return original(path)
+
+    monkeypatch.setattr(removal, "WIN", True)
+    monkeypatch.setattr(removal, "digest", read)
+    assert removal.hashes(root) == expected
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_inventory_refuses_changed_file_in_later_batch(tmp_path, monkeypatch, windows):
+    root = tmp_path.resolve()
+    monkeypatch.setattr(removal, "WIN", windows)
+    for index in range(75):
+        (root / str(index)).write_text(str(index))
+    expected = {p.name: removal.digest(p) for p in root.iterdir()}
+    assert removal.hashes(root) == expected
+    original = removal.digest
+    last = list(root.iterdir())[-1]
+
+    def fail_one(path):
+        if path == last:
+            raise PermissionError("locked")
+        return original(path)
+
+    monkeypatch.setattr(removal, "digest", fail_one)
+    with pytest.raises(PermissionError, match="locked"):
+        removal.hashes(root)
+    assert last.read_text() == last.name
 
 
 def test_native_receipt_has_no_network_address():

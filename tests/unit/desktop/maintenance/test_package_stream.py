@@ -101,7 +101,8 @@ def test_verification_uses_same_file_and_build(monkeypatch, tmp_path):
     assert files[0].closed and not list(tmp_path.iterdir())
 
 
-def test_cancellation_waits_for_running_verifier(monkeypatch, tmp_path):
+@pytest.mark.parametrize("requests", [1, 3])
+def test_cancellation_waits_for_running_verifier(monkeypatch, tmp_path, requests):
     ready, finish = threading.Event(), threading.Event()
     files = []
 
@@ -115,9 +116,12 @@ def test_cancellation_waits_for_running_verifier(monkeypatch, tmp_path):
         work = asyncio.create_task(update.receive_package(Upload([b"a"], 1), tmp_path, None, None))
         try:
             assert await asyncio.to_thread(ready.wait, 5)
-            work.cancel()
-            await asyncio.sleep(0)
-            assert not work.done() and not files[0].closed
+            for _ in range(requests):
+                work.cancel()
+                # Let the cancellation reach the upload while the verifier
+                # still holds the file. Do not cancel the task from wait().
+                done, _ = await asyncio.wait({work}, timeout=0.05)
+                assert not done and not files[0].closed
         finally:
             finish.set()
         with pytest.raises(asyncio.CancelledError):
