@@ -177,13 +177,60 @@ byId('keep-program').onclick = () => {
   byId('uninstall').open = false
 }
 byId('uninstall').ontoggle = () => { if (!byId('uninstall').open) resetRemoval() }
+async function removalResult(ticket) {
+  cancelRead()
+  sessionStorage.removeItem('scc-setup')
+  const heading = document.createElement('h1')
+  const detail = document.createElement('p')
+  heading.tabIndex = -1
+  heading.setAttribute('aria-live', 'polite')
+  heading.textContent = 'Удаляем SCC'
+  detail.textContent = 'Дожидаемся остановки служб и проверяем файлы.'
+  document.querySelector('main').replaceChildren(heading, detail)
+  heading.focus()
+  try {
+    if (ticket?.v !== 1 || typeof ticket.id !== 'string' || !/^[a-f0-9]{32}$/.test(ticket.id)) throw TypeError()
+    if (inWindow) {
+      if (Object.keys(ticket).length !== 4 || ticket.action !== 'removal' || ticket.status !== 'unknown') throw TypeError()
+      heading.textContent = 'Запрос на удаление принят'
+      detail.textContent = 'Закройте окно, чтобы освободить файлы программы. Удаление пока не подтверждено. Профиль и ваши папки сохраняются.'
+      return
+    }
+    if (!Number.isInteger(ticket.port) || ticket.port < 1024 || ticket.port > 65535) throw TypeError()
+    // Keep this document and its own strings. No navigation, credentials or command replay.
+    const deadline = performance.now() + 120000
+    while (performance.now() < deadline) {
+      const response = await fetch('http://127.0.0.1:' + ticket.port + '/result', {
+        credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+        cache: 'no-store', signal: AbortSignal.timeout(5000),
+      })
+      const length = Number(response.headers.get('Content-Length'))
+      if (!response.ok || response.headers.get('Content-Type') !== 'application/json' ||
+          response.headers.has('Content-Encoding') || !(length > 0 && length <= 256)) throw TypeError()
+      const result = await response.json()
+      if (result.v !== 1 || result.id !== ticket.id) throw TypeError()
+      if (result.status === 'removed') {
+        heading.textContent = 'SCC удалён'
+        detail.textContent = 'Автозапуск отключён. Ваши папки и внешний Syncthing сохранены. Остались профиль, ключи, база, копии центра, прежние сборки и временные компоненты. Для возврата откройте новый комплект под той же учётной записью.'
+        return
+      }
+      if (result.status !== 'waiting') break
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+  } catch {
+    // Lost contact with the helper never proves a successful removal.
+  }
+  heading.textContent = 'Удаление не подтверждено'
+  detail.textContent = 'Закройте программы, использующие комплект, и откройте SCC снова. Если прежний комплект недоступен, откройте новый. Профиль и ваши папки сохраняются.'
+}
 async function removeKit(apply) {
   if (busy) return
   busy = true
   cancelRead()
   const status = byId('removal-status')
   status.textContent = apply ? 'Ещё раз проверяем файлы…' : 'Проверяем состав установки…'
-  byId('keep-program').disabled = apply
+  const keep = byId('keep-program')
+  keep.disabled = apply
   let leaving = false
   try {
     const response = await fetch('removal/' + (apply ? 'apply' : 'check'), {
@@ -195,14 +242,8 @@ async function removeKit(apply) {
       'Не удалось подтвердить состав установки или автозапуск. Проверьте права, посторонние файлы и ссылки. Повторите проверку.')
     const result = await response.json()
     if (apply) {
-      if (!Number.isInteger(result.port) || result.port < 1024 || result.port > 65535) throw TypeError()
       leaving = true
-      sessionStorage.removeItem('scc-setup')
-      if (inWindow) {
-        status.textContent = 'Завершаем удаление. Дождитесь подтверждения приложения.'
-        return
-      }
-      location.replace('http://127.0.0.1:' + result.port + '/')
+      await removalResult(result)
     } else if (byId('uninstall').open) {
       removalStamp = result.stamp
       status.textContent = 'Проверено файлов программы — ' + result.files + (result.startup ?
@@ -216,7 +257,7 @@ async function removeKit(apply) {
       'Результат не получен. Откройте SCC повторно и проверьте состояние установки.' : error.message
   } finally {
     busy = false
-    byId('keep-program').disabled = false
+    keep.disabled = false
     if (!leaving) await refresh()
   }
 }
@@ -440,6 +481,152 @@ function drawPause(items) {
     return row
   }))
 }
+let peerBusy = false, peerVersion = 0, peerList = null, peerMessage = ''
+function hidePeer() {
+  peerVersion++
+  peerList = null
+  peerMessage = ''
+  const box = byId('peer-content')
+  box.replaceChildren()
+  delete box.dataset.view
+  byId('peer-transfer').hidden = true
+}
+
+function drawPeer(data) {
+  if (!inWindow || peerBusy) return
+  const center = currentStage === 'ready'
+  const controls = (data.controls || []).filter(r => r.active)
+  const pending = data.direct
+  if (pending || !controls.some(row => row.operation === peerList?.operation)) peerList = null
+  if (!pending && !peerList && !peerMessage) {
+    byId('peer-transfer').hidden = true
+    return
+  }
+  byId('peer-transfer').hidden = false
+  const box = byId('peer-content')
+  const view = JSON.stringify([pending, peerList, peerMessage])
+  if (box.dataset.view === view) return
+  box.dataset.view = view
+  box.replaceChildren()
+  function line(text, tag = 'p') {
+    const row = document.createElement(tag)
+    row.textContent = text
+    box.append(row)
+    return row
+  }
+  function button(text, action, fields, secondary = false) {
+    const node = line(text, 'button')
+    node.type = 'button'
+    if (secondary) node.className = 'link'
+    node.onclick = () => peerRequest(action, fields)
+    return node
+  }
+  if (pending?.phase === 'requested') peerMessage = ''
+  if (peerMessage) line(peerMessage).setAttribute('role','status')
+  if (pending) {
+    const send = pending.direction === 'send'
+    const id = center ? {id:pending.id} : {id:pending.id, choice:pending.choice}
+    const phases = {
+      prepared: 'Проверьте файл и компьютер. Для передачи нужно разовое согласие на втором компьютере.',
+      waiting: 'Запрос отправлен. Подтвердите его в окне SCC на втором компьютере в течение двух минут.',
+      channel: 'Открываем защищённое соединение…',
+      staged: 'Проверяем содержимое перед сохранением…',
+      publishing: 'Ждём подтверждения записи. Не повторяйте отправку.',
+      written: 'Файл записан и прочитан на устройстве. Статус других копий смотрите отдельно в панели.',
+      saved: 'Центр сохранил файл и проверил содержимое.',
+      cancelled: 'Разрешение больше не действует.',
+      decline: 'На устройстве отклонили запрос.',
+      expired: 'Время запроса истекло. Проверьте копии перед новой передачей.',
+      failed: 'Передача не подтверждена. Проверьте соединение и права на папку. Обычная синхронизация доступна отдельно.',
+      unknown: 'Нет подтверждения записи. Проверьте файл на устройстве перед повтором.'
+    }
+    line(pending.filename + ' · ' + pending.size.toLocaleString('ru-RU') + ' байт', 'strong')
+    line('SHA-256 · ' + pending.sha256, 'small')
+    if (center) {
+      line((send ? 'Запись на ' : 'Получение с ') + pending.name + ' · ' + pending.device.slice(0,7))
+      line((send ? 'Общая папка · ' : 'Сохранить в · ') + pending.directory)
+      line(phases[pending.phase] || 'Обновляем состояние…').setAttribute('role','status')
+      if (pending.phase === 'prepared') button('Запросить разовую передачу', 'confirm', id)
+      if (pending.phase !== 'publishing') {
+        const active = ['prepared','waiting','channel','staged'].includes(pending.phase)
+        button(active ? 'Отменить передачу' : 'Готово', 'cancel', id, true)
+      }
+    } else {
+      line('Папка на этом компьютере · ' + pending.directory)
+      line(send ? 'Центр просит добавить файл в эту папку. Syncthing может передать его участникам. Существующий файл не заменится.'
+        : 'Центр просит прочитать эту версию и получить отдельную копию. Разрешение действует и для файла, исключённого из синхронизации.')
+      button(send ? 'Разрешить одну запись' : 'Передать эту версию', 'allow', id)
+      button('Отказать', 'deny', id, true)
+    }
+  } else if (peerList && center) {
+    const {name, files, operation, peer_device, directory} = peerList
+    line(name + ' · ' + peer_device.slice(0,7) + ' · ' + directory, 'strong')
+    line('Последняя связь · ' + new Date(peerList.observed_at).toLocaleString('ru-RU'))
+    line('Доступа к записи или скачиванию пока нет. Потребуется согласие на один файл.')
+    line('Поддерживаются фото, PDF и TXT в корне папки до 15 МиБ. Обычный обмен через Syncthing работает отдельно.')
+    button('Отправить файл на устройство', 'send', {operation})
+    if (files.length) {
+      line('Список устройства · ' + new Date(peerList.scan_at).toLocaleString('ru-RU'))
+      const list = line('', 'select')
+      list.setAttribute('aria-label','Проверенные файлы устройства')
+      for (const f of files) list.add(new Option(f.filename + ' · ' + f.size.toLocaleString('ru-RU') + ' байт'))
+      const fetchButton = button('Получить копию в другую папку', 'fetch')
+      fetchButton.onclick = () => {
+        const {filename, sha256} = files[list.selectedIndex]
+        peerRequest('fetch', {operation, filename, sha256})
+      }
+    } else line('Нет доступных файлов со свежим результатом проверки.')
+    button('Обновить список', 'list', {operation}, true)
+    button('Закрыть список', 'close', {}, true)
+  } else button('Закрыть сообщение', 'close', {}, true)
+}
+
+async function peerRequest(action, fields) {
+  if (peerBusy) return
+  if (action === 'close') { hidePeer(); return }
+  peerBusy = true
+  for (const button of document.querySelectorAll('[data-peer-list]')) button.disabled = true
+  const version = ++peerVersion
+  const box = byId('peer-content')
+  const host = byId('peer-transfer')
+  host.hidden = false
+  delete box.dataset.view
+  box.textContent = action === 'fetch' ? 'Выберите другую папку для сохранения…' :
+    action === 'send' ? 'Выберите файл для отправки…' : 'Проверяем запрос…'
+  peerMessage = ''
+  try {
+    const response = await fetch('/_desktop/peer/' + action, {
+      method:'POST', redirect:'error', body:JSON.stringify(fields),
+      headers:{'X-SCC-Setup':key, 'X-CSRF-Token':csrf || '', 'Content-Type':'application/json'}
+    })
+    const result = await response.json()
+    if (version !== peerVersion) return
+    if (!response.ok) {
+      const messages = {
+        file_exists:'Файл с таким именем уже существует. Выберите другую папку или новое имя.',
+        insufficient_space:'Недостаточно места для сохранения.',
+        unsupported_file:'Проверьте формат и размер файла. Нужны фото, PDF или TXT до 15 МиБ.',
+        source_offline:'Свежей связи с устройством нет. Откройте на нём SCC и проверьте сеть.',
+        source_window_required:'На втором компьютере запустите настольное приложение SCC. Обновите список после подключения.',
+        shared_destination:'Выберите отдельную папку вне синхронизации, чтобы копия не попала к другим участникам.',
+        transfer_busy:'Уже есть запрос на передачу. Завершите его или отмените.'
+      }
+      peerMessage = messages[result.detail] || 'Передача не подтверждена. Проверьте доступ и состояние файла. Обычный обмен доступен отдельно.'
+    } else if (action === 'list') peerList = result
+    else if (action === 'allow') peerMessage = result.phase === 'saved' ? 'Центр подтвердил сохранение файла.' : 'Файл добавлен в эту папку и проверен.'
+    else if (action === 'deny') peerMessage = 'Вы отклонили разовый запрос.'
+    else if (action === 'cancel') peerList = null
+  } catch {
+    if (version === peerVersion) peerMessage = 'Ответ не получен. Перед повтором проверьте папку и историю копий.'
+  } finally {
+    peerBusy = false
+    if (version === peerVersion) {
+      try { await loadShare() } catch { hidePeer(); warn(Error('Проверьте соединение и войдите в SCC заново.')) }
+      if (!host.hidden) host.scrollIntoView({block:'nearest'})
+    }
+  }
+}
+
 function drawShare(data) {
   const {phase, peer, path, mode, label, target, others = []} = data
   const center = currentStage === 'ready'
@@ -453,6 +640,7 @@ function drawShare(data) {
   drawPause(data.pauses || [])
   const controls = data.controls || []
   byId('file-controls').hidden = !controls.length
+  drawPeer(data)
   const rows = byId('controlled-folders')
   const signature = JSON.stringify(controls)
   if (rows.dataset.controls !== signature) {
@@ -463,11 +651,20 @@ function drawShare(data) {
       stop.className = 'link'
       stop.textContent = 'Отключить контроль · ' + item.label
       stop.onclick = () => shareRequest('stop-control', {operation:item.operation}).catch(warn)
+      if (inWindow && center && item.active) {
+        const peer = document.createElement('button')
+        peer.type = 'button'
+        peer.dataset.peerList = ''
+        peer.textContent = 'Разовая передача · ' + item.label
+        peer.onclick = () => peerRequest('list', {operation:item.operation})
+        row.append(peer)
+      }
       row.append(stop)
       if (!item.active) row.append(' Ожидаем привязку копии')
       return row
     }))
   }
+  for (const button of rows.querySelectorAll('[data-peer-list]')) button.disabled = peerBusy || !!data.direct
   shareState = data
   byId('sharing').hidden = idle && (!center || !available)
   byId('share-heading').textContent = idle ? 'Обмен папкой' : label + ' · ' + peer + ' · ' + data.peer_id
@@ -749,6 +946,7 @@ async function ownerPanel(enabled) {
   if (currentStage !== 'ready') return
   if (!session.ok) {
     csrf = null
+    hidePeer()
     clearCopies('Войдите в панель как владелец, затем вернитесь к мастеру.')
     if (!enabled) return
     shareVersion++
@@ -812,6 +1010,7 @@ function renderLan(stage, enabled, link, proof, error) {
   if (stage === 'ready' && !enabled && byId('maintenance').open) ownerPanel(false).catch(warn)
   byId('pairing').hidden = !enabled || !['ready','invitation','verify','paired'].includes(stage)
   if (entering || byId('pairing').hidden) {
+    hidePeer()
     shareVersion++
     byId('sharing').hidden = true
   }

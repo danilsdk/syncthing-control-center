@@ -11,7 +11,7 @@ from app.syncthing_adapter.provisioning import LocalEndpoint, ProvisioningAdapte
 from local_stack import ROOT
 
 
-def _windows():
+def _windows(prompt="Выберите папку для обмена через SCC"):
     import ctypes as c
     from ctypes import wintypes as w
 
@@ -34,7 +34,7 @@ def _windows():
     try:
         display = c.create_unicode_buffer(260)
         info = BrowseInfo(
-            None, None, c.cast(display, w.LPWSTR), "Выберите папку для обмена через SCC", 0x41
+            None, None, c.cast(display, w.LPWSTR), prompt, 0x41
         )
         browse = shell.SHBrowseForFolderW
         browse.restype = c.c_void_p
@@ -62,21 +62,25 @@ def _overlap(first, second):
     return left[:length] == right[:length]
 
 
-def pick(state):
+def pick(state, *, save_copy=False):
     if state.isolated:
         # A controlled test profile never opens UI or accepts a path from the browser.
-        path = state.home / "share-demo"
+        path = state.home / ("download-demo" if save_copy else "share-demo")
         if path.is_symlink() or path.is_junction() or not path.is_dir():
             raise ValueError
         return path
     if sys.platform == "win32":
-        path = _windows()
+        path = _windows("Выберите папку для сохранения копии файла") if save_copy else _windows()
     elif sys.platform == "darwin":
+        prompt = (
+            "Выберите папку для сохранения копии файла"
+            if save_copy else "Выберите папку для обмена через SCC"
+        )
         selection = subprocess.run(
             [
                 "/usr/bin/osascript",
                 "-e",
-                'POSIX path of (choose folder with prompt "Выберите папку для обмена через SCC")',
+                f'POSIX path of (choose folder with prompt "{prompt}")',
             ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,

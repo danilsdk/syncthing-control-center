@@ -1,21 +1,46 @@
 """Signed offline kits. The original executable remains the stable entry point."""
 
+import asyncio
+import errno
 import hashlib
-import io
 import json
 import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
+import tempfile
 import time
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from maintenance import Maintenance, check, digest, present
 from recovery import RESERVE, NoSpace, Switch, confirm_ready, inspect, private_dir
 
 LIMIT = 384 * 1024**2
+INDEX_LIMIT = 16 * 1024**2
+CHANNEL = "library/desktop/channel.py"
 PYTHON = "python/pythonw.exe" if os.name == "nt" else "python/bin/python3.12"
+
+
+def compatible(current, target):
+    """The .scc channel replaces only a compatible core, never a native host."""
+    desktop = CHANNEL in current["files"]
+    if desktop and CHANNEL not in target["files"]:
+        return False
+    expected = {"kind": "core", "profile": 1, "protocol": 1, "host": 1}
+    for manifest in (current, target):
+        if "compatibility" in manifest:
+            metadata = manifest["compatibility"]
+            if not isinstance(metadata, dict) or set(metadata) != set(expected):
+                return False
+            if any(
+                type(metadata[k]) is not type(v) or metadata[k] != v for k, v in expected.items()
+            ):
+                return False
+            if CHANNEL not in manifest["files"]:
+                return False
+    return "compatibility" not in current or "compatibility" in target
 
 
 def verify_manifest(current, raw, signature, *, newer):
@@ -29,6 +54,7 @@ def verify_manifest(current, raw, signature, *, newer):
         or type(target["updates"]["sequence"]) is not int
         or (newer and target["updates"]["sequence"] <= authority["sequence"])
         or any(current[k] != target[k] for k in ("arch", "platform"))
+        or not compatible(current, target)
         or current["versions"]["postgres"].split()[-1].split(".")[0]
         != target["versions"]["postgres"].split()[-1].split(".")[0]
         or not {PYTHON, "launcher.py", "update.py", "ui/index.html", "tls/cryptography/__init__.py"}
@@ -79,10 +105,99 @@ def installed(root, kit, expected):
     return kit
 
 
-def package(home, root, data, target_id=None):
-    """Check all bytes before creating any file, including on the second upload."""
+def check_index(stream):
+    # bundle.sign_update emits single-disk ZIPs without a comment or ZIP64.
+    # Bound central directory allocation before ZipFile parses untrusted input.
+    end = stream.seek(0, os.SEEK_END)
+    if not 22 + 2 * 46 <= end <= LIMIT:
+        raise ValueError("Invalid archive length")
+    stream.seek(-22, os.SEEK_END)
+    magic, disk, first, count, entries, length, offset, comment = struct.unpack(
+        "<4s4H2LH", stream.read(22)
+    )
+    if (
+        magic != b"PK\x05\x06"
+        or disk
+        or first
+        or comment
+        or count != entries
+        or not 2 <= entries <= 40000
+        or length > INDEX_LIMIT
+        or offset + length != end - 22
+    ):
+        raise ValueError("Unexpected archive directory")
+    stream.seek(-42, os.SEEK_END)
+    if stream.read(4) == b"PK\x06\x07":
+        raise ValueError("Unexpected ZIP64 locator")
+    stream.seek(offset)
+    for _ in range(entries):
+        header = stream.read(46)
+        if len(header) != 46 or header[:4] != b"PK\x01\x02":
+            raise ValueError("Invalid archive directory")
+        stream.seek(sum(struct.unpack_from("<3H", header, 28)), os.SEEK_CUR)
+    if stream.tell() != end - 22:
+        raise ValueError("Invalid archive entry count")
+    stream.seek(0)
+
+
+async def upload_io(func, *args):
+    # Cancelling to_thread does not stop filesystem work. Keep the stream and
+    # maintenance lock alive until the current write or verification has ended.
+    worker = asyncio.create_task(asyncio.to_thread(func, *args))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        # A second cancellation (for example during shutdown) would cancel
+        # a direct await even though the thread is still using the stream.
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                continue
+        worker.result()
+        raise
+
+
+async def receive_package(request, home, root, target_id):
+    """Bound both declared and actual bytes. Never keep the entire upload in RAM."""
+    lengths = request.headers.getlist("content-length")
+    if (
+        len(lengths) != 1
+        or not re.fullmatch("[1-9][0-9]{0,8}", lengths[0])
+        or int(lengths[0]) > LIMIT
+        or request.headers.getlist("transfer-encoding")
+        or request.headers.getlist("content-encoding")
+        or (target_id is not None and not re.fullmatch("[a-f0-9]{64}", target_id))
+    ):
+        raise ValueError("Invalid update request")
+    length = int(lengths[0])
+    check(home, True)
+    if shutil.disk_usage(home).free < length + RESERVE:
+        raise NoSpace
+    try:
+        with tempfile.TemporaryFile(dir=home, prefix=".scc-upload-") as stream:
+            received = 0
+            async with asyncio.timeout(180):
+                async for part in request.stream():
+                    received += len(part)
+                    if received > length:
+                        raise ValueError("Unexpected upload size")
+                    if part and await upload_io(stream.write, part) != len(part):
+                        raise NoSpace
+            if received != length:
+                raise ValueError("Incomplete upload")
+            return await upload_io(package, home, root, stream, target_id)
+    except OSError as error:
+        if error.errno in {errno.ENOSPC, errno.EDQUOT}:
+            raise NoSpace from None
+        raise
+
+
+def package(home, root, stream, target_id=None):
+    """Check all bytes before creating a release, including on the second upload."""
+    check_index(stream)
     local = current_manifest(root)
-    with ZipFile(io.BytesIO(data)) as archive:
+    with ZipFile(stream) as archive:
         entries = archive.infolist()
         names = {i.filename for i in entries}
         total = sum(i.file_size for i in entries)
@@ -94,6 +209,8 @@ def package(home, root, data, target_id=None):
             or archive.getinfo("publisher.sig").file_size != 64
             or any(
                 i.orig_filename != i.filename
+                or i.compress_type not in (ZIP_DEFLATED, ZIP_STORED)
+                or i.flag_bits & 1
                 or not safe(i.filename)
                 or stat.S_IFMT(i.external_attr >> 16) not in (0, stat.S_IFREG)
                 or i.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT

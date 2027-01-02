@@ -92,7 +92,7 @@ export function Invitation({ provider, onFailure, refresh }: Props) {
       ) : !info ? (
         <p role="status">{busy ? "Обновляем приглашение…" : "Проверяем приглашение…"}</p>
       ) : !info.expires ? (
-        <InstallerChoice invite={() => act("invite")} />
+        <InstallerChoice provider={provider} onFailure={onFailure} invite={() => act("invite")} />
       ) : (
         <>
           <h2>{!info.proof ? "Ожидаем второй компьютер" : info.approved

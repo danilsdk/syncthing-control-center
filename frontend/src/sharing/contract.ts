@@ -143,6 +143,17 @@ export function shareResponse(value: unknown): ShareState {
   );
 }
 
+// A stopped share alone does not establish a revocation. Check the exact
+// registration on the selected node, even when another device has the same name.
+export function cancelledAccess(agent: DeviceAgent, id: string, node: string) {
+  if (!uuid(id) || !uuid(node) || agent?.agent_id !== id || agent.node_id !== node)
+    return "unknown";
+  if (agent.status === "revoked") return "revoked";
+  return ["offline", "online", "invited", "pending", "expired"].includes(agent.status)
+    ? "other"
+    : "unknown";
+}
+
 export function eligible(agent: DeviceAgent, controlled?: string[]) {
   return (
     agent.node_id &&

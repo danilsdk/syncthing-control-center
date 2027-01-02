@@ -103,3 +103,11 @@ footer { justify-content: space-between; font-size: 13px; margin: 16px 3px }
 #pause-heading { font-size: 18px; margin: 0 }
 #pause-folders > div { display: grid; gap: 10px; padding: 10px 0; overflow-wrap: anywhere }
 #pause-folders button { max-width: 100%; white-space: normal }
+#peer-transfer { margin-top: 16px; padding: 16px; border: 1px solid #679981; border-radius: 12px; font-size: 14px; overflow-wrap: anywhere }
+#peer-heading { margin: 0 0 12px; font-size: 18px }
+#peer-content { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) }
+#peer-content p { margin: 0; line-height: 1.5 }
+#peer-content small { font: 12px/1.5 monospace; color: #b6c1bc }
+#peer-content button { max-width: 100%; white-space: normal }
+#peer-content select { width: 100%; font: inherit; border-radius: 8px; padding: 10px }
+#controlled-folders > div { display: grid; gap: 6px; margin-top: 8px }

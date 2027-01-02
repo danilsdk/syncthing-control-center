@@ -83,6 +83,7 @@ def create_panel(state, stop):
                     and path in {"/api/auth/login", "/api/auth/logout"}
                     and 200 <= response.status_code < 300):
                 imports.invalidate()
+                await asyncio.to_thread(state.outbox.invalidate)
             if path in {"/api/auth/login", "/api/auth/me"} and response.status_code == 200:
                 response.headers["X-SCC-Local-Center"] = "1"
                 if desktop is not None:
@@ -111,6 +112,8 @@ def create_panel(state, stop):
         result.headers["Content-Security-Policy"] = (
             "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
         )
+        if path == "/setup/" and getattr(state, "desktop", None) is None:
+            result.headers["Content-Security-Policy"] += "; connect-src 'self' http://127.0.0.1:*/result"
         return result
 
     @panel.get("/setup/")
@@ -141,6 +144,8 @@ def create_panel(state, stop):
             await asyncio.to_thread(source.observe)
             if stage == "ready" and (source.problem or source.can_connect()):
                 actions.append("reconnect")
+        if getattr(state, "desktop", None) is None or desktop_status(state)["operation"] is None:
+            actions.append("stop")
         return dict(
             syncthing=source.status(stage) if source else None,
             lan=getattr(state, "lan", False),
@@ -158,7 +163,7 @@ def create_panel(state, stop):
             recovery=stage in {"ready", "failed"} and hasattr(state, "maintenance")
             and operation not in {"send_failed", "receive_failed"}
             and operation != "interrupted",
-            actions=[*actions, "stop"],
+            actions=actions,
             startup=startup,
         )
 
@@ -174,6 +179,7 @@ def create_panel(state, stop):
 
     if getattr(state, "desktop", None) is not None:
         from desktop.imports import mount as mount_imports
+        from desktop.peer_panel import mount as mount_peer
         from desktop.preferences import mount
 
         from desktop.wizard import Picker, status as desktop_status
@@ -181,6 +187,7 @@ def create_panel(state, stop):
         picker = Picker()
         mount(panel, state, link_lock)
         imports = mount_imports(panel, state, authorize, link_lock)
+        mount_peer(panel, state, imports)
 
         @panel.get("/_desktop/status")
         async def background(response: Response):
@@ -213,27 +220,26 @@ def create_panel(state, stop):
     @panel.post("/setup/update/{action}")
     async def offline_update(request: Request, action: str):
         from recovery import NoSpace
-        from update import LIMIT, package, prepare
+        from update import prepare, receive_package
 
         async with link_lock:
             service = await maintenance_access(request)
             try:
                 if action not in {"check", "apply"}:
                     raise ValueError
-                length = int(request.headers["content-length"])
-                if not 0 < length <= LIMIT:
+                builds = request.headers.getlist("x-scc-build")
+                if len(builds) != (1 if action == "apply" else 0):
                     raise ValueError
-                data = await request.body()
-                target = request.headers["x-scc-build"] if action == "apply" else None
-                if len(data) != length or (target is not None and len(target) != 64):
-                    raise ValueError
-                result = await asyncio.to_thread(package, state.home, ROOT, data, target)
+                result = await receive_package(request, state.home, ROOT, builds[0] if builds else None)
             except NoSpace:
                 raise HTTPException(507) from None
             except Exception:
                 raise HTTPException(400) from None
-            if service is not state.maintenance or state.stage != "ready":
+            if service is not await maintenance_access(request):
                 raise HTTPException(409)
+            desktop = getattr(state, "desktop", None)
+            if desktop is not None and not desktop.authorized(request):
+                raise HTTPException(403)
             if action == "check":
                 return result
             if state.task and not state.task.done():
@@ -408,6 +414,7 @@ def create_panel(state, stop):
                 result,
                 controls=device.controls.view(device.record["agent_id"]),
                 pauses=device.pauses.view(),
+                direct=state.inbox.view(device, request) if desktop is not None else None,
             )
         if state.stage != "ready" or not state.hub:
             raise ValueError
@@ -439,6 +446,7 @@ def create_panel(state, stop):
             control_agents=sorted(set(hub.control.agent_ids()) | hub.pauses.agents()),
             control_folders=hub.control.copies(),
             self_agent=hub.control.data.get("agent"),
+            direct=state.outbox.status(request) if desktop is not None else None,
         )
 
     @panel.get("/setup/share/status")
@@ -503,8 +511,11 @@ def create_panel(state, stop):
                     raise ValueError
                 if role == "center":
                     await maintenance_access(request)
+                desktop = getattr(state, "desktop", None)
+                if desktop is not None and not desktop.authorized(request):
+                    raise HTTPException(403)
                 state.stage, state.operation = "removing", "removing"
-                port = await asyncio.to_thread(begin, state, job)
+                reply = await asyncio.to_thread(begin, state, job)
             except HTTPException:
                 raise
             except Exception:
@@ -512,14 +523,18 @@ def create_panel(state, stop):
                     state.stage, state.operation = stage, None
                 raise HTTPException(409, "removal_blocked") from None
             stop()
-            return dict(port=port)
+            return reply
 
     @panel.post("/setup/{action}")
     async def change(action: str, request: Request):
         async with link_lock:
-            if (getattr(state, "desktop", None) is not None
-                    and state.stage == "ready" and action in {"enable", "disable", "stop", "reconnect"}):
-                await maintenance_access(request)
+            if getattr(state, "desktop", None) is not None and action in {
+                "enable", "disable", "stop", "reconnect"
+            }:
+                if desktop_status(state)["operation"] is not None:
+                    raise HTTPException(409)
+                if state.stage == "ready":
+                    await maintenance_access(request)
             return handle_change(action)
 
     def handle_change(action):
