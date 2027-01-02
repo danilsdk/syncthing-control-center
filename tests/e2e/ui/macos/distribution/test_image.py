@@ -181,6 +181,65 @@ def test_launch_requires_disposable_host(monkeypatch, tmp_path):
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     with pytest.raises(ValueError, match="disposable"):
         check.launch(tmp_path)
+    with pytest.raises(ValueError, match="private"):
+        check.replacement(tmp_path, None, None)
+
+
+@pytest.mark.parametrize("case", ["ok", "missing", "backup", "refused", "uncertain"])
+def test_staged_copy_and_rollback(tmp_path, case):
+    app, incoming, backup = (tmp_path / name for name in ("SCC.app", "Next.app", "previous"))
+    app.mkdir()
+    (app / "build").write_bytes(b"old")
+    if case != "missing":
+        incoming.mkdir()
+        (incoming / "build").write_bytes(b"new")
+    if case == "backup":
+        backup.mkdir()
+        (backup / "build").write_bytes(b"keep")
+    opened = []
+
+    def start():
+        opened.append((app / "build").read_bytes())
+        if case == "refused":
+            raise check.LaunchDenied
+        if case == "uncertain":
+            raise TimeoutError
+
+    if case == "ok":
+        check.switch_copies(app, incoming, backup, start)
+    else:
+        failure = {
+            "backup": ValueError,
+            "missing": FileNotFoundError,
+            "refused": check.LaunchDenied,
+            "uncertain": TimeoutError,
+        }[case]
+        with pytest.raises(failure):
+            check.switch_copies(app, incoming, backup, start)
+    assert opened == ([] if case in ("missing", "backup") else [b"new"])
+    if case in ("ok", "uncertain"):
+        assert (app / "build").read_bytes() == b"new"
+        assert (backup / "build").read_bytes() == b"old"
+        assert not incoming.exists()
+    else:
+        assert (app / "build").read_bytes() == b"old"
+        if case != "missing":
+            assert (incoming / "build").read_bytes() == b"new"
+        if case == "backup":
+            assert (backup / "build").read_bytes() == b"keep"
+        else:
+            assert not backup.exists()
+
+
+def test_denial_must_be_an_os_error():
+    with pytest.raises(ValueError, match="permission"):
+        check.expect_denial(lambda: None)
+
+    def missing():
+        raise FileNotFoundError
+
+    with pytest.raises(FileNotFoundError):
+        check.expect_denial(missing)
 
 
 @pytest.mark.parametrize("case", ["other", "existing", "root", "wrong-name", "wrong-os", "ok"])
@@ -218,6 +277,16 @@ def test_temporary_refusal_restores_original_permissions():
         with sources.deny_read(file):
             raise RuntimeError("interrupted")
     assert modes == [0, 0o640]
+
+
+def test_external_version_checks_the_archive_before_extraction(tmp_path):
+    sources = image.load(HERE / "check_sources.py")
+    archive = tmp_path / sources.ARCHIVE
+    archive.write_bytes(b"unexpected archive")
+    binary = tmp_path / "previous"
+    with pytest.raises(ValueError, match="external"):
+        sources.previous_binary(archive, binary)
+    assert not binary.exists()
 
 
 @pytest.mark.parametrize("existing", ["Syncthing", "SCC Local"])

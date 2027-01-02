@@ -1,13 +1,17 @@
 """Verify the ad-hoc Finder image on an isolated Apple Silicon PR runner."""
 
 import argparse
+import errno
 import importlib.util
 import os
 import platform
+import plistlib
 import re
+import stat
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[5] / "deploy/macos/distribution/image.py"
@@ -44,15 +48,17 @@ def window_event(output):
     return int(match[1]), int(match[2])
 
 
-def exercise(probe, runtime, profile):
+def exercise(probe, runtime, profile, *, initial=True):
     # First observe the real app without taking its single window session.
     pid, window = window_event(probe("open", 0))
     record = runtime.wait_for(lambda: runtime.descriptor(profile), timeout=55)
-    print("PASS macOS installed app and desktop descriptor", flush=True)
+    if initial:
+        print("PASS macOS installed app and desktop descriptor", flush=True)
     time.sleep(3)
     if window_event(probe("open", pid)) != (pid, window) or runtime.descriptor(profile) != record:
         raise ValueError("Reactivation replaced the window or service")
-    print("PASS macOS reopened same window and service", flush=True)
+    if initial:
+        print("PASS macOS reopened same window and service", flush=True)
 
     # Only now take over the disposable pre-owner session for inspection and shutdown.
     client = runtime.Native(record).connect()
@@ -109,6 +115,129 @@ def launch(installed):
         ).stdout
 
     exercise(probe, runtime, profile)
+    identity = (profile / "desktop.id").read_bytes()
+
+    def reopen():
+        if os.path.lexists(profile / "desktop.json"):
+            raise ValueError("A service is still active")
+        exercise(probe, runtime, profile, initial=False)
+        if (profile / "desktop.id").read_bytes() != identity:
+            raise ValueError("Replacement changed the profile")
+
+    return reopen
+
+
+@contextmanager
+def deny(directory, mode):
+    """Inject a real permissions error on the disposable Applications directory."""
+    original = stat.S_IMODE(directory.stat().st_mode)
+    try:
+        directory.chmod(mode)
+        yield
+    finally:
+        directory.chmod(original)
+
+
+def expect_denial(action):
+    try:
+        action()
+    except PermissionError as error:
+        if error.errno not in (errno.EACCES, errno.EPERM):
+            raise
+    else:
+        raise ValueError("Expected a filesystem permission error")
+
+
+class LaunchDenied(Exception):
+    """The OS refused to start a process. No service is running."""
+
+
+def switch_copies(app, incoming, backup, start):
+    """Test fixture only. Restore after a failed move or a proven launch refusal."""
+    if os.path.lexists(backup):
+        raise ValueError("Unexpected previous copy")
+    app.rename(backup)
+    try:
+        incoming.rename(app)
+    except Exception:
+        backup.rename(app)
+        raise
+    try:
+        start()
+    except LaunchDenied:
+        app.rename(incoming)
+        backup.rename(app)
+        raise
+
+
+def replacement(app, finder, reopen):
+    root = app.parent.parent
+    if (
+        not hosted()
+        or os.getuid() == 0
+        or root.parent != Path(tempfile.gettempdir()).resolve()
+        or not root.name.startswith("scc-mac-test-")
+        or app != root / "Applications/SCC.app"
+        or app.resolve(strict=True) != app
+    ):
+        raise ValueError("Expected a private test application")
+    incoming = root / "Next.app"
+    backup = root / "previous"
+    if os.path.lexists(incoming) or os.path.lexists(backup):
+        raise ValueError("Test paths already in use")
+
+    # A second ad-hoc shell build with the same core. Never edit the installed bundle.
+    finder.run("/usr/bin/ditto", app, incoming)
+    info_path = incoming / "Contents/Info.plist"
+    info = plistlib.loads(info_path.read_bytes())
+    info["CFBundleVersion"] = "2"
+    info_path.write_bytes(plistlib.dumps(info))
+    finder.sign(incoming, "-", executable=True)
+    image.verify_window(incoming, 2)
+    finder.verify_app(incoming)
+    with deny(app.parent, 0o500):
+        expect_denial(lambda: app.rename(backup))
+    image.verify_window(app, 1)
+
+    def blocked_start():
+        image.verify_window(app, 2)
+        executable = app / "Contents/MacOS/SCC"
+        if not os.access(executable, os.X_OK):
+            raise ValueError("Missing test executable")
+        with deny(app.parent, 0o600):
+            # The OS must refuse execution, not just fail a preflight check.
+            expect_denial(
+                lambda: subprocess.run(
+                    [executable],
+                    check=True,
+                    timeout=10,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            )
+        raise LaunchDenied
+
+    try:
+        switch_copies(app, incoming, backup, blocked_start)
+    except LaunchDenied:
+        pass
+    else:
+        raise ValueError("Missing launch refusal")
+    image.verify_window(app, 1)
+    finder.verify_app(app)
+    reopen()
+    print("PASS macOS test rollback after denied launch", flush=True)
+
+    switch_copies(app, incoming, backup, reopen)
+    image.verify_window(app, 2)
+    finder.verify_app(app)
+    app.rename(incoming)
+    finder.run("/usr/bin/ditto", backup, app)
+    image.verify_window(app, 1)
+    finder.verify_app(app)
+    reopen()
+    print("PASS macOS second build and new copy with the original profile", flush=True)
 
 
 def check(kit, digest, window, finder_root):
@@ -160,11 +289,21 @@ def check(kit, digest, window, finder_root):
         finder.run(portable / finder.NATIVE[-1], "--version")
         finder.verify_payload(portable)
         print("PASS macOS copied bundle after eject", flush=True)
-        launch(installed)
+        reopen = launch(installed)
         finder.verify_app(installed)
         finder.verify_payload(portable)
         print("PASS macOS first-run state, shutdown and unchanged app", flush=True)
         # Exercise the copied, re-signed core against disposable macOS source paths.
+        source_test = Path(__file__).with_name("check_sources.py").resolve()
+        sources = image.load(source_test)
+        native = image.load(source_test.parents[2] / "desktop/native/check_native.py")
+        archive = root / sources.ARCHIVE
+        native.download(
+            "https://github.com/syncthing/syncthing/releases/download/v2.1.6/" + sources.ARCHIVE,
+            archive,
+            "sha256",
+            bytes.fromhex(sources.SHA256),
+        )
         with tempfile.TemporaryDirectory(prefix="scc-sources-") as home:
             subprocess.run(
                 [
@@ -172,8 +311,9 @@ def check(kit, digest, window, finder_root):
                     "-I",
                     "-B",
                     "-S",
-                    Path(__file__).with_name("check_sources.py").resolve(),
+                    source_test,
                     portable,
+                    archive,
                 ],
                 cwd=home,
                 env={"HOME": home, "PATH": os.defpath},
@@ -182,6 +322,7 @@ def check(kit, digest, window, finder_root):
                 timeout=360,
             )
         finder.verify_app(installed)
+        replacement(installed, finder, reopen)
         index = portable / "ui/index.html"
         if index.is_symlink():
             raise ValueError("Unexpected UI link")

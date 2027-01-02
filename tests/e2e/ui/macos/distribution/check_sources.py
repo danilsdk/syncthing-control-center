@@ -1,5 +1,6 @@
 """Use the copied app's Python and a new HOME. No path to an external profile is accepted."""
 
+import hashlib
 import json
 import os
 import secrets
@@ -8,8 +9,25 @@ import subprocess
 import sys
 from contextlib import contextmanager
 from pathlib import Path
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[5]
+# Test input only. This older executable is never part of SCC.app.
+ARCHIVE = "syncthing-macos-arm64-v2.1.6.zip"
+SHA256 = "f86bfa0bdbb5b1b13229a7e5643e898e3c4e017a4fff6dd525994ebaf28ff6e2"
+
+
+def previous_binary(archive, target):
+    with archive.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != SHA256:
+            raise ValueError("Unexpected external test package")
+        stream.seek(0)
+        with ZipFile(stream) as package:
+            binary = package.read(Path(ARCHIVE).stem + "/syncthing")
+    with target.open("xb") as out:
+        out.write(binary)
+    target.chmod(0o700)
+    return target
 
 
 def new_home():
@@ -80,7 +98,7 @@ def deny_read(config):
 
 
 @contextmanager
-def running(st, binary, standard, source):
+def running(st, binary, standard, source, *, previous=False):
     from check_runtime import wait_for
 
     child = subprocess.Popen(
@@ -95,6 +113,10 @@ def running(st, binary, standard, source):
                 st.check_service(source)
             except st.AdapterError:
                 return False
+            except st.SetupIssue as error:
+                assert previous and str(error) == "version"
+                return True
+            assert not previous
             return True
 
         wait_for(ready, 30)
@@ -105,7 +127,7 @@ def running(st, binary, standard, source):
             child.wait(15)
 
 
-def exercise(kit, profile, standard, legacy):
+def exercise(kit, profile, standard, legacy, older):
     import local_syncthing as st
     from check_existing import add_test_folder
     from check_runtime import wait_for
@@ -144,14 +166,13 @@ def exercise(kit, profile, standard, legacy):
 
     binary = st.verified_binary(kit)
     legacy.parent.mkdir(exist_ok=True)
-    for path in (standard, legacy):
-        st.initialize(binary, path, True)
+    for path, executable in ((standard, binary), (legacy, older)):
+        st.initialize(executable, path, True)
         (path / "scc-owned").unlink()
     source = st.connection(binary, standard, None)
-    peer = st.connection(binary, legacy, None)
+    peer = st.connection(older, legacy, None)
     add_test_folder(standard, source.expected_device_id, peer.expected_device_id)
     config = standard / "config.xml"
-    other = (legacy / "config.xml").read_bytes()
     stopped = config.read_bytes()
     with desktop(kit, profile, owner) as client:
         assert stage(client, "source")["choices"] == ["standard", "legacy", "managed", "skip"]
@@ -161,8 +182,16 @@ def exercise(kit, profile, standard, legacy):
         client.change("source/standard")
         assert stage(client, "source")["problem"] in ("timeout", "unreachable")
         assert not pin.exists() and config.read_bytes() == stopped
+        with running(st, older, legacy, peer, previous=True) as child:
+            external = (legacy / "config.xml").read_bytes()
+            client.change("source/legacy")
+            assert stage(client, "source")["problem"] == "version"
+            assert not pin.exists() and child.poll() is None
+            assert (legacy / "config.xml").read_bytes() == external
     print("PASS macOS empty sources, two profiles, read denial and stopped service", flush=True)
+    print("PASS macOS incompatible Syncthing refused", flush=True)
 
+    other = (legacy / "config.xml").read_bytes()
     with running(st, binary, standard, source) as child:
         before = config.read_bytes()
         key = source.api_key.get_secret_value().encode()
@@ -219,7 +248,8 @@ def main():
         str(kit / "library"),
         str(kit / "tls"),
     ]
-    exercise(kit, profile, standard, legacy)
+    older = previous_binary(Path(sys.argv[2]), Path.cwd() / "previous")
+    exercise(kit, profile, standard, legacy, older)
 
 
 if __name__ == "__main__":
