@@ -32,14 +32,35 @@ STAGES = frozenset(
 )
 
 
+# The wizard keeps a result for the user after a task finishes. The host
+# needs only the operation still occupying the center, not that receipt.
+RESULTS = {
+    "ready": frozenset(
+        {"received", "restored", "updated", "rolled_back", "denied", "space", "restore"}
+    ),
+    "failed": frozenset({"send_failed", "receive_failed", "denied", "space", "restore"}),
+    "choose": frozenset({"invalid_transfer"}),
+}
+
+
 def status(state):
     operation = getattr(state, "operation", None)
-    stage, role = state.stage, state.role
+    stage, role = state.stage, getattr(state, "role", None)
+    if operation in OPERATIONS:
+        # Internal readiness probes need a live API before committing.
+        # Neither the startup route nor the tray may announce it yet.
+        stage = operation
+    elif operation in RESULTS.get(stage, ()):
+        operation = None
+    elif operation is not None:
+        operation = "unknown"
+        if stage == "ready":
+            stage = "unknown"
     return {
         "v": 1,
         "role": role if role in {"center", "device"} else "unknown",
         "stage": stage if stage in STAGES else "unknown",
-        "operation": operation if operation in OPERATIONS else "unknown" if operation else None,
+        "operation": operation,
         "notification_owner": "core",
     }
 
