@@ -122,6 +122,151 @@ jobs:
       - name: Run owned native Syncthing and PostgreSQL checks
         run: .venv/bin/python scripts/check_platform.py native --pg-bin "$(brew --prefix postgresql@17)/bin"
 
+  desktop-native:
+    name: Native window (${{ matrix.engine }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2025, engine: WebView2, arch: x64}
+          - {runner: macos-26, engine: WKWebView, arch: arm64}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Only this repository's B35 integration PR can test the pinned Mac host.
+      # Core and Windows sources always come from the current revision.
+      - name: B29 lab host from PR 187
+        id: mac
+        if: >-
+          matrix.engine == 'WKWebView' && github.head_ref == 'codex/b35-desktop-ci' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          hashFiles('deploy/macos/window/build.py') == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: cf1c5cb96dd8166c4c03cc94a75d20137b546808
+          path: .scc-mac
+      - name: Mac system menu from PR 197
+        id: menu
+        if: steps.mac.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: 94445533d14503e14066554efcb321e4a674d080
+          path: .scc-menu
+      - name: Finder packaging helpers from PR 157
+        id: finder
+        if: steps.menu.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: 5e42484e9efe68a77fca00ee2439f191fb2b7b36
+          path: .scc-finder
+          sparse-checkout: deploy/macos
+      - name: Test-only DMG builder from B33
+        id: distribution
+        if: steps.finder.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: d5e50378ac51271ab4f305c431f3f891a061a1b3
+          path: .scc-distribution
+          sparse-checkout: |
+            deploy/macos/distribution
+            tests/e2e/ui/macos/distribution
+      # Exercise the installer only on an ephemeral Windows image of the B35 PR.
+      - name: Preview host from PR 191
+        id: preview
+        if: >-
+          matrix.engine == 'WebView2' && github.head_ref == 'codex/b35-desktop-ci' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: 32069a3e30c6ec483e79d2bf68538f2118e2daa6
+          path: .scc-preview
+      - name: Compatible installer core from PR 195
+        if: steps.preview.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: 6fbead3187f36a6b1e3daacd5a0f1ed6f259d5d9
+          path: .scc-maintenance
+      - name: Windows setup from PR 196
+        id: setup
+        if: steps.preview.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: dbbf0ddb2ed7208d3a2523559f7420e4731a7175
+          path: .scc-setup
+      - name: Identify available native sources
+        id: sources
+        env:
+          HOST: ${{ steps.mac.outcome == 'success' && '.scc-mac' || '.' }}
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          echo "host=$HOST" >> "$GITHUB_OUTPUT"
+          if [[ ! -f deploy/installer/desktop/channel.py || ! -f deploy/windows/build-app.ps1 ]]; then
+            echo "::error::Missing checked-in SCC runtime or Windows host"
+            exit 1
+          fi
+          if [[ "$ENGINE" == WKWebView && ! -f "$HOST/deploy/macos/window/build.py" ]]; then
+            echo "::warning::SKIPPED $ENGINE — desktop core or host is not in this checkout"
+            echo "SKIPPED $ENGINE — desktop core or host is not in this checkout" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "available=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        if: steps.sources.outputs.available == 'yes'
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.arch }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: steps.sources.outputs.available == 'yes'
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.arch }}
+          package-manager-cache: false
+      - name: Prepare native test dependencies
+        if: steps.sources.outputs.available == 'yes'
+        run: |
+          python -m pip install --only-binary=:all: uv==0.14.0 -r backend/requirements.txt
+          python -m pip install --only-binary=:all: --require-hashes -r deploy/installer/pairing-requirements.txt
+      - name: Build and verify the desktop application
+        if: steps.sources.outputs.available == 'yes'
+        id: lab
+        env:
+          HOST: ${{ steps.sources.outputs.host }}
+          ENGINE: ${{ matrix.engine }}
+          SETUP_JOB: ${{ steps.setup.outcome }}
+          IMAGE_JOB: ${{ steps.distribution.outcome }}
+          MENU_JOB: ${{ steps.menu.outcome }}
+        run: |
+          flags=()
+          if [[ "$MENU_JOB" == success ]]; then
+            flags+=(--menu-on-runner)
+          fi
+          if [[ "$IMAGE_JOB" == success ]]; then
+            flags+=(--image-on-runner)
+          fi
+          if [[ "$SETUP_JOB" == success ]]; then
+            flags+=(--preview-on-runner)
+          fi
+          python -I -X utf8 tests/e2e/ui/desktop/native/check_native.py \
+            --engine "$ENGINE" --host "$HOST" "${flags[@]}"
+      - name: Confirm the native window evidence
+        if: steps.lab.outputs.window == 'passed'
+        run: echo "Native window evidence verified"
+
   validate:
     runs-on: ubuntu-24.04
     needs: [platforms, macos-native]

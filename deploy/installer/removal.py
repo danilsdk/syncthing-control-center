@@ -246,6 +246,10 @@ def locked(home):
 
 
 def close_session(path, url):
+    # Only the launcher closes the handoff. The separate removal helper
+    # runs from a minimal copy without the launcher's session module.
+    from session_file import retryable_denial
+
     # A launcher opening the current session on Windows briefly denies deletion.
     # Do not let a transient reader break the handoff to an update or a removal.
     deadline = time.monotonic() + 4
@@ -259,7 +263,7 @@ def close_session(path, url):
         except FileNotFoundError:
             return
         except PermissionError as exc:
-            if getattr(exc, "winerror", None) not in {5, 32, 33} or time.monotonic() >= deadline:
+            if not retryable_denial(exc) or time.monotonic() >= deadline:
                 raise
             time.sleep(0.05)
 
