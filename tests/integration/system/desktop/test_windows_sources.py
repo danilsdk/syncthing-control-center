@@ -23,18 +23,21 @@ def test_refuse_other_directory(name, tmp_path, monkeypatch):
     assert not list(work.iterdir())
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Requires NTFS access control")
 def test_restore_original_after_denial_and_error(tmp_path, monkeypatch):
     monkeypatch.setattr(sources.tempfile, "gettempdir", lambda: str(tmp_path))
     work = tmp_path.resolve() / "scc-sources-test"
     config = work / "пользователь 1/Syncthing/config.xml"
     config.parent.mkdir(parents=True)
     config.write_bytes(b"fixture")
-    original = config.stat().st_ino
+    original = config.stat()
     with pytest.raises(RuntimeError, match="interrupted"), sources.denied_copy(work):
-        assert config.stat().st_ino != original
-        with pytest.raises(PermissionError):
-            config.read_bytes()
+        assert config.stat().st_ino != original.st_ino
+        # Root can read mode 000. The fixture checks the mode even in that case.
+        if os.name == "nt" or os.geteuid() != 0:
+            with pytest.raises(PermissionError):
+                config.read_bytes()
         raise RuntimeError("interrupted")
-    assert config.stat().st_ino == original
+    assert config.stat().st_ino == original.st_ino
+    assert config.stat().st_mode == original.st_mode
     assert config.read_bytes() == b"fixture"
+    assert list(work.iterdir()) == [config.parent.parent]

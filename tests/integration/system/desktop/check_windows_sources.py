@@ -45,15 +45,11 @@ def locked(path):
         kernel.CloseHandle(ctypes.c_void_p(handle))
 
 
-@contextmanager
-def denied_copy(work):
-    """Deny ReadData only on a fresh copy. The generated original keeps its ACL."""
-    root = Path(tempfile.gettempdir()).resolve()
-    if work.parent != root or not work.name.startswith("scc-sources-") or work.resolve() != work:
-        raise ValueError("Expected disposable source directory")
-    config = work / "пользователь 1/Syncthing/config.xml"
-    if config.resolve(strict=True) != config or not config.is_file():
-        raise ValueError("Expected generated test config")
+def _deny_read(copy):
+    if os.name == "posix":
+        # Exercise the same swap and cleanup on Unix in the offline test suite.
+        copy.chmod(0)
+        return
     command = """
 $ErrorActionPreference = 'Stop'
 $file = $env:SCC_DENIED_COPY
@@ -63,39 +59,58 @@ $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($user, 'ReadDa
 $acl.AddAccessRule($rule)
 Set-Acl -LiteralPath $file -AclObject $acl
 """
+    subprocess.run(
+        [
+            "pwsh.exe",
+            "-WindowStyle",
+            "Hidden",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            command,
+        ],
+        env=dict(os.environ, SCC_DENIED_COPY=str(copy)),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=30,
+        check=True,
+    )
+
+
+def _check_denial(config):
+    if os.name == "posix":
+        assert config.stat().st_mode & 0o777 == 0
+        return
+    # The CRT maps both access denial and a sharing violation to EACCES.
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    handle = kernel.CreateFileW(str(config), 0x80000000, 7, None, 3, 0, None)
+    if handle != ctypes.c_void_p(-1).value:
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+        raise AssertionError("Test copy remained readable")
+    assert ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED
+
+
+@contextmanager
+def denied_copy(work):
+    """Restrict only a fresh copy. The generated original keeps its permissions."""
+    root = Path(tempfile.gettempdir()).resolve()
+    if work.parent != root or not work.name.startswith("scc-sources-") or work.resolve() != work:
+        raise ValueError("Expected disposable source directory")
+    config = work / "пользователь 1/Syncthing/config.xml"
+    if config.resolve(strict=True) != config or not config.is_file():
+        raise ValueError("Expected generated test config")
     with tempfile.TemporaryDirectory(dir=work) as folder:
         copy = Path(folder) / "copy.xml"
         original = Path(folder) / "original.xml"
         with copy.open("xb") as target:
             target.write(config.read_bytes())
-        subprocess.run(
-            [
-                "pwsh.exe",
-                "-WindowStyle",
-                "Hidden",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                command,
-            ],
-            env=dict(os.environ, SCC_DENIED_COPY=str(copy)),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=30,
-            check=True,
-        )
+        _deny_read(copy)
         config.rename(original)
         try:
             copy.rename(config)
-            # The CRT maps both access denial and a sharing violation to EACCES.
-            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel.CreateFileW.restype = ctypes.c_void_p
-            handle = kernel.CreateFileW(str(config), 0x80000000, 7, None, 3, 0, None)
-            if handle != ctypes.c_void_p(-1).value:
-                kernel.CloseHandle(ctypes.c_void_p(handle))
-                raise AssertionError("Test copy remained readable")
-            assert ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED
+            _check_denial(config)
             unmodified = config.stat()
             yield
             after = config.stat()
