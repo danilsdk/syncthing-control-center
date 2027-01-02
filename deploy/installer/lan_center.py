@@ -115,7 +115,7 @@ class Hub:
                 known=(self.home / "lan-port").exists(),
             )
 
-    def dispatch(self, message, pin):
+    def dispatch(self, message, pin, addresses=None):
         try:
             op = message["op"]
             if op == "ping":
@@ -130,20 +130,32 @@ class Hub:
             if op == "metadata":
                 result = self.control.dispatch(credential, message["kind"], message["payload"])
                 return dict(status="ok", data=result)
-            if op in ("share", "session"):
+            if op in ("share", "session", "direct"):
                 with self.service() as service:
                     if op == "session":
                         pauses = self.pauses.sync(service, credential, message.get("pause", {}))
                     session = service.session(credential)
                 # Release the session row lock before rechecking owner and registry.
+                outbox = getattr(self.control.state, "outbox", None)
+                if op == "direct":
+                    if not outbox or not addresses:
+                        raise ValueError
+                    try:
+                        data = outbox.peer(self, session.agent_id, message, addresses)
+                        return {"status": "ok", "data": data}
+                    except Exception:
+                        return {"status": "denied"}
                 if op == "session":
+                    controls = self.control.approved(session.agent_id, message.get("stopped", []))
                     return dict(
                         status="ok",
                         data=session.model_dump(mode="json"),
                         pauses=pauses,
                         sharing=self.sharing.available(session.agent_id),
-                        controls=self.control.approved(
-                            session.agent_id, message.get("stopped", [])
+                        controls=controls,
+                        direct=(
+                            outbox.pending(session.agent_id, controls, message.get("file_window"))
+                            if outbox else None
                         ),
                     )
                 try:

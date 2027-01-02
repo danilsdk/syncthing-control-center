@@ -96,3 +96,73 @@ def test_failed_shutdown_preserves_first_error(tmp_path):
     assert raised.value is failure
     assert failure.__notes__ == ["Secondary shutdown error: TimeoutExpired"]
     process.terminate.assert_called_once()
+
+
+def test_stop_rechecks_ownership_after_windows_crt_denial(tmp_path):
+    removal = load("deploy/installer/removal.py")
+    path = tmp_path / "session"
+    path.write_bytes(URL)
+    denial = PermissionError(errno.EACCES, "locked")
+    with (
+        patch.object(removal.sys, "platform", "win32"),
+        patch.object(Path, "read_bytes", side_effect=[denial, URL]),
+        patch.object(removal.time, "sleep") as pause,
+    ):
+        removal.close_session(path, URL.decode())
+    pause.assert_called_once()
+    assert not path.exists()
+
+
+def test_stop_never_deletes_replacement_after_denial(tmp_path):
+    removal = load("deploy/installer/removal.py")
+    path = tmp_path / "session"
+    path.write_bytes(URL)
+    denial = PermissionError(errno.EACCES, "locked")
+    read = Path.read_bytes
+
+    def when_unlocked(_):
+        path.write_bytes(b"replacement")
+
+    def only_first_read_locked():
+        if read(path) == URL:
+            raise denial
+        return read(path)
+
+    with (
+        patch.object(removal.sys, "platform", "win32"),
+        patch.object(Path, "read_bytes", side_effect=only_first_read_locked),
+        patch.object(removal.time, "sleep", side_effect=when_unlocked),
+        pytest.raises(ValueError, match="^Session changed$"),
+    ):
+        removal.close_session(path, URL.decode())
+    assert path.read_bytes() == b"replacement"
+
+
+@pytest.mark.parametrize(
+    ("platform", "code", "end"),
+    [("win32", None, 4), ("win32", 42, 0), ("darwin", None, 0)],
+)
+def test_stop_keeps_the_file_and_error_on_final_denial(tmp_path, platform, code, end):
+    removal = load("deploy/installer/removal.py")
+    path = tmp_path / "session"
+    path.write_bytes(URL)
+    denial = PermissionError(errno.EACCES, "locked")
+    if code is not None:
+        denial.winerror = code
+    with (
+        patch.object(removal.sys, "platform", platform),
+        patch.object(Path, "read_bytes", side_effect=denial),
+        patch.object(removal.time, "monotonic", side_effect=[0, end]),
+        patch.object(removal.time, "sleep") as pause,
+        pytest.raises(PermissionError) as raised,
+    ):
+        removal.close_session(path, URL.decode())
+    pause.assert_not_called()
+    assert raised.value is denial and path.read_bytes() == URL
+
+
+def test_stop_tolerates_vanished_session(tmp_path):
+    removal = load("deploy/installer/removal.py")
+    path = tmp_path / "session"
+    removal.close_session(path, URL.decode())
+    assert not path.exists()

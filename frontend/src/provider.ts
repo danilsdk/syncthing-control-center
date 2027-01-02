@@ -204,7 +204,7 @@ export class ApiProvider implements Provider {
 
   private async request<T>(
     path: string,
-    { expectAccepted, ...options }: RequestInit & { expectAccepted?: boolean } = {},
+    { expectAccepted, verifyWindow, ...options }: RequestInit & { expectAccepted?: boolean; verifyWindow?: boolean } = {},
     timeoutMs = 20_000,
   ): Promise<T> {
     const headers = new Headers(options.headers);
@@ -224,19 +224,28 @@ export class ApiProvider implements Provider {
         signal: controller.signal,
       });
       if (path === "/api/auth/login" || path === "/api/auth/me") {
-        this.session.localCenter = response.ok && response.headers.get("X-SCC-Local-Center") === "1";
-        this.session.desktop = this.session.localCenter && response.headers.get("X-SCC-Desktop") === "1" &&
+        const local = response.ok && response.headers.get("X-SCC-Local-Center") === "1";
+        const desktop = local && response.headers.get("X-SCC-Desktop") === "1" &&
           typeof location !== "undefined" && location.protocol === "http:" && location.hostname === "127.0.0.1";
+        if (verifyWindow) {
+          if (response.ok && !desktop)
+            throw new ProviderError("Откройте SCC заново.", "setup_required");
+        } else {
+          this.session.localCenter = local;
+          this.session.desktop = desktop;
+        }
       }
       if (expectAccepted && response.ok) {
         if (response.status === 202) return undefined as T;
         throw new ProviderError("Очередь не подтверждена.", "invalid_response");
       }
       if (response.status === 204) return undefined as T;
-      const payload = await response.json().catch(() => null);
+      const payload = await response.json().catch(() => undefined);
+      const peerAction = path.startsWith("/_desktop/peer/");
       if (!response.ok) {
         if (response.status === 401) this.session.clearAuthentication();
-        const code = payload?.error?.code ?? "request_failed";
+        const code = (peerAction || path.startsWith("/_desktop/import/")) && typeof payload?.detail === "string"
+          ? payload.detail : payload?.error?.code ?? "request_failed";
         const fallback =
           response.status === 404
             ? "Этот раздел API ещё не подключён на сервере."
@@ -247,6 +256,7 @@ export class ApiProvider implements Provider {
           response.status,
         );
       }
+      if (peerAction && response.status === 200 && payload === null) return payload as T;
       if (!payload || typeof payload !== "object")
         throw new ProviderError(
           "Сервер вернул некорректный ответ.",
@@ -305,6 +315,20 @@ export class ApiProvider implements Provider {
   }
   get desktop() {
     return this.session.desktop && !!this.currentUser;
+  }
+  async verifyDesktopOwner(account: Session["user"] | undefined, signal: AbortSignal) {
+    const token = this.session.csrfToken;
+    const denied = new ProviderError("Повторите вход владельца.", "setup_required");
+    // Administrator is the default and may be omitted by the session DTO.
+    const owner = (user?: Session["user"]) => !!user?.id &&
+      (user.role === undefined || user.role === "administrator");
+    if (!account || !this.desktop || !token || !owner(account) || this.currentUser !== account) throw denied;
+    const live = await this.request<Session>("/api/auth/me", {
+      verifyWindow: true, signal, mode: "same-origin", redirect: "error", cache: "no-store",
+    }, 5000);
+    if (signal.aborted || !this.desktop || account !== this.currentUser ||
+        !owner(live?.user) || live.user.id !== account.id ||
+        token !== live.csrf_token || token !== this.session.csrfToken) throw denied;
   }
   async desktopPreferences(signal: AbortSignal, value?: import("./identity").Settings) {
     if (!this.desktop || !this.session.csrfToken)
@@ -586,6 +610,11 @@ export class ApiProvider implements Provider {
   listAgents(signal?: AbortSignal) {
     return this.all<DeviceAgent>("/api/agents", signal);
   }
+  agentStatus(id: string, signal: AbortSignal) {
+    return this.request<DeviceAgent>(`/api/agents/${encodeURIComponent(id)}`, {
+      signal, mode: "same-origin", redirect: "error", cache: "no-store",
+    });
+  }
   inviteAgent(input: AgentInvitationRequest) {
     return this.request<AgentInvitation>("/api/agents", {
       method: "POST", body: JSON.stringify(input),
@@ -610,6 +639,33 @@ export class ApiProvider implements Provider {
     return this.request<StorageSettings>(`${directPath(folderId)}/storage`, {
       method: "PUT", body: JSON.stringify(input), signal,
     });
+  }
+  async localImport(copy: string, command: { action: "status" | "pick" } |
+    { action: "cancel"; id: string } | { action: "publish"; id: string; confirm_write: true },
+    signal: AbortSignal) {
+    const owner = this.currentUser;
+    if (!this.desktop || !owner || (owner.role !== undefined && owner.role !== "administrator") ||
+        !this.session.csrfToken)
+      throw new ProviderError("Войдите как владелец центра.", "setup_required");
+    const { action, ...fields } = command;
+    const result = await this.request<unknown>("/_desktop/import/" + action, {
+      ...this.maintenanceOptions(), method: "POST", signal, body: JSON.stringify({ copy, ...fields }),
+    }, action === "pick" ? 190_000 : 25_000);
+    if (!this.desktop || this.currentUser !== owner)
+      throw new ProviderError("Сеанс изменился.", "setup_required");
+    return result;
+  }
+  async peerTransfer(command: import("./desktop/files/peer").PeerCommand, signal: AbortSignal) {
+    const owner = this.currentUser;
+    if (!this.desktop || !owner || (owner.role !== undefined && owner.role !== "administrator"))
+      throw new ProviderError("Войдите как владелец центра.", "setup_required");
+    const { action, ...fields } = command;
+    const result = await this.request<unknown>("/_desktop/peer/" + action, {
+      ...this.maintenanceOptions(), method: "POST", signal, body: JSON.stringify(fields),
+    }, action === "send" || action === "fetch" ? 190_000 : 25_000);
+    if (!this.desktop || this.currentUser !== owner)
+      throw new ProviderError("Сеанс изменился.", "setup_required");
+    return result;
   }
   directUpload(folderId: string, input: { name: string; size: number; sha256: string }, signal: AbortSignal) {
     return this.request<TransferTicket>(`${directPath(folderId)}/uploads`, {

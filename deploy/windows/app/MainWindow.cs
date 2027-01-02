@@ -24,6 +24,9 @@ namespace SCC {
         internal MainWindow(EventWaitHandle activation) {
             this.activation = activation;
             Text = "Syncthing Control Center";
+#if SCC_PREVIEW
+            Text += " · Тестовый профиль на этом компьютере";
+#endif
             Font = new Font("Segoe UI", 11);
             BackColor = Color.FromArgb(245, 248, 251);
             ForeColor = Color.FromArgb(24, 48, 70);
@@ -47,9 +50,11 @@ namespace SCC {
             Controls.Add(splash);
             retry.Click += delegate { recoveries = 0; Attach(true); };
             monitor.Tick += CheckCore;
+            InitializeShell();
             Shown += OnShown;
             FormClosed += delegate {
                 closing = true;
+                DisposeShell();
                 if (listener != null) listener.Unregister(null);
                 lifetime.Cancel();
                 monitor.Dispose();
@@ -62,7 +67,7 @@ namespace SCC {
             listener = ThreadPool.RegisterWaitForSingleObject(activation, delegate {
                 try { BeginInvoke((Action)ShowWindow); } catch (InvalidOperationException) {}
             }, null, -1, false);
-            if (Program.Background) Hide();
+            if (Program.Background && tray.Visible) Hide();
 #if SCC_LAB
             Lab.Shown(this);
 #endif
@@ -70,7 +75,7 @@ namespace SCC {
         }
 
         internal void ShowWindow() {
-            if (closing) return;
+            if (closing || stopping) return;
             Show();
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();
@@ -102,6 +107,7 @@ namespace SCC {
         async void Attach(bool launch) {
             if (connecting || closing) return;
             monitor.Stop();
+            SetStatus(null);
             connecting = true;
             channel = null;
             ReleaseView();
@@ -143,14 +149,16 @@ namespace SCC {
             var core = browser.CoreWebView2;
             var options = core.Settings;
             options.AreDevToolsEnabled = options.AreDefaultContextMenusEnabled = false;
-            options.AreHostObjectsAllowed = options.IsWebMessageEnabled = false;
+            options.AreHostObjectsAllowed = false;
+            options.IsWebMessageEnabled = true;
             options.IsPasswordAutosaveEnabled = options.IsGeneralAutofillEnabled = false;
             options.AreBrowserAcceleratorKeysEnabled = options.IsBuiltInErrorPageEnabled = false;
             options.IsStatusBarEnabled = options.IsSwipeNavigationEnabled = false;
             core.NewWindowRequested += (s, e) => { e.Handled = true; };
             core.FrameNavigationStarting += (s, e) => { e.Cancel = true; };
             core.PermissionRequested += (s, e) => { e.State = CoreWebView2PermissionState.Deny; };
-            core.DownloadStarting += (s, e) => { e.Cancel = true; e.Handled = true; };
+            await BindSystem(browser, active);
+            if (closing || view != browser) return;
             core.LaunchingExternalUriScheme += (s, e) => { e.Cancel = true; };
             core.NavigationStarting += (s, e) => {
                 if (view != browser || !active.Allows(e.Uri, true)) e.Cancel = true;
@@ -164,7 +172,7 @@ namespace SCC {
             };
             core.ProcessFailed += (s, e) => {
                 if (view == browser && !closing) BeginInvoke((Action)(() => {
-                    if (view != browser || closing) return;
+                    if (view != browser || closing || stopping) return;
                     if (++recoveries < 3) Attach(false);
                     else {
                         monitor.Stop();
@@ -194,17 +202,20 @@ namespace SCC {
         }
 
         async void CheckCore(object sender, EventArgs args) {
-            if (checking || connecting || closing || channel == null || view == null) return;
+            if (checking || connecting || closing || stopping || channel == null || view == null) return;
             checking = true;
             var active = channel;
             try {
-                string stage = await Task.Run(() => {
+                var snapshot = await Task.Run(() => {
                     var current = new Channel(Program.Home);
                     if (active.Generation != current.Generation || active.Profile != current.Profile ||
                             active.Origin != current.Origin) throw new InvalidDataException();
-                    return active.ReadStage();
+                    return active.ReadStatus();
                 });
-                if (active != channel || closing) return;
+                if (active != channel || closing || stopping) return;
+                SetStatus(snapshot);
+                string stage = snapshot.Stage;
+                CheckInvitation(active, snapshot);
                 if (stage == "owner" || stage == "choose" || stage == "source") resumeCenter = false;
                 if (resumeCenter && stage == "ready") {
                     resumeCenter = false;
@@ -212,7 +223,7 @@ namespace SCC {
                         view.CoreWebView2.Navigate(active.Origin + "/");
                 }
             } catch (Exception) {
-                if (active == channel && !closing) Attach(false);
+                if (active == channel && !closing && !stopping) Attach(false);
             } finally { checking = false; }
         }
     }
