@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import type { ApiProvider } from "../provider";
+import type { OnFailure } from "../ui";
+import { installation, platforms as targets, type Platform as Target } from "../desktop/distribution/bridge";
+import { useDistribution } from "../desktop/distribution/useDistribution";
 
 const repository = "danilsdk/syncthing-control-center";
 const releases = {
@@ -41,7 +45,62 @@ async function lookup(source: Source, platform: Platform, signal: AbortSignal): 
   return null;
 }
 
-export function InstallerChoice({ invite, source = releases }: { invite: () => void; source?: Source }) {
+type Props = { provider: ApiProvider; onFailure: OnFailure; invite: () => void };
+
+function DesktopInstaller({ provider, onFailure }: Props) {
+  const [target, setTarget] = useState<Target>();
+  const { send, pending, saved, problem, outcome } = useDistribution(provider, onFailure);
+  const info = installation();
+  const systems = Object.keys(targets) as Target[];
+  const missing = systems.filter(os => info?.packages?.[os] === "missing");
+  return <section className="desktop-installer" aria-label="Установщик SCC">
+    <div>
+      <h2>Комплект для второго компьютера</h2>
+      {info && (missing.length === systems.length ?
+        <p className="installer-result">В этом приложении пока нет доступных установщиков. Если SCC уже есть на втором компьютере, можно сразу создать приглашение.</p> :
+        <p>Выберите систему второго компьютера. SCC сначала проверит сохранённую копию.
+          Для загрузки нового установщика нужен интернет.</p>)}
+    </div>
+    {info ? <div className="installer-platforms">
+      {systems.map(os => {
+        const availability = info.packages?.[os];
+        const label = availability === "missing" ? "Недоступен" : availability === "cached" ? "На диске" : "Проверить";
+        return <button key={os} type="button" className="btn" aria-pressed={target === os}
+          disabled={pending || availability === "missing"} onClick={() => { setTarget(os); void send(os); }}>
+          {targets[os]}<span>{label}</span>
+        </button>;
+      })}
+    </div> : <p>В этой версии SCC получение установщика недоступно. Можно использовать готовый комплект.</p>}
+    {!target && missing.length === 1 && <p className="installer-result" role="status">
+      Установщик для {targets[missing[0]]} пока недоступен. Если у вас уже есть комплект, установите его на втором компьютере.
+    </p>}
+    {target && <div role="status" className="installer-result">
+      <strong>{targets[target]}</strong>
+      {pending ? <p>Проверяем выпуск, файл и подпись издателя. Подтвердите сохранение в системном окне.</p> :
+        saved ? <p>Проверенный комплект сохранён. Передайте его на второй компьютер и откройте там SCC.</p> :
+        info?.packages?.[target] === "missing" && outcome === "denied" ?
+          <p>Установщик для этой системы пока недоступен в SCC.</p> :
+        outcome === "unsupported_version" ?
+          <p>Эта версия SCC не может проверить установщик для выбранной системы. Используйте готовый комплект.</p> :
+          <p>{problem}</p>}
+    </div>}
+  </section>;
+}
+
+export function InstallerChoice(props: Props & { source?: Source }) {
+  return <>
+    {props.provider.desktop ? <DesktopInstaller {...props} /> : <BrowserInstaller source={props.source} />}
+    <div className="device-toolbar">
+      <div>
+        <h3>Комплект уже есть?</h3>
+        <p>Откройте SCC на втором компьютере. Интернет не нужен. Срок приглашения начнётся после нажатия кнопки.</p>
+      </div>
+      <button type="button" className="btn primary" onClick={props.invite}>Добавить компьютер</button>
+    </div>
+  </>;
+}
+
+function BrowserInstaller({ source = releases }: { source?: Source }) {
   const [result, setResult] = useState<Result>();
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -92,12 +151,5 @@ export function InstallerChoice({ invite, source = releases }: { invite: () => v
         <p>Передайте файл на второй компьютер и откройте там SCC до создания приглашения.</p>
       </>}
     </div>}
-    <div className="device-toolbar">
-      <div>
-        <h3>Комплект уже есть?</h3>
-        <p>Откройте SCC на втором компьютере. Интернет не нужен. Срок приглашения начнётся после нажатия кнопки.</p>
-      </div>
-      <button type="button" className="btn primary" onClick={invite}>Добавить компьютер</button>
-    </div>
   </>;
 }
