@@ -88,8 +88,11 @@ def verify(folder, kit, app):
         == [hashes[build.SETUP], build.SETUP],
         "Unexpected checksum",
     )
-    paths, versions = build.sources(kit, app)
-    require(report["versions"] == versions and report["sdk"] == build.SDK, "Different components")
+    paths, manifest = build.sources(kit, app)
+    require(
+        report["versions"] == manifest["versions"] and report["sdk"] == build.SDK,
+        "Different components",
+    )
     subprocess.run([str(exe), "--verify"], check=True, timeout=120)
     result = subprocess.run([str(exe), "--unexpected"], timeout=30)
     require(result.returncode == 2, "Unexpected arguments accepted")

@@ -10,8 +10,10 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 internal static class Setup {
@@ -178,6 +180,73 @@ internal static class Setup {
         }
     }
 
+    static string ReadMarker(string path, int limit, string hash = null) {
+        if (!Present(path, false)) throw new InvalidDataException();
+        using (var stream = File.OpenRead(path)) {
+            if (stream.Length > limit) throw new InvalidDataException();
+            if (hash != null) {
+                Check(stream, hash);
+                stream.Position = 0;
+            }
+            using (var reader = new StreamReader(stream, new UTF8Encoding(false, true), false))
+                return reader.ReadToEnd();
+        }
+    }
+
+    static void CheckUpdate(string home) {
+        string path = Path.Combine(home, "update.json");
+        if (!Present(path, false)) return;
+        var json = new JavaScriptSerializer { MaxJsonLength = 16 << 20, RecursionLimit = 12 };
+        var record = json.DeserializeObject(ReadMarker(path, 4096)) as Dictionary<string, object>;
+        if (record == null) throw new InvalidDataException();
+        if (record.Count == 0) return;
+        object active, result, accepted;
+        if (!record.TryGetValue("active", out active) || !record.TryGetValue("result", out result))
+            throw new InvalidDataException();
+        if ((string)result == "rolled_back" && record.Count == 2) {
+            if (active == null) return;
+        } else if ((string)result != "updated" || record.Count != 3 ||
+            !record.TryGetValue("accepted", out accepted) ||
+            !Regex.IsMatch((string)accepted, @"\A[a-f0-9]{32}\z")) {
+            throw new InvalidDataException();
+        }
+        // The launcher will keep routing to this core after an MSI upgrade.
+        // Its normal signature and inventory checks still run at startup.
+        string id = (string)active;
+        if (!Regex.IsMatch(id, @"\A[a-f0-9]{64}\z") || String.IsNullOrEmpty(Config.Publisher))
+            throw new InvalidDataException();
+        string root = Path.Combine(home, "release-" + id);
+        Parents(root);
+        var manifest = (Dictionary<string, object>)json.DeserializeObject(
+            ReadMarker(Path.Combine(root, "manifest.json"), 16 << 20, id));
+        var updates = (Dictionary<string, object>)manifest["updates"];
+        var versions = (Dictionary<string, object>)manifest["versions"];
+        if ((string)updates["publisher"] != Config.Publisher ||
+            ((string)versions["postgres"]).Split(' ').Last().Split('.')[0] != Config.PostgresMajor)
+            throw new InvalidDataException();
+    }
+
+    internal static FileStream LockProfile(string home) {
+        Parents(home);
+        string marker = Path.Combine(home, "instance.lock");
+        FileStream guard = null;
+        try {
+            if (Present(marker, false))
+                guard = File.Open(marker, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            foreach (string name in new[] {"recovery.json", "removal-pending.json", "incoming.sccmove"})
+                if (Present(Path.Combine(home, name), false)) throw new InvalidDataException();
+            string role = Path.Combine(home, "role");
+            string current = Present(role, false) ? ReadMarker(role, 64) : null;
+            if (current == "receiving" || (current != "retired" &&
+                Present(Path.Combine(home, "outgoing.sccmove"), false))) throw new InvalidDataException();
+            CheckUpdate(home);
+            return guard;
+        } catch (Exception) {
+            if (guard != null) guard.Dispose();
+            throw new InvalidOperationException("Не удалось подтвердить готовность профиля. Откройте прежний SCC, завершите обслуживание и закройте приложение через меню рядом с часами.");
+        }
+    }
+
     internal static void Install(bool consent, Action<string> stage) {
         string home = Path.Combine(Local, "SCC Preview A45");
         string scope = WindowsIdentity.GetCurrent().User.Value + "|" + Path.GetFullPath(home).ToUpperInvariant();
@@ -188,40 +257,40 @@ internal static class Setup {
         using (var mutex = new Mutex(true, name, out created)) {
             if (!created) throw new InvalidOperationException("Полностью закройте SCC через меню значка в трее и повторите установку.");
             try {
-                string marker = Path.Combine(home, "instance.lock");
-                Parents(home);
-                if (Present(marker, false))
-                    using (var handle = File.Open(marker, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
-                State(false);
-                string temp = Path.Combine(Path.GetTempPath(), "SCC-" + Guid.NewGuid().ToString("N"));
-                Parents(temp);
-                Directory.CreateDirectory(temp);
-                string runtime = Path.Combine(temp, "WebView.exe");
-                string msi = Path.Combine(temp, "Desktop.msi");
-                try {
-                    Parents(temp);
-                    Resource("Desktop.msi", Config.PackageHash, msi);
-                    if (!RuntimeAvailable()) {
-                        if (!consent || new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
-                            throw new InvalidOperationException("Для установки WebView2 откройте установщик от обычного пользователя.");
-                        stage("Устанавливаем Microsoft Edge WebView2…");
-                        Resource("WebView.exe", Config.RuntimeHash, runtime);
-                        Run(runtime, Config.RuntimeHash, true);
-                        if (!RuntimeAvailable()) throw new IOException();
-                    }
-                    stage("Устанавливаем приложение и ярлык в меню «Пуск»…");
-                    Run(msi, Config.PackageHash, false);
-                    stage("Проверяем файлы, системную регистрацию и ярлык…");
-                    State(true);
-                } finally {
-                    try {
-                        File.Delete(runtime);
-                        File.Delete(msi);
-                        Directory.Delete(temp);
-                    } catch (IOException) { }
-                      catch (UnauthorizedAccessException) { }
-                }
+                using (LockProfile(home)) InstallLocked(consent, stage);
             } finally { mutex.ReleaseMutex(); }
+        }
+    }
+
+    static void InstallLocked(bool consent, Action<string> stage) {
+        State(false);
+        string temp = Path.Combine(Path.GetTempPath(), "SCC-" + Guid.NewGuid().ToString("N"));
+        Parents(temp);
+        Directory.CreateDirectory(temp);
+        string runtime = Path.Combine(temp, "WebView.exe");
+        string msi = Path.Combine(temp, "Desktop.msi");
+        try {
+            Parents(temp);
+            Resource("Desktop.msi", Config.PackageHash, msi);
+            if (!RuntimeAvailable()) {
+                if (!consent || new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+                    throw new InvalidOperationException("Для установки WebView2 откройте установщик от обычного пользователя.");
+                stage("Устанавливаем Microsoft Edge WebView2…");
+                Resource("WebView.exe", Config.RuntimeHash, runtime);
+                Run(runtime, Config.RuntimeHash, true);
+                if (!RuntimeAvailable()) throw new IOException();
+            }
+            stage("Устанавливаем приложение и ярлык в меню «Пуск»…");
+            Run(msi, Config.PackageHash, false);
+            stage("Проверяем файлы, системную регистрацию и ярлык…");
+            State(true);
+        } finally {
+            try {
+                File.Delete(runtime);
+                File.Delete(msi);
+                Directory.Delete(temp);
+            } catch (IOException) { }
+              catch (UnauthorizedAccessException) { }
         }
     }
 

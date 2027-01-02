@@ -52,6 +52,22 @@ def test_refuse_runtime_before_powershell(tmp_path):
         builder.prepare_runtime(runtime, tmp_path / "unknown", tmp_path / "icon")
 
 
+@pytest.mark.parametrize("bad", [True, None, "A" * 64, "a" * 63, 'a";', "a" * 64 + "\n"])
+def test_refuse_invalid_embedded_publisher(bad):
+    with pytest.raises(ValueError, match="publisher"):
+        builder.core_identity({"updates": {"publisher": bad}})
+
+
+def test_embedded_identity():
+    manifest = {"versions": {"postgres": "postgres (PostgreSQL) 17.11"}}
+    assert builder.core_identity(manifest) == ("", "17")
+    manifest["updates"] = {"publisher": "a" * 64}
+    assert builder.core_identity(manifest) == ("a" * 64, "17")
+    manifest["versions"]["postgres"] = '17";'
+    with pytest.raises(ValueError, match="PostgreSQL"):
+        builder.core_identity(manifest)
+
+
 def test_deterministic_inventory(tmp_path):
     a = tmp_path / "alpha"
     b = tmp_path / "beta"
@@ -76,6 +92,10 @@ def test_deterministic_inventory(tmp_path):
         "wrong-system",
         "missing",
         "protocol",
+        "boolean-host",
+        "boolean-protocol",
+        "boolean-profile",
+        "float-protocol",
         "lab",
         "missing-urllib",
         "missing-email/mime",
@@ -125,6 +145,10 @@ def test_verify_before_packaging(tmp_path, error, monkeypatch):
         del files["ui/index.html"]
     elif error == "protocol":
         metadata["compatibility"]["host"] = 4
+    elif error.startswith("boolean-"):
+        metadata["compatibility"][error.removeprefix("boolean-")] = True
+    elif error == "float-protocol":
+        metadata["compatibility"]["protocol"] = 1.0
     elif error == "lab":
         (tmp_path / "SCC.exe").write_bytes(b"ProbeExchange" + "SCC Preview A45".encode("utf-16le"))
     elif error.startswith("missing-"):

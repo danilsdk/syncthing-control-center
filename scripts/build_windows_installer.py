@@ -75,7 +75,11 @@ def sources(kit, app):
     metadata = json.loads(plain(kit / "manifest.json").read_bytes())
     if (metadata["platform"], metadata["arch"].lower()) != ("Windows", "amd64"):
         raise ValueError("Windows AMD64 core required")
-    if metadata.get("compatibility") != {"kind": "core", "host": 1, "protocol": 1, "profile": 1}:
+    expected_contract = {"kind": "core", "host": 1, "protocol": 1, "profile": 1}
+    contract = metadata.get("compatibility")
+    if contract != expected_contract or any(
+        type(contract[key]) is not type(value) for key, value in expected_contract.items()
+    ):
         raise ValueError("Unsupported core contract")
     required = {
         "launcher.py",
@@ -110,7 +114,7 @@ def sources(kit, app):
         tag in exe for tag in (b"InterceptPrompts", b"ProbeExchange", b"laboratoryStarted")
     ):
         raise ValueError("Use the separate -Preview host, not a lab or release build")
-    return paths, metadata["versions"]
+    return paths, metadata
 
 
 def msi_name(index, value):
@@ -284,7 +288,22 @@ try { $icon.Save($f) } finally { $f.Dispose(); $icon.Dispose() }
     )
 
 
-def bootstrap(stage, runtime, msi, inventory, product, version):
+def core_identity(manifest):
+    publisher = ""
+    if "updates" in manifest:
+        updates = manifest["updates"]
+        if not isinstance(updates, dict) or not isinstance(updates.get("publisher"), str):
+            raise ValueError("Invalid core publisher")
+        publisher = updates["publisher"]
+        if not re.fullmatch("[0-9a-f]{64}", publisher):
+            raise ValueError("Invalid core publisher")
+    major = manifest["versions"]["postgres"].rsplit(" ", 1)[-1].split(".")[0]
+    if not re.fullmatch("[1-9][0-9]{0,2}", major):
+        raise ValueError("Invalid PostgreSQL version")
+    return publisher, major
+
+
+def bootstrap(stage, runtime, msi, inventory, product, version, identity):
     csc = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     output = stage / SETUP
     config = stage / "Config.cs"
@@ -300,6 +319,8 @@ internal static class Config {{
     internal const string RuntimeHash = "{RUNTIME_SHA}";
     internal const string PackageHash = "{digest(msi)}";
     internal const string Inventory = "{digest(inventory)}";
+    internal const string Publisher = "{identity[0]}";
+    internal const string PostgresMajor = "{identity[1]}";
 }}
 ''',
         encoding="ascii",
@@ -315,6 +336,7 @@ internal static class Config {{
             "/codepage:65001",
             "/reference:System.Windows.Forms.dll",
             "/reference:System.Drawing.dll",
+            "/reference:System.Web.Extensions.dll",
             "/reference:Microsoft.CSharp.dll",
             f"/win32manifest:{WINDOWS / 'app/app.manifest'}",
             f"/win32icon:{stage / 'SCC.ico'}",
@@ -338,7 +360,8 @@ def build(kit, app, runtime, output, sequence_number):
         raise ValueError("Use a new sequence number in 1..65535")
     if output.exists() or any(output.is_relative_to(path) for path in (kit, app)):
         raise ValueError("Use a fresh output directory outside the source trees")
-    paths, versions = sources(kit, app)
+    paths, manifest = sources(kit, app)
+    identity = core_identity(manifest)
     version = f"0.1.{sequence_number}"
     with tempfile.TemporaryDirectory(prefix="scc-build-") as work:
         stage = Path(work)
@@ -349,14 +372,14 @@ def build(kit, app, runtime, output, sequence_number):
         product = guid("preview:" + version + ":" + digest(inventory))
         msi = stage / "Desktop.msi"
         package(msi, paths, version, product)
-        exe = bootstrap(stage, runtime, msi, inventory, product, version)
+        exe = bootstrap(stage, runtime, msi, inventory, product, version, identity)
         report = {
             "channel": "preview",
             "signed": False,
             "target": "windows-x64",
             "version": version,
             "product": product,
-            "versions": versions,
+            "versions": manifest["versions"],
             "sdk": SDK,
             "sha256": {
                 name: digest(path)
