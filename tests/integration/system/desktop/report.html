@@ -46,6 +46,10 @@
     .untested { color: #40596e; background: #ecf1f5 }
     a { color: var(--link); text-underline-offset: 3px }
     .bar a { font-size: 14px }
+    #other-platform { cursor: pointer; margin-top: 12px; padding: 8px 13px;
+      border: 1px solid #a7cfce; background: #eaf7f5; color: #075747;
+      font: 600 14px/1.45 system-ui, sans-serif; min-height: 44px; border-radius: 7px }
+    #other-platform:hover { background: #d7efea }
     summary { cursor: pointer; color: var(--link); font-size: 14px; width: fit-content }
     dl { display: grid; grid-template-columns: minmax(100px, 140px) minmax(0,1fr); gap: 6px; padding-top: 12px; font-size: 14px }
     dd { overflow-wrap: anywhere }
@@ -98,6 +102,7 @@
     <section class="box" aria-label="Сведения о прогоне">
       <div class="bar"><h2 id="system"></h2><a id="source" target="_blank" rel="noopener noreferrer">Открыть подтверждение в GitHub ↗</a></div>
       <p id="hint"></p>
+      <button type="button" id="other-platform" hidden></button>
       <div class="totals" id="totals" aria-live="polite"></div>
       <details>
         <summary>Файл, коммит и SHA-256</summary>
@@ -139,8 +144,8 @@
     const hints = {
       "core-manifest": "Хеш относится к описи входного ядра. Установка в систему проверяется отдельно.",
       "portable": "Проверка переносимого комплекта без регистрации в системе.",
-      "installer-image": "Проверка образа до установки в систему и выбора роли.",
-      "installed-vm": "Результат относится к тестовой машине. Для приёмки нужна проверка на клиентской ОС.",
+      "installer-image": "Проверен установочный файл. Сценарии с копией приложения отмечены отдельно.",
+      "installed-vm": "Проверена установка на тестовой машине. Для приёмки нужна проверка на клиентской ОС.",
       "installed-client": "Эта запись охватывает одну клиентскую систему."
     };
     const names = {pass:"Прошло", partial:"Частично", fail:"Сбой", untested:"Не проверено"};
@@ -153,11 +158,14 @@
       "windows-revocation": "Отзыв доступа", "macos-window-menu": "Окно и меню",
       "macos-save-dialog": "Сохранение отчёта", "macos-menu": "Права системного меню",
       "macos-dmg": "Проверка образа DMG", "macos-dmg-launch": "Запуск копии из DMG",
-      "macos-input": "Ввод и диалоги WKWebView"
+      "macos-input": "Ввод и диалоги WKWebView",
+      "macos-wkwebview": "Окно WKWebView", "windows-services": "Обслуживание центра",
+      "windows-measurements": "Замеры на Windows 11", "windows-wizard": "Мастер и настройки",
+      "windows-consent": "Выбор папки и доставка"
     };
     function title(r) {
       const match = r.id.match(/^(.*)-(0)(\d)(\d)$/);
-      const key = match ? match[1] : r.id.replace(/-dec31$/, "");
+      const key = match ? match[1] : r.id.replace(/-(dec31|pr\d+)$/, "");
       const suffix = match ? match.slice(2).join(".") : r.commit.slice(0,7);
       return (titles[key] || phases[r.kind]) + " · " + suffix;
     }
@@ -170,7 +178,24 @@
       const r = data.runs.find(item => item.id === run.value);
       byId("system").textContent = r.os + " · " + phases[r.kind];
       byId("source").href = r.source;
-      byId("hint").textContent = hints[r.kind];
+      byId("hint").textContent = hints[r.kind] +
+        (r.kind === "installed-vm" && r.artifact === "manifest.json"
+          ? " Хеш относится к описи ядра установщика." : "");
+      const other = byId("other-platform");
+      const peers = data.runs.filter(item => item.target !== r.target &&
+        item.commit === r.commit && item.kind === r.kind);
+      other.hidden = peers.length !== 1;
+      other.onclick = null;
+      if (!other.hidden) {
+        const peer = peers[0];
+        const name = peer.target === "windows-x64" ? "Windows x64" : "macOS arm64";
+        other.textContent = "Та же ревизия на " + name + " →";
+        other.onclick = () => {
+          platform.value = peer.target;
+          setPlatform(peer.id);
+          run.focus({preventScroll: true});
+        };
+      }
       const facts = byId("facts");
       facts.replaceChildren();
       for (const [label, value] of [["Прогон",r.id],["Платформа",r.target],["Файл",r.artifact],["Коммит",r.commit],["SHA-256",r.sha256]]) {
@@ -199,11 +224,12 @@
         body.append(tr);
       }
     }
-    function setPlatform() {
+    function setPlatform(selected) {
       run.replaceChildren();
       for (const item of data.runs.filter(r => r.target === platform.value)) {
         run.add(new Option(title(item),item.id));
       }
+      if (selected) run.value = selected;
       setRun();
     }
     byId("verdict").textContent = (data.covered
@@ -218,7 +244,7 @@
     for (const [key,label] of Object.entries({known:"Есть результат",all:"Все сценарии",...names})) {
       statusBox.add(new Option(label,key));
     }
-    platform.onchange = setPlatform;
+    platform.onchange = () => setPlatform();
     run.onchange = role.onchange = statusBox.onchange = setRun;
     setPlatform();
   </script>

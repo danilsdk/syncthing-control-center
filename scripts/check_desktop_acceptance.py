@@ -26,6 +26,7 @@ CASES = {
     "pair": "Сопряжение, подтверждение и отзыв",
     "share": "Запрос папки и отказ от устаревшего согласия",
     "copy": "Подтверждённая копия и проверка изменений",
+    "file-transfer": "Разовая передача файла по HTTPS и проверка квитанции",
     "schedule": "Расписание, история и единственный исполнитель",
     "recovery": "Доступ к восстановлению после сбоя БД",
     "restore": "Восстановление из резервной копии",
@@ -56,6 +57,22 @@ def require(ok, message):
 
 def cases(role):
     return [name for name in CASES if name not in CENTER or role == "center"]
+
+
+def matches_platform(run):
+    """Reject explicit OS or CPU contradictions before counting a client result."""
+    label = " ".join(run["os"].casefold().split())
+    if run["target"] == "windows-x64":
+        if run["kind"] == "installed-client" and re.match(r"windows server\b", label):
+            return False
+        # Intel and AMD can both be x64. Match x86_64 before plain x86.
+        label = re.sub(r"\bx86[_-]64\b", "x64", label)
+        return label.startswith("windows ") and not re.search(
+            r"\b(?:arm(?:64(?:ec)?)?|aarch64|x86|i[3-6]86|apple silicon)\b", label
+        )
+    return label.startswith("macos ") and not re.search(
+        r"\b(?:intel|x86(?:[_-]64)?|amd64|x64|i[3-6]86)\b", label
+    )
 
 
 def unique_fields(pairs):
@@ -107,12 +124,7 @@ def read_report(path):
             ),
             "Expected package and OS names without paths",
         )
-        platform = run["os"].casefold()
-        require(
-            platform.startswith(run["target"].split("-")[0] + " ")
-            and not (run["kind"] == "installed-client" and platform.startswith("windows server ")),
-            "OS does not match the test target",
-        )
+        require(matches_platform(run), "OS does not match the test target")
         for field, width in (("commit", 40), ("sha256", 64)):
             value = run[field]
             require(

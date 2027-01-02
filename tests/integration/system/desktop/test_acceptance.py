@@ -32,7 +32,7 @@ def run(target="windows-x64", kind="installed-client"):
 def test_live_index_has_matrix_for_each_kit():
     evidence = checks.read_report(checks.DEFAULT)
     assert {item["target"] for item in evidence} == set(checks.TARGETS)
-    assert all(sum(1 for _ in checks.rows(item)) == 48 for item in evidence)
+    assert all(sum(1 for _ in checks.rows(item)) == 50 for item in evidence)
     for row in list(checks.matrix(evidence))[2:]:
         assert row.count("|") == 11
 
@@ -60,6 +60,14 @@ def test_gaps_and_failures_are_explicit(result):
     assert not checks.covered([windows, run("macos-arm64")])
 
 
+def test_one_off_transfer_does_not_confirm_a_synced_copy():
+    item = run()
+    item["results"]["device"] = {"file-transfer": "pass"}
+    assert ("device", "copy", "untested") in list(checks.rows(item))
+    assert ("device", "share", "untested") in list(checks.rows(item))
+    assert not checks.covered([item, run("macos-arm64")])
+
+
 def test_partial_results_cannot_be_combined():
     a, b = run(), run()
     a["results"]["center"] = {}
@@ -73,6 +81,9 @@ def test_partial_results_cannot_be_combined():
         ("sha256", "abc"),
         ("commit", "main"),
         ("os", "Windows Server 2025"),
+        ("os", "Windows Server"),
+        ("os", "Windows 11 arm64"),
+        ("os", "Windows 11 x86"),
         ("os", "macOS 26"),
         ("target", "macos-intel"),
         ("source", "file:///tmp/log"),
@@ -87,6 +98,20 @@ def test_invalid_metadata(tmp_path, key, value):
     report.write_text(json.dumps({"version": 1, "runs": [{**run(), key: value}]}))
     with pytest.raises(ValueError):
         checks.read_report(report)
+
+
+@pytest.mark.parametrize("label", ["macOS 26 x64", "macOS 14 Intel", "macOS 13 x86_64"])
+def test_intel_mac_cannot_supply_an_apple_silicon_result(tmp_path, label):
+    p = tmp_path / "report.json"
+    item = {**run("macos-arm64"), "os": label}
+    p.write_text(json.dumps({"version": 1, "runs": [item]}))
+    with pytest.raises(ValueError, match="OS does not match"):
+        checks.read_report(p)
+
+
+@pytest.mark.parametrize("label", ["Windows 11 x86_64", "Windows 11 x64", "Windows 11 Intel AMD64"])
+def test_windows_x64_variants_are_recognized(label):
+    assert checks.matches_platform({**run(), "os": label})
 
 
 def test_duplicate_result_cannot_conceal_a_failure(tmp_path):
