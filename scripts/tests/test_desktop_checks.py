@@ -1,10 +1,12 @@
 """The native jobs must prove the expected events, not just exit successfully."""
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 from pathlib import Path
 import subprocess
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -283,6 +285,30 @@ class NativeTests(unittest.TestCase):
             with self.assertRaises(native.CheckFailed):
                 native.preview_on_runner(Path("kit"))
 
+    def test_installer_requires_the_window_manifest(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(native, "report") as log:
+            index = Path(work) / "manifest.json"
+            index.write_bytes(b"desktop")
+            digest = hashlib.sha256(index.read_bytes()).hexdigest()
+            native.check_package_input(Path(work), digest)
+            index.write_bytes(b"changed")
+            with self.assertRaises(native.CheckFailed):
+                native.check_package_input(Path(work), digest)
+            log.assert_called_once_with("Installer input manifest SHA-256: " + digest)
+
+    def test_packaging_uses_only_the_current_checkout(self):
+        with patch.object(native.os, "environ", {"RUNNER_ENVIRONMENT": "github-hosted"}), \
+                patch.object(native, "report"), patch.object(native, "run") as run:
+            run.return_value = "\n".join(native.SETUP)
+            native.preview_on_runner(Path("kit"))
+            self.assertEqual(run.call_args.args[-1], ROOT)
+            self.assertIn(ROOT / "tests/integration/desktop/windows/installer/check_runner.py",
+                          run.call_args.args)
+            run.reset_mock()
+            with self.assertRaises(native.CheckFailed):
+                native.image_on_runner(ROOT / ".scc-mac", Path("kit"), "c" * 64)
+            run.assert_not_called()
+
     def test_preview_diagnostics_omit_untrusted_runner_text(self):
         data = "\n".join([native.SETUP[1], "FAIL installer MSI failure 1603 at line 211",
                           "FAIL installer SecretError at line 83", "private path"])
@@ -290,12 +316,14 @@ class NativeTests(unittest.TestCase):
                          "setup step 2 passed, MSI failure 1603 at line 211, installer error at line 83")
 
     def test_image_requires_checksums_eject_and_tamper_evidence(self):
-        host = ROOT / ".scc-mac"
+        host = ROOT
         lines = [*native.IMAGE, "Signed core manifest SHA-256: " + "a" * 64, "DMG SHA-256: " + "b" * 64]
         with patch.object(native.os, "environ", {"RUNNER_ENVIRONMENT": "github-hosted"}), \
                 patch.object(native, "report") as log, patch.object(native, "run") as run:
             run.return_value = "\n".join([*lines, "private path"])
             native.image_on_runner(host, Path("kit"), "c" * 64)
+            self.assertIn(ROOT / "tests/e2e/ui/macos/distribution/check_image.py", run.call_args.args)
+            self.assertNotIn("--finder-root", run.call_args.args)
             self.assertNotIn("private path", str(log.call_args_list))
             for invalid in [lines[:-1], lines[1:], lines[:2] + lines[3:], lines + lines[-1:],
                             [*lines[:-1], lines[-1] + " private path"]]:
@@ -308,7 +336,7 @@ class NativeTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_image_requires_installed_launch_before_tampering(self):
-        host = ROOT / ".scc-mac"
+        host = ROOT
         stages = list(native.IMAGE)
         first = stages.index("PASS macOS installed app and desktop descriptor")
         self.assertEqual(stages[first + 1], "PASS macOS reopened same window and service")
@@ -355,6 +383,14 @@ class NativeTests(unittest.TestCase):
             self.assertIn("engine: " + engine, section)
         self.assertIn("steps.lab.outputs.window == 'passed'", section)
         self.assertLess(section.index("Prepare native"), section.index("check_native.py"))
-        self.assertIn("SKIPPED", section)
-        self.assertNotIn(".scc-runtime", section)
+        self.assertIn("Missing checked-in Mac host or system menu", section)
+        self.assertEqual(section.count("actions/checkout@"), 1)
+        self.assertNotIn(".scc-", section)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", section)
+        self.assertIn("github.event_name == 'pull_request'", section)
+        self.assertIn('if [[ "$LOCAL_PR" == true ]]', section)
+        self.assertIn("WebView2/codex/a48-windows-installer", section)
+        self.assertIn("WKWebView/codex/b33-macos-distribution", section)
+        self.assertIn("WebView2/codex/a49-desktop-acceptance", section)
+        self.assertIn("WKWebView/codex/a49-desktop-acceptance", section)
         self.assertIn("Missing checked-in SCC runtime", section)
