@@ -14,17 +14,12 @@
 подпись, проверка или копирование завершаются ошибкой, готовый образ
 не появляется по целевому пути. Нельзя заменить уже существующий файл.
 
-Используются три зависимости. До их объединения для прогона берутся
-явные ревизии без переключения рабочих папок других участников.
-
-- Упаковка Finder из [B26](https://github.com/danilsdk/syncthing-control-center/blob/5e42484e9efe68a77fca00ee2439f191fb2b7b36/deploy/macos/package.py)
-  даёт функции проверки описи, подписи и нотарификации. Старый Launcher
-  в оконную сборку не входит.
-- [B29](https://github.com/danilsdk/syncthing-control-center/blob/cf1c5cb96dd8166c4c03cc94a75d20137b546808/deploy/macos/window/build.py)
-  собирает обычную оболочку из Swift в каталоге `window`.
-- [B31](https://github.com/danilsdk/syncthing-control-center/tree/b4787373b8220654c9a7c766da5f4a4935832386/deploy/macos/window)
-  добавляет системное меню. Нужны все файлы Swift из этой ревизии.
-  При отсутствии `DesktopSystem.swift` сборка отклоняется.
+Окно [B29](https://github.com/danilsdk/syncthing-control-center/pull/187),
+системное меню [B31](https://github.com/danilsdk/syncthing-control-center/pull/197)
+и [проверка комплекта](../../../deploy/macos/distribution/native.py)
+берутся из текущего дерева. При отсутствии `DesktopSystem.swift`
+сборка отклоняется. Версии оболочки, протокола и профиля в описи
+должны быть целыми числами.
 
 Для специалистов по сборке на Apple Silicon с нативным Python 3.12
 и инструментами Apple предусмотрена команда из корня проекта.
@@ -32,14 +27,14 @@
 ```sh
 python3 deploy/macos/distribution/image.py \
   --kit "$KIT" --manifest-sha256 "$EXPECTED_SHA256" --build 1 \
-  --window-root "$WINDOW/deploy/macos" --finder-root "$FINDER/deploy/macos" \
   --output "$OUT/SCC-macOS-arm64.dmg"
 ```
 
-`WINDOW` — изолированный каталог объединённых исходников B29 и B31,
-`FINDER` — исходники B26. В будущей объединённой ревизии оба пути по
-умолчанию ведут в `deploy/macos` текущего дерева. Не указывайте пути
-из непроверенного пакета. Команда загружает код сборки из этих каталогов.
+В старых протоколах испытаний встречаются параметры `--window-root`
+и `--finder-root`. Они оставлены для воспроизведения сборок с отдельными
+исходниками окна и [упаковщика B26](https://github.com/danilsdk/syncthing-control-center/blob/5e42484e9efe68a77fca00ee2439f191fb2b7b36/deploy/macos/package.py).
+Команда загружает код из указанных каталогов. Используйте только проверенные
+исходники сборки. Старый Launcher в оконную сборку не входит.
 
 ## Что означает подпись
 

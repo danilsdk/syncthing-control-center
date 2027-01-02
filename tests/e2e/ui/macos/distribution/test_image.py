@@ -60,6 +60,18 @@ def test_wrong_release_input(key, value, monkeypatch):
         image.settings({**manifest(), key: value}, 3, DEVELOPER, "lab")
 
 
+@pytest.mark.parametrize("field", ["host", "protocol", "profile"])
+@pytest.mark.parametrize("version", [True, 1.0])
+@pytest.mark.parametrize("identity,profile", [("-", None), (DEVELOPER, "lab")])
+def test_contract_requires_integer_versions(field, version, identity, profile, monkeypatch):
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    candidate = manifest()
+    candidate["compatibility"] = {**candidate["compatibility"], field: version}
+    with pytest.raises(ValueError, match="Incompatible desktop kit"):
+        image.settings(candidate, 3, identity, profile)
+
+
 def test_no_release_in_ci_or_from_legacy_kit(monkeypatch):
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)

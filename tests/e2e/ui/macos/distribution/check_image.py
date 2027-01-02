@@ -114,7 +114,7 @@ def launch(installed):
 def check(kit, digest, window, finder_root):
     if not hosted():
         raise ValueError("This test needs a disposable Apple Silicon PR runner")
-    finder = image.load(finder_root / "package.py")
+    finder = image.signing_tools(finder_root)
     with tempfile.TemporaryDirectory(prefix="scc-mac-test-") as work:
         root = Path(work).resolve()
         output = root / image.NAME
@@ -189,7 +189,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kit", required=True, type=Path)
     parser.add_argument("--manifest-sha256", required=True)
-    parser.add_argument("--window-root", required=True, type=Path)
-    parser.add_argument("--finder-root", required=True, type=Path)
+    parser.add_argument("--window-root", type=Path, default=image.HERE)
+    parser.add_argument("--finder-root", type=Path)
     args = parser.parse_args()
-    check(args.kit, args.manifest_sha256, args.window_root.resolve(), args.finder_root.resolve())
+    check(
+        args.kit,
+        args.manifest_sha256,
+        args.window_root.resolve(),
+        args.finder_root.resolve() if args.finder_root else None,
+    )

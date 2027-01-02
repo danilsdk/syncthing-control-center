@@ -23,15 +23,23 @@ def load(path):
     return module
 
 
+def signing_tools(finder_root=None):
+    if finder_root is None:
+        return load(HERE / "distribution/native.py")
+    return load(finder_root / "package.py")
+
+
 def settings(manifest, build, identity, profile):
     if (manifest["platform"], manifest["arch"]) != ("Darwin", "arm64"):
         raise ValueError("Expected macOS on Apple Silicon")
     if type(build) is not int or not 1 <= build <= 9999:
         raise ValueError("Invalid bundle version")
-    if ("compatibility" in manifest or identity != "-") and (
-        manifest.get("compatibility") != COMPATIBILITY
-    ):
-        raise ValueError("Incompatible desktop kit")
+    if "compatibility" in manifest or identity != "-":
+        contract = manifest.get("compatibility")
+        if contract != COMPATIBILITY or any(
+            type(contract[key]) is not type(value) for key, value in COMPATIBILITY.items()
+        ):
+            raise ValueError("Incompatible desktop kit")
     if identity == "-":
         if profile:
             raise ValueError("Notarization requires a Developer ID")
@@ -113,7 +121,7 @@ def package(kit, output, digest, build, identity, profile, window_root, finder_r
     if output.name != NAME or output.exists() or output.is_symlink() or output.is_relative_to(kit):
         raise ValueError("Choose a new SCC-macOS-arm64.dmg outside the kit")
     # These are build tools from reviewed source checkouts, never from the input kit.
-    finder = load(finder_root / "package.py")
+    finder = signing_tools(finder_root)
     window = load(window_root / "window/build.py")
     if not (window.HERE / "DesktopSystem.swift").is_file():
         raise ValueError("Missing Mac system menu")
@@ -199,7 +207,7 @@ if __name__ == "__main__":
     parser.add_argument("--identity", default="-")
     parser.add_argument("--notary-profile")
     parser.add_argument("--window-root", type=Path, default=HERE)
-    parser.add_argument("--finder-root", type=Path, default=HERE)
+    parser.add_argument("--finder-root", type=Path, help="Optional B26 source for older builds")
     args = parser.parse_args()
     package(
         args.kit,
@@ -209,5 +217,5 @@ if __name__ == "__main__":
         args.identity,
         args.notary_profile,
         args.window_root.resolve(),
-        args.finder_root.resolve(),
+        args.finder_root.resolve() if args.finder_root else None,
     )
