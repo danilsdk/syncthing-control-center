@@ -46,6 +46,65 @@ def locked(path):
 
 
 @contextmanager
+def denied_copy(work):
+    """Deny ReadData only on a fresh copy. The generated original keeps its ACL."""
+    root = Path(tempfile.gettempdir()).resolve()
+    if work.parent != root or not work.name.startswith("scc-sources-") or work.resolve() != work:
+        raise ValueError("Expected disposable source directory")
+    config = work / "пользователь 1/Syncthing/config.xml"
+    if config.resolve(strict=True) != config or not config.is_file():
+        raise ValueError("Expected generated test config")
+    command = """
+$ErrorActionPreference = 'Stop'
+$file = $env:SCC_DENIED_COPY
+$acl = Get-Acl -LiteralPath $file
+$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($user, 'ReadData', 'Deny')
+$acl.AddAccessRule($rule)
+Set-Acl -LiteralPath $file -AclObject $acl
+"""
+    with tempfile.TemporaryDirectory(dir=work) as folder:
+        copy = Path(folder) / "copy.xml"
+        original = Path(folder) / "original.xml"
+        with copy.open("xb") as target:
+            target.write(config.read_bytes())
+        subprocess.run(
+            [
+                "pwsh.exe",
+                "-WindowStyle",
+                "Hidden",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                command,
+            ],
+            env=dict(os.environ, SCC_DENIED_COPY=str(copy)),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+            check=True,
+        )
+        config.rename(original)
+        try:
+            copy.rename(config)
+            # The CRT maps both access denial and a sharing violation to EACCES.
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.CreateFileW.restype = ctypes.c_void_p
+            handle = kernel.CreateFileW(str(config), 0x80000000, 7, None, 3, 0, None)
+            if handle != ctypes.c_void_p(-1).value:
+                kernel.CloseHandle(ctypes.c_void_p(handle))
+                raise AssertionError("Test copy remained readable")
+            assert ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED
+            unmodified = config.stat()
+            yield
+            after = config.stat()
+            assert unmodified.st_ino == after.st_ino and unmodified.st_mtime_ns == after.st_mtime_ns
+        finally:
+            original.replace(config)
+
+
+@contextmanager
 def desktop(kit, home, owner):
     from check_runtime import Native, descriptor, launch, wait_for
 
@@ -162,6 +221,12 @@ def exercise(kit, work, older):
         with locked(config):
             client.change("source/standard")
             assert stage(client, "source")["problem"] == "profile"
+        with denied_copy(work):
+            client.change("source/standard")
+            assert stage(client, "source")["problem"] == "profile"
+            assert not pin.exists() and not (home / "local-sync").exists()
+        assert before == config.read_bytes()
+        print("PASS denied ReadData on disposable config, no profile selected", flush=True)
         client.change("source/standard")
         assert stage(client, "source")["problem"] in ("timeout", "unreachable")
         assert not pin.exists() and before == config.read_bytes()
