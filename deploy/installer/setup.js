@@ -177,13 +177,60 @@ byId('keep-program').onclick = () => {
   byId('uninstall').open = false
 }
 byId('uninstall').ontoggle = () => { if (!byId('uninstall').open) resetRemoval() }
+async function removalResult(ticket) {
+  cancelRead()
+  sessionStorage.removeItem('scc-setup')
+  const heading = document.createElement('h1')
+  const detail = document.createElement('p')
+  heading.tabIndex = -1
+  heading.setAttribute('aria-live', 'polite')
+  heading.textContent = 'Удаляем SCC'
+  detail.textContent = 'Дожидаемся остановки служб и проверяем файлы.'
+  document.querySelector('main').replaceChildren(heading, detail)
+  heading.focus()
+  try {
+    if (ticket?.v !== 1 || typeof ticket.id !== 'string' || !/^[a-f0-9]{32}$/.test(ticket.id)) throw TypeError()
+    if (inWindow) {
+      if (Object.keys(ticket).length !== 4 || ticket.action !== 'removal' || ticket.status !== 'unknown') throw TypeError()
+      heading.textContent = 'Запрос на удаление принят'
+      detail.textContent = 'Закройте окно, чтобы освободить файлы программы. Удаление пока не подтверждено. Профиль и ваши папки сохраняются.'
+      return
+    }
+    if (!Number.isInteger(ticket.port) || ticket.port < 1024 || ticket.port > 65535) throw TypeError()
+    // Keep this document and its own strings. No navigation, credentials or command replay.
+    const deadline = performance.now() + 120000
+    while (performance.now() < deadline) {
+      const response = await fetch('http://127.0.0.1:' + ticket.port + '/result', {
+        credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+        cache: 'no-store', signal: AbortSignal.timeout(5000),
+      })
+      const length = Number(response.headers.get('Content-Length'))
+      if (!response.ok || response.headers.get('Content-Type') !== 'application/json' ||
+          response.headers.has('Content-Encoding') || !(length > 0 && length <= 256)) throw TypeError()
+      const result = await response.json()
+      if (result.v !== 1 || result.id !== ticket.id) throw TypeError()
+      if (result.status === 'removed') {
+        heading.textContent = 'SCC удалён'
+        detail.textContent = 'Автозапуск отключён. Ваши папки и внешний Syncthing сохранены. Остались профиль, ключи, база, копии центра, прежние сборки и временные компоненты. Для возврата откройте новый комплект под той же учётной записью.'
+        return
+      }
+      if (result.status !== 'waiting') break
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+  } catch {
+    // Lost contact with the helper never proves a successful removal.
+  }
+  heading.textContent = 'Удаление не подтверждено'
+  detail.textContent = 'Закройте программы, использующие комплект, и откройте SCC снова. Если прежний комплект недоступен, откройте новый. Профиль и ваши папки сохраняются.'
+}
 async function removeKit(apply) {
   if (busy) return
   busy = true
   cancelRead()
   const status = byId('removal-status')
   status.textContent = apply ? 'Ещё раз проверяем файлы…' : 'Проверяем состав установки…'
-  byId('keep-program').disabled = apply
+  const keep = byId('keep-program')
+  keep.disabled = apply
   let leaving = false
   try {
     const response = await fetch('removal/' + (apply ? 'apply' : 'check'), {
@@ -195,14 +242,8 @@ async function removeKit(apply) {
       'Не удалось подтвердить состав установки или автозапуск. Проверьте права, посторонние файлы и ссылки. Повторите проверку.')
     const result = await response.json()
     if (apply) {
-      if (!Number.isInteger(result.port) || result.port < 1024 || result.port > 65535) throw TypeError()
       leaving = true
-      sessionStorage.removeItem('scc-setup')
-      if (inWindow) {
-        status.textContent = 'Завершаем удаление. Дождитесь подтверждения приложения.'
-        return
-      }
-      location.replace('http://127.0.0.1:' + result.port + '/')
+      await removalResult(result)
     } else if (byId('uninstall').open) {
       removalStamp = result.stamp
       status.textContent = 'Проверено файлов программы — ' + result.files + (result.startup ?
@@ -216,7 +257,7 @@ async function removeKit(apply) {
       'Результат не получен. Откройте SCC повторно и проверьте состояние установки.' : error.message
   } finally {
     busy = false
-    byId('keep-program').disabled = false
+    keep.disabled = false
     if (!leaving) await refresh()
   }
 }

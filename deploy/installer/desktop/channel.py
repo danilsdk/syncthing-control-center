@@ -176,6 +176,8 @@ class Channel:
         if not self.authorized(request):
             return deny()
         if path == "/_desktop/context":
+            from desktop.wizard import status
+
             if request.method != "GET":
                 return deny()
             return JSONResponse(
@@ -183,7 +185,7 @@ class Channel:
                     v=VERSION,
                     profile=self.record["profile"],
                     generation=self.record["generation"],
-                    stage=state.stage,
+                    stage=status(state)["stage"],
                 ),
                 headers={"Cache-Control": "no-store"},
             )
