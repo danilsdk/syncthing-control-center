@@ -89,6 +89,14 @@
   display: block;
   white-space: normal;
 }
+.maintenance-body .build-id + .text-link {
+  display: inline-block;
+  margin-top: 12px;
+  color: var(--accent);
+}
+.diagnostic-preview p[role="status"]:not(:empty) {
+  margin-bottom: 14px;
+}
 .maintenance-body p {
   margin: 0;
   max-width: 90ch;
