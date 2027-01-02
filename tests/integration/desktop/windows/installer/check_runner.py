@@ -309,6 +309,21 @@ def run(kit, host, stage):
     before = inventory(old, marker)
     visible = programs_entry()
     print("PASS installer UI, cancel, Apps and Start menu registration", flush=True)
+    # Keep both the installed product and the pending maintenance evidence intact.
+    pending = PROFILE / "recovery.json"
+    with pending.open("xb") as file:
+        file.write(b"unfinished test recovery")
+    install(second, 1)
+    require(pending.read_bytes() == b"unfinished test recovery", "Changed recovery journal")
+    require(inventory(old, marker) == before, "Upgrade during recovery")
+    pending.unlink()
+    lock = PROFILE / "instance.lock"
+    with lock.open("xb") as file:
+        file.write(b"0")
+    with lock.open("rb"):
+        install(second, 1)
+        require(inventory(old, marker) == before, "Upgrade with a busy profile")
+    require(lock.read_bytes() == b"0", "Changed profile lock")
     foreign = ROOT / "unmanaged.txt"
     foreign.write_bytes(b"keep")
     install(second, 1)
