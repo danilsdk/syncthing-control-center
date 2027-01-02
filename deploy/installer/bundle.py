@@ -103,9 +103,19 @@ def bundle(package, archive):
 
 
 def sign_update(package, private_key, output):
-    import sys
-
+    # Signing imports the kit's dependencies after the file inventory is frozen.
+    # Bytecode in tls/ would make a fresh signed kit fail its own removal check.
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
     sys.path.insert(0, str(package / "tls"))
+    try:
+        _sign_update(package, private_key, output)
+    finally:
+        del sys.path[0]
+        sys.dont_write_bytecode = previous
+
+
+def _sign_update(package, private_key, output):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     key = Ed25519PrivateKey.from_private_bytes(private_key.read_bytes())

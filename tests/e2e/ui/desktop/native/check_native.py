@@ -176,36 +176,6 @@ SETUP = (
 )
 
 
-def build_preview_kit(work):
-    # Reuse the verified dependencies. Keep the primary window exercise on this checkout.
-    source = ROOT / ".scc-maintenance"
-    kit = work / "preview-kit"
-    (python,) = (p for p in (work / "python").glob("cpython-3.12.16-*") if not p.is_symlink())
-    run(
-        "A47 compatible installer core",
-        sys.executable,
-        source / "scripts/build_installer.py",
-        "--python-root",
-        python,
-        "--postgres-root",
-        work / "package/native",
-        "--output",
-        kit,
-        "--publisher-key",
-        work / "lab.pub",
-    )
-    run(
-        "A47 offline bundle",
-        sys.executable,
-        source / "deploy/installer/bundle.py",
-        kit,
-        work / "syncthing.zip",
-    )
-    digest = hashlib.sha256((kit / "manifest.json").read_bytes()).hexdigest()
-    report(f"Separate A47 installer kit SHA-256: {digest}")
-    return kit
-
-
 IMAGE = (
     "AD HOC TEST ONLY",
     "PASS macOS test image built and verified",
@@ -217,23 +187,28 @@ IMAGE = (
 )
 
 
+def check_package_input(kit, digest):
+    index = kit / "manifest.json"
+    if index.is_symlink() or hashlib.sha256(index.read_bytes()).hexdigest() != digest:
+        raise CheckFailed("Installer requires the original desktop manifest")
+    report(f"Installer input manifest SHA-256: {digest}")
+
+
 def image_on_runner(host, kit, digest):
-    if host != ROOT / ".scc-mac" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+    if host != ROOT or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise CheckFailed("DMG checks require a fresh hosted Mac checkout")
     output = run(
         "macOS desktop image",
         sys.executable,
         "-I",
         "-B",
-        ROOT / ".scc-distribution/tests/e2e/ui/macos/distribution/check_image.py",
+        ROOT / "tests/e2e/ui/macos/distribution/check_image.py",
         "--kit",
         kit,
         "--manifest-sha256",
         digest,
         "--window-root",
         host / "deploy/macos",
-        "--finder-root",
-        ROOT / ".scc-finder/deploy/macos",
         timeout=850,
     ).splitlines()
     if tuple(line for line in output if line in IMAGE) != IMAGE:
@@ -257,11 +232,11 @@ def preview_on_runner(kit):
         "-I",
         "-X",
         "utf8",
-        ROOT / ".scc-setup/tests/integration/desktop/windows/installer/check_runner.py",
+        ROOT / "tests/integration/desktop/windows/installer/check_runner.py",
         "--kit",
         kit,
         "--host",
-        ROOT / ".scc-preview",
+        ROOT,
         timeout=1100,
     )
     require_order(output.splitlines(), SETUP)
@@ -535,27 +510,6 @@ def compile_host(engine, work, source, sdk):
     report(f"PASS {engine} release and lab compilation")
 
 
-def attach_system_menu(host):
-    if host != ROOT / ".scc-mac" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
-        raise CheckFailed("Menu integration requires the temporary Mac checkout")
-    for path in (
-        "deploy/macos/window/DesktopSystem.swift",
-        "deploy/macos/window/DiagnosticSave.swift",
-        "deploy/macos/window/TransferSave.swift",
-        "deploy/macos/window/LoginSetting.swift",
-        "deploy/macos/window/SystemAccess.swift",
-        "deploy/macos/window/RequestNotice.swift",
-        "tests/e2e/ui/macos/system/SystemLab.swift",
-    ):
-        source = ROOT / ".scc-menu" / path
-        target = host / path
-        if source.resolve() != source or target.resolve() != target:
-            raise CheckFailed("Expected plain Swift source files")
-        target.parent.mkdir(exist_ok=True, parents=True)
-        with target.open("xb") as file:
-            file.write(source.read_bytes())
-
-
 def windows_sdk(work):
     # Share one verified SDK between the normal builds and the two lab hosts.
     # build-app.ps1 independently verifies the archive and each DLL signature.
@@ -663,11 +617,7 @@ def mac_files(stage, kit, host):
 
 
 def paired_files(engine, work, kit, digest, host, sdk):
-    if host != ROOT and not (
-        engine == "WKWebView"
-        and host == ROOT / ".scc-mac"
-        and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
-    ):
+    if host != ROOT:
         raise CheckFailed("Unexpected paired window host")
     if hashlib.sha256((kit / "manifest.json").read_bytes()).hexdigest() != digest:
         raise CheckFailed("Paired windows require the original manifest")
@@ -773,7 +723,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", choices=ENGINES.values(), required=True)
     parser.add_argument("--preview-on-runner", action="store_true")
-    parser.add_argument("--menu-on-runner", action="store_true")
     parser.add_argument("--image-on-runner", action="store_true")
     parser.add_argument("--kit", type=Path, help="Local full lab kit instead of a fresh CI build")
     parser.add_argument("--runtime", type=Path, default=ROOT)
@@ -788,7 +737,7 @@ def main():
         report("INTEGRATION BUILD using separate source revisions, not a standalone release")
     # A full build always exercises the panel and runtime from this checkout.
     # Prebuilt kits and unrelated local host revisions can predate peer transfers.
-    pair = not args.kit and source == ROOT and host in (ROOT, ROOT / ".scc-mac")
+    pair = not args.kit and source == ROOT and host == ROOT
     if not pair:
         report("NOT TESTED: paired file transfer requires a full build of this revision")
     report("NOT TESTED automatically: physical keyboard, OS permissions, sleep and OS login")
@@ -807,10 +756,6 @@ def main():
         sdk = args.sdk
         if pair and engine == "WebView2" and not sdk:
             sdk = windows_sdk(work)
-        if args.menu_on_runner:
-            if engine != "WKWebView":
-                raise CheckFailed("Menu extension requires WKWebView")
-            attach_system_menu(host)
         compile_host(engine, work, host, sdk)
         kit = (
             args.kit.resolve(strict=True) if args.kit else build_kit(engine, work, source, bundles)
@@ -818,11 +763,18 @@ def main():
         with (kit / "manifest.json").open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         report(f"{engine} kit manifest SHA-256: {digest}")
-        if args.image_on_runner:
-            if not args.menu_on_runner or args.kit or source != ROOT:
+        if args.image_on_runner or args.preview_on_runner:
+            if not pair or args.image_on_runner == args.preview_on_runner:
+                raise CheckFailed("Require a fresh, single-revision build for one package")
+            if args.image_on_runner and (
+                engine != "WKWebView"
+                or not (host / "deploy/macos/window/DesktopSystem.swift").is_file()
+            ):
                 raise CheckFailed("Require a fresh Mac kit and the integrated system menu")
-            # Keep the distribution input separate from runtime-created bytecode.
-            pristine = shutil.copytree(kit, work / "image-input", symlinks=True)
+            if args.preview_on_runner and engine != "WebView2":
+                raise CheckFailed("Require a fresh Windows build")
+            # Exercise the same bundle as the window without runtime-created bytecode.
+            pristine = shutil.copytree(kit, bundles / "installer-input", symlinks=True)
         if pair:
             # Keep app packaging separate from runtime-created bytecode and DMG signing.
             pair_kit = shutil.copytree(kit, bundles / "peer-input", symlinks=True)
@@ -835,6 +787,7 @@ def main():
         if args.image_on_runner:
             if not passed:
                 raise CheckFailed("Image tests require a working native Mac window")
+            check_package_input(pristine, digest)
             image_on_runner(host, pristine, digest)
         if pair and passed:
             paired_files(engine, work, pair_kit, digest, host, sdk)
@@ -843,7 +796,8 @@ def main():
         if args.preview_on_runner:
             if engine != "WebView2" or not passed or args.kit or host != ROOT or source != ROOT:
                 raise CheckFailed("Require a fresh Windows build with a working window")
-            preview_on_runner(build_preview_kit(work))
+            check_package_input(pristine, digest)
+            preview_on_runner(pristine)
         if output := os.environ.get("GITHUB_OUTPUT"):
             with Path(output).open("a", encoding="utf-8") as stream:
                 stream.write(f"window={'passed' if passed else 'skipped'}\n")
