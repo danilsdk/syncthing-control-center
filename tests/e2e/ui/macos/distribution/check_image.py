@@ -164,6 +164,24 @@ def check(kit, digest, window, finder_root):
         finder.verify_app(installed)
         finder.verify_payload(portable)
         print("PASS macOS first-run state, shutdown and unchanged app", flush=True)
+        # Exercise the copied, re-signed core against disposable macOS source paths.
+        with tempfile.TemporaryDirectory(prefix="scc-sources-") as home:
+            subprocess.run(
+                [
+                    portable / finder.NATIVE[0],
+                    "-I",
+                    "-B",
+                    "-S",
+                    Path(__file__).with_name("check_sources.py").resolve(),
+                    portable,
+                ],
+                cwd=home,
+                env={"HOME": home, "PATH": os.defpath},
+                stdin=subprocess.DEVNULL,
+                check=True,
+                timeout=360,
+            )
+        finder.verify_app(installed)
         index = portable / "ui/index.html"
         if index.is_symlink():
             raise ValueError("Unexpected UI link")

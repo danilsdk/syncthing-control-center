@@ -183,6 +183,43 @@ def test_launch_requires_disposable_host(monkeypatch, tmp_path):
         check.launch(tmp_path)
 
 
+@pytest.mark.parametrize("case", ["other", "existing", "root", "wrong-name", "wrong-os", "ok"])
+def test_source_check_only_uses_new_home(case, tmp_path, monkeypatch):
+    sources = image.load(HERE / "check_sources.py")
+    home = tmp_path / ("personal" if case == "wrong-name" else "scc-sources-test")
+    home.mkdir()
+    monkeypatch.chdir(home)
+    for key in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(key, str(tmp_path if case == "other" else home))
+    sources.sys = SimpleNamespace(platform="linux" if case == "wrong-os" else "darwin")
+    sources.os = SimpleNamespace(getuid=lambda: 0 if case == "root" else 501)
+    if case == "existing":
+        (home / "keep").touch()
+    if case == "ok":
+        support = home / "Library/Application Support"
+        assert sources.new_home() == (
+            support / "SCC Local",
+            support / "Syncthing",
+            home / ".config/syncthing",
+        )
+    else:
+        with pytest.raises(ValueError, match="disposable"):
+            sources.new_home()
+        assert not (home / "Library").exists()
+        assert (home / "keep").exists() == (case == "existing")
+
+
+def test_temporary_refusal_restores_original_permissions():
+    sources = image.load(HERE / "check_sources.py")
+    modes = []
+    file = SimpleNamespace(stat=lambda: SimpleNamespace(st_mode=0o100640), chmod=modes.append)
+    sources.os = SimpleNamespace(access=lambda *_: False, R_OK=4)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        with sources.deny_read(file):
+            raise RuntimeError("interrupted")
+    assert modes == [0, 0o640]
+
+
 @pytest.mark.parametrize("existing", ["Syncthing", "SCC Local"])
 def test_conflicting_account_is_untouched(tmp_path, existing):
     parent = tmp_path / "Library/Application Support"
